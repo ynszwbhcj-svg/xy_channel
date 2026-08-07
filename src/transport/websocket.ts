@@ -468,6 +468,7 @@ export class XYWebSocketManager extends EventEmitter {
     // Defensive: stop any previous heartbeat instance before superseding it
     this.heartbeat?.stop();
 
+    const hostname = os.hostname();
     const heartbeat = new HeartbeatManager(
       this.ws,
       {
@@ -478,7 +479,7 @@ export class XYWebSocketManager extends EventEmitter {
           JSON.stringify({
             msgType: "heartbeat",
             agentId: this.config.agentId,
-            msgDetail: JSON.stringify({ timestamp: Date.now() }),
+            msgDetail: JSON.stringify({ timestamp: Date.now(), hostname }),
           }),
       },
       () => {
