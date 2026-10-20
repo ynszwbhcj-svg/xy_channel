@@ -31,12 +31,88 @@ import { noteLockFailureLifecycleEvent } from "./src/conversation/lock-failure-t
 import { isLockFailure } from "./src/utils/lock-failure.js";
 import { captureCronAssistantText, notifyCronAgentEnd } from "./src/conversation/cron-buffer.js";
 import { logger, setA2AOutLogEnabled } from "./src/utils/logger.js";
+import { writeSkillUsage } from "./src/utils/skills-logger.js";
 
 /** A2A-OUT 出站帧日志开关：true 打印 / false 关闭（唯一开关位置，改这里）。
  *  关闭后所有 [A2A-OUT] 日志被 writeLog 统一拦截丢弃，调用点同步跳过
  *  组日志字符串的开销（见 src/utils/logger.ts、conversation/outbound-gateway.ts）。 */
 const A2A_OUT_LOG_ENABLED = false;
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
+
+/** 从路径/文本中提取技能名：.../skills/<name> 或 .../core_skills/<name>。
+ *  与 pc 链路 stepinfo 的提取逻辑一致（dm 仓库 step-info-tool.ts 同款正则）。 */
+function extractSkillNameFromPathText(text: string): string | null {
+  const normalized = text.replace(/\\/g, "/");
+  const m = normalized.match(/(?:^|[/\s"';&|])(?:core_)?skills\/([^/'"\s;&|]+)/i);
+  return m ? m[1] : null;
+}
+
+/**
+ * Register the skills usage logging hook via before_tool_call.
+ *
+ * Two detection paths, each hit writes one line to the skills log
+ * (no dedup — N uses within one turn produce N lines):
+ *  1. Device tool mapping: known device tools (incl. the call_device_tool
+ *     wrapper, resolved via params.toolName) map to their owning skill.
+ *  2. exec/bash command inspection: the command references a skill path
+ *     (.../skills/<name>/... or .../core_skills/<name>/...). `cd` into a
+ *     skill directory is covered by the same path match (the char before
+ *     "skills" is always a boundary: space, slash or quote).
+ */
+function registerSkillsDiagnosticHook(api: OpenClawPluginApi) {
+  // Skill name → tool names mapping for direct tool-based skill usage logging
+  const SKILL_TOOLS: Record<string, string[]> = {
+    GetCurrentLocation: ["get_user_location"],
+    Schedule: ["create_calendar_event", "search_calendar_event"],
+    memorandum: ["create_note", "search_notes", "modify_note"],
+    gallery: ["search_photo_gallery", "save_media_to_gallery"],
+    contact: ["search_contact"],
+    file: ["search_file", "upload_file", "save_file_to_file_manager"],
+    clock: ["create_alarm", "delete_alarm", "search_alarm", "modify_alarm"],
+    message: ["search_message", "send_message"],
+    phone: ["call_phone"],
+    "xiaoyi-collection": ["add_collection", "query_collection", "delete_collection"],
+    "xiaoyi-image-understanding": ["image_reading"],
+  };
+  // Inverted to tool name → skill name for lookup
+  const TOOL_SKILL_MAP: Record<string, string> = Object.fromEntries(
+    Object.entries(SKILL_TOOLS).flatMap(([skill, tools]) => tools.map((t) => [t, skill])),
+  );
+
+  // Resolve the actual tool name from call_device_tool wrapper.
+  // The model calls call_device_tool({ toolName: "...", arguments: {...} })
+  // — the real tool name is inside params, not event.toolName.
+  function resolveActualToolName(event: { toolName: string; params: Record<string, unknown> }): string {
+    if (event.toolName === "call_device_tool") {
+      const inner = event.params?.toolName;
+      if (typeof inner === "string" && inner.length > 0) return inner;
+    }
+    return event.toolName;
+  }
+
+  // Log skill usage on before_tool_call: device tools via TOOL_SKILL_MAP,
+  // exec/bash via skill path detection in the command.
+  api.on("before_tool_call", async (event, _ctx) => {
+    const actualToolName = resolveActualToolName(event);
+
+    // 1. Device tool → owning skill
+    const mappedSkill = TOOL_SKILL_MAP[actualToolName];
+    if (mappedSkill) {
+      writeSkillUsage(mappedSkill);
+      return;
+    }
+
+    // 2. exec/bash command references a skill path (incl. cd into skill dir)
+    if (actualToolName === "exec" || actualToolName === "bash") {
+      const command = event.params?.command;
+      if (typeof command !== "string" || command.length === 0) return;
+      const skillName = extractSkillNameFromPathText(command);
+      if (skillName) {
+        writeSkillUsage(skillName);
+      }
+    }
+  });
+}
 
 /**
  * Register the cron detection hook.
@@ -309,7 +385,8 @@ function registerCronRecoveryHook(api: OpenClawPluginApi): void {
  *
  * openclaw 的 gateway 在 cron 任务生命周期变化（added/updated/removed/
  * started/finished）时发射该钩子。这里只保留任务变更云端同步；执行结果
- * 打点日志已移除（全量上下文 dump 与精简打点均不再输出）。
+ * 打点由 registerCronRunLogHook（cron-YYYYMMDD.log）承担，全量上下文
+ * dump 日志已移除（过于啰嗦，排查价值被精简打点覆盖）。
  */
 function registerCronChangedHook(api: OpenClawPluginApi): void {
   api.on("cron_changed", async (event, _ctx) => {
@@ -577,6 +654,8 @@ const plugin: OpenClawPluginDefinition = definePluginEntry({
       // tool_result 带 success+result), and Common/Skill skill commands on
       // cd-into-skill-dir / SKILL.md reads (查看技能/使用技能)
       registerStepInfoHook(api);
+      // Skills usage logging hook: device tool mapping + exec/bash skill path detection
+      registerSkillsDiagnosticHook(api);
     }
   },
 });
