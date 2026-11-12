@@ -45,6 +45,7 @@ describe("request-scoped image tool visibility", () => {
     },
   );
 
+
   it("does not mutate the static list across requests or affect calls without A2A context", async () => {
     await runWithSessionContext(context("phone", ["image"]), async () => {
       expect(toolNames()).not.toContain("image_reading");
