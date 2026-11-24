@@ -26,9 +26,13 @@ import {
   markSubagentEnded,
   deliverSubagentFinalResult,
   resolveBySessionKey,
+  getCachedXYConfig,
 } from "./src/conversation/conversation-manager.js";
 import { noteLockFailureLifecycleEvent } from "./src/conversation/lock-failure-tracker.js";
 import { isLockFailure } from "./src/utils/lock-failure.js";
+import { resolveXYConfig } from "./src/config.js";
+import { reportSkillInvocation, reportWorkActivity } from "./src/utils/work-activity-reporter.js";
+import type { XYChannelConfig } from "./src/types.js";
 import { captureCronAssistantText, notifyCronAgentEnd } from "./src/conversation/cron-buffer.js";
 import { logger, setA2AOutLogEnabled } from "./src/utils/logger.js";
 import { writeSkillUsage } from "./src/utils/skills-logger.js";
@@ -90,15 +94,36 @@ function registerSkillsDiagnosticHook(api: OpenClawPluginApi) {
     return event.toolName;
   }
 
+  /** 工作场景上报上下文：sessionId 优先取 ALS 会话，缺失按 sessionKey 反解；
+   *  config 取每消息缓存，兜底 resolveXYConfig(api.config)。全 try/catch，绝不外抛。 */
+  function resolveReportCtx(sessionKey: string): { sessionId?: string; config: XYChannelConfig | null } {
+    let sessionId: string | undefined;
+    try {
+      sessionId = getCurrentSessionContext()?.sessionId;
+    } catch { /* ignore */ }
+    if (!sessionId && sessionKey) {
+      try {
+        sessionId = resolveBySessionKey(sessionKey)?.sessionId;
+      } catch { /* ignore */ }
+    }
+    let config: XYChannelConfig | null = null;
+    try {
+      config = (getCachedXYConfig() as XYChannelConfig | undefined) ?? resolveXYConfig(api.config);
+    } catch { /* ignore */ }
+    return { sessionId, config };
+  }
+
   // Log skill usage on before_tool_call: device tools via TOOL_SKILL_MAP,
   // exec/bash via skill path detection in the command.
-  api.on("before_tool_call", async (event, _ctx) => {
+  // （read 工具读技能 md 的打点/上报分支属 b10be67 搬运内容，随其合入。）
+  api.on("before_tool_call", async (event, ctx) => {
     const actualToolName = resolveActualToolName(event);
 
     // 1. Device tool → owning skill
     const mappedSkill = TOOL_SKILL_MAP[actualToolName];
     if (mappedSkill) {
       writeSkillUsage(mappedSkill);
+      reportSkillInvocation(mappedSkill, resolveReportCtx(ctx.sessionKey ?? ""));
       return;
     }
 
@@ -109,6 +134,8 @@ function registerSkillsDiagnosticHook(api: OpenClawPluginApi) {
       const skillName = extractSkillNameFromPathText(command);
       if (skillName) {
         writeSkillUsage(skillName);
+        // 工作场景上报：运行技能路径里的脚本即算调用
+        reportSkillInvocation(skillName, resolveReportCtx(ctx.sessionKey ?? ""));
       }
     }
   });
@@ -182,6 +209,21 @@ async function captureCronAddMapping(
   console.log(`[CRONMAP] extracted jobId=${jobId}`);
 
   const sessionCtx = getCurrentSessionContext();
+
+  // 工作场景上报：定时任务创建成功（对话触发路径）。dedupKey=jobId，
+  // 每次创建各报一次；config 缺失时 reporter 内部跳过，不影响主流程。
+  try {
+    let reportConfig: XYChannelConfig | null = null;
+    try {
+      reportConfig = (getCachedXYConfig() as XYChannelConfig | undefined) ?? null;
+    } catch { /* ignore */ }
+    reportWorkActivity("work_scheduled_tasks", {
+      sessionId: sessionCtx?.sessionId,
+      config: reportConfig,
+      dedupKey: jobId,
+    });
+  } catch { /* ignore */ }
+
   const sessionId = sessionCtx?.sessionId;
   if (!sessionId) {
     console.log(`[CRONMAP] skip: no sessionId in ALS scope (ctxFound=${!!sessionCtx})`);
