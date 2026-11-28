@@ -25,6 +25,7 @@ import {
   isTurnSuperseded,
   deliverSubagentFinalResult,
   rotateStreamingTextForBodyStart,
+  rotateStreamingTextForReasoningStart,
   maybeEnqueueBodyRoundStartCards,
 } from "../conversation/conversation-manager.js";
 import { StreamAssembler } from "../conversation/stream-assembler.js";
@@ -506,6 +507,11 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
             taskId: deliverTaskId,
             messageId: deliverMessageId,
           });
+          // 喂入装配器：正文→思考切换（rotateStreamingTextForReasoningStart）
+          // 的"当前 id 段为正文段"判定覆盖"正文帧在队未发出"窗口（装配器有
+          // 内容即视为正文段已开始）；正文文本帧本身仍直接携带 text 下发，
+          // 终帧权威文本不受影响（canonical 已在上文捕获）。
+          assembler.onStreamText(text);
           outboundQueue.enqueue({
             taskId: deliverTaskId,
             label: "deliver-fallback",
@@ -672,6 +678,17 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
             } else if (diagnostic === "diverged") {
               scopedLog().warn(`[ON-IDLE] Final text diverged from streamed text, using canonical final, canonical.length=${resolvedLastText.length}`);
             }
+            // 正文→思考切换之后正文恢复：当前 id 段为思考段时（思考帧在正文
+            // 开始后才到达 —— SDK message_end 兜底补发 / provider 迟到的第二
+            // 个思考块），为合并终帧轮换回正文 id：终帧是正文文本帧，必须落
+            // 在正文段上，思考段由其收尾帧（lastChunk）闭合。常规路径（无
+            // 切换 / 已恢复）为 no-op（段类型 latch 非思考段）。
+            await rotateStreamingTextForBodyStart({
+              config,
+              sessionId,
+              taskId: terminalTaskId,
+              messageId: terminalMessageId,
+            });
             const crossTaskResultMessage = resolvedLastText.trim();
 
             scopedLog().log(`[ON-IDLE] [SendCrossResult]Sending cross-task result, resultMessage.length=${crossTaskResultMessage.length}`);
@@ -1002,6 +1019,19 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
               return;
             }
             const reasoningTaskId = getActiveTaskId();
+            // 🔑 正文→思考切换（高版本链路）：正文开始后才到达的思考帧（SDK
+            // message_end 兜底全量补发 / provider 迟到的第二个思考块），
+            // 当前 id 段为正文段时先冲刷正文块、锁存思考基线并轮换新 id ——
+            // 思考与正文不共用 streamingTextId。当前 id 已是思考段 / 正文未
+            // 开始 / 低版本链路为 no-op。必须在 noteReasoningSnapshot 之前：
+            // 切换内部的 cutReasoningSegment 先锁存基线，快照剥离后才只含
+            // 新增部分（否则兜底全量快照会把旧思考块内容在新 id 下重复下发）。
+            await rotateStreamingTextForReasoningStart({
+              config,
+              sessionId,
+              taskId: reasoningTaskId,
+              messageId: getActiveMessageId(),
+            });
             // 分段剥离：SDK 快照为思考块级全量（append:false 语义），跨分段
             // 边界续流时含边界前文本；端侧按 streamingTextId 聚合渲染，新 id
             // 帧只下发剥离基线后的增量段（见 utils/reasoning-segment.ts）。
@@ -1067,8 +1097,13 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
           // state=working：turn 仍在进行。
           // streamingTextId 在入队时捕获并 pin —— 与思考段帧同属一个文本段，
           // 不受 drain 期间分段轮换影响（分段边界/思考→正文切换的收尾帧同理）。
+          // 仅在思考流块未闭合（isReasoningSegmentOpen）时补发：分段边界或
+          // 思考→正文切换已收尾时不下发 —— 切换已补发过该状态帧（pin 思考段
+          // 旧 id），此处再补会 pin 到当前在役 id（可能是正文段 id），把
+          // "已完成深度思考"状态落到正文段上（thinking_end 晚于轮换到达的
+          // 时序窗口）。
           const reasoningStreamingTextId = getOrCreateStreamingTextId(endTaskId);
-          if (!isBodyTextSent(endTaskId)) {
+          if (!isBodyTextSent(endTaskId) && isReasoningSegmentOpen(endTaskId)) {
             outboundQueue.enqueue({
               taskId: endTaskId,
               label: "reasoning-end-status",

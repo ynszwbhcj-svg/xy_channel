@@ -46,9 +46,35 @@ interface ReasoningSegmentState {
 const reasoningSegmentByTask = new Map<string, ReasoningSegmentState>();
 
 /**
+ * taskId → 当前在役 streamingTextId 段是否为思考段（段类型 latch）。
+ * 思考帧 pin 当前 id 时置位（onReasoningStream，含正文→思考切换内部），
+ * 正文段轮换（思考→正文切换 / 工具边界分段轮换）时复位；默认 false（正文段）。
+ * 解决「正文→思考」方向无切换的漏洞：正文开始后才到达的思考帧（SDK
+ * message_end 兜底全量补发 / provider 迟到的第二个思考块）此前会 pin 到
+ * 正文 id 上，导致思考与正文共用 streamingTextId。
+ */
+const currentIdThinkingByTask = new Map<string, boolean>();
+
+/** 标记当前在役 id 段为思考段（思考帧 pin 当前 id 时调用；同步置位防并发重复切换）。 */
+export function markCurrentIdThinkingSegment(taskId: string): void {
+  currentIdThinkingByTask.set(taskId, true);
+}
+
+/** 标记当前在役 id 段为正文段（思考→正文切换 / 工具边界分段轮换后调用）。 */
+export function markCurrentIdBodySegment(taskId: string): void {
+  currentIdThinkingByTask.set(taskId, false);
+}
+
+/** 查询当前在役 id 段是否为思考段（默认 false = 正文段/未知）。 */
+export function isCurrentIdThinkingSegment(taskId: string): boolean {
+  return currentIdThinkingByTask.get(taskId) === true;
+}
+
+/**
  * 记录一帧思考流全量快照，返回当前 id 段应下发的段文本（剥离分段基线后
  * 的增量段）。快照不再以基线开头时判定为 SDK 侧新思考块，基线复位、全量
- * 下发。段文本非空时刷新 lastSegment 并标记当前 id 的思考流块未闭合；
+ * 下发。段文本非空时刷新 lastSegment、标记当前 id 的思考流块未闭合，并把
+ * 段类型 latch 置位为思考段（段文本非空意味着本帧将 pin 当前 id 下发）；
  * 段文本为空（边界切分后 SDK 重放的旧段内容）时保留上次段文本，调用方
  * 应跳过本次下发。
  */
@@ -75,6 +101,9 @@ export function noteReasoningSnapshot(taskId: string, fullText: string): string 
       state.seq = getCurrentStatusCardSeq(taskId);
     }
     state.open = true;
+    // 段类型 latch：本帧将 pin 当前 id 下发 —— 当前 id 段为思考段（思考→
+    // 正文切换的门控据此判定；正文→思考切换内部已先行同步置位）
+    markCurrentIdThinkingSegment(taskId);
   }
   return segment;
 }
@@ -123,4 +152,5 @@ export function cutReasoningSegment(taskId: string): void {
 /** 释放指定 taskId 的思考分段状态（turn 结束 / 会话销毁时调用）。幂等。 */
 export function releaseReasoningSegment(taskId: string): void {
   reasoningSegmentByTask.delete(taskId);
+  currentIdThinkingByTask.delete(taskId);
 }
