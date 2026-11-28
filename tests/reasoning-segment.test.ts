@@ -123,6 +123,36 @@ describe("reasoning-segment registry", () => {
     expect(peekReasoningSegmentText(taskId)).toBe("思考内容B");
     expect(isReasoningSegmentOpen(taskId)).toBe(true);
   });
+
+  it("accumulates a non-continuing snapshot as a new block instead of overwriting", () => {
+    expect(noteReasoningSnapshot(taskId, "思考块1")).toBe("思考块1");
+    // SDK 块级快照：新块不含旧块内容 → 追加累计，不覆盖已下发内容
+    expect(noteReasoningSnapshot(taskId, "思考块2")).toBe("思考块1\n\n思考块2");
+    // 尾块续接增长：替换尾块，前块保持
+    expect(noteReasoningSnapshot(taskId, "思考块2more")).toBe("思考块1\n\n思考块2more");
+    // 重放尾块：无增量，累计内容不变
+    expect(noteReasoningSnapshot(taskId, "思考块2more")).toBe("思考块1\n\n思考块2more");
+    expect(peekReasoningSegmentText(taskId)).toBe("思考块1\n\n思考块2more");
+    expect(isReasoningSegmentOpen(taskId)).toBe(true);
+  });
+
+  it("resets accumulation at a boundary cut and accumulates from increments after", () => {
+    noteReasoningSnapshot(taskId, "旧块");
+    cutReasoningSegment(taskId);
+    // 边界后首个快照只含增量（剥离基线）→ 新 id 从增量重新累计，不带旧块
+    expect(noteReasoningSnapshot(taskId, "旧块新块A")).toBe("新块A");
+    // 新块级快照不连续 → 在新 id 上继续追加累计
+    expect(noteReasoningSnapshot(taskId, "新块B")).toBe("新块A\n\n新块B");
+    expect(peekReasoningSegmentText(taskId)).toBe("新块A\n\n新块B");
+  });
+
+  it("replaces the whole accumulation when the snapshot contains the entire accumulated prefix", () => {
+    noteReasoningSnapshot(taskId, "思考块1");
+    noteReasoningSnapshot(taskId, "思考块2");
+    // SDK 回到累计快照（含整个累计前缀）：整体替换，不重复追加
+    expect(noteReasoningSnapshot(taskId, "思考块1\n\n思考块2more")).toBe("思考块1\n\n思考块2more");
+    expect(peekReasoningSegmentText(taskId)).toBe("思考块1\n\n思考块2more");
+  });
 });
 
 describe("reasoning-segment seq pinning (taskUniqIndexId 锁存)", () => {
