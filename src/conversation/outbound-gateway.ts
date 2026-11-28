@@ -179,11 +179,21 @@ export async function sendWsFrame(params: SendWsFrameParams): Promise<void> {
       }
     }
     await wsManager.sendMessage(sessionId, outboundMessage);
-    // 帧已实际上送：登记"最后一帧 artifact-update 的 streamingTextId"。
-    // command 帧据此对齐端侧最后收到的 id（不允许引入新 id，见
-    // utils/streaming-text-id）。status-update 旁路帧不参与登记。
+    // 帧已实际上送：登记"最后一帧正文文本帧的 streamingTextId"。command 帧
+    // 据此对齐端侧最后收到的 id（不允许引入新 id，见 utils/streaming-text-id）。
+    // 只登记携带 text part 的正文帧：思考帧（reasoningText）不参与 ——
+    // 正文→思考切换的思考收尾帧、正文恢复前的思考帧可能晚于最后一帧正文
+    // drain，若登记会让 command/reference 跟随到思考段 id 上（正文→思考
+    // 切换见 conversation-manager.rotateStreamingTextForReasoningStart）。
+    // status-update 旁路帧不参与登记。
     const result = frame?.result;
-    if (result?.kind === "artifact-update" && typeof result.streamingTextId === "string") {
+    const parts = result?.artifact?.parts;
+    if (
+      result?.kind === "artifact-update" &&
+      typeof result.streamingTextId === "string" &&
+      Array.isArray(parts) &&
+      parts.some((p: any) => p?.kind === "text")
+    ) {
       recordSentStreamingTextId(taskId, result.streamingTextId);
     }
   }
