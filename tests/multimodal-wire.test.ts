@@ -50,7 +50,7 @@ describe("real OpenClaw OpenAI-compatible HTTP serialization", () => {
     [["text", "image"], true],
     [["text"], false],
     [undefined, false],
-  ])("applies modelInput %j to actual image_url payload", async (rawInput, native) => {
+  ])("applies modelInput %j to the HTTP image payload and system prompt", async (rawInput, native) => {
     const requests: Array<{ body: any; headers: Headers }> = [];
     // Intercept the transport only; model normalization, provider wrapping,
     // SDK serialization and SSE response parsing all use the real code.
@@ -90,6 +90,10 @@ describe("real OpenClaw OpenAI-compatible HTTP serialization", () => {
     });
 
     expect(requests).toHaveLength(1);
+    const systemPrompt = requests[0].body.messages.find((message: any) => message.role === "system").content;
+    expect(systemPrompt).toContain(native
+      ? "## 本轮模型输入能力\n支持图片输入"
+      : "## 本轮模型输入能力\n仅支持文本输入");
     const content = requests[0].body.messages.find((message: any) => message.role === "user").content;
     const imageParts = Array.isArray(content) ? content.filter((part: any) => part.type === "image_url") : [];
     expect(imageParts).toHaveLength(native ? 1 : 0);
