@@ -1,12 +1,14 @@
 // 文件消息延迟下发注册表（高版本链路）。
 //
-// send_file_to_user / 跨设备任务结果回传等场景在 turn 中途产生待下发文件，
-// 但协议要求文件帧在【最后一个正文帧之后、引用（reference）帧之前】统一下发 ——
-// 工具调用点立即发送会插队在正文流中间。因此工具侧只攒批到本注册表（上传在
-// 调用点完成，仅帧下发延后），由 turn 收尾序列（reply-dispatcher onIdle 的
-// terminal-text-complete 之后 / conversation-manager.deliverSubagentFinalResult
-// 的正文完成帧之后）统一取出下发。低版本链路 / cron 上下文不经过本注册表
-// （工具内直接发送，见 send-file-to-user-tool）。
+// send_file_to_user / 跨设备任务结果回传 / subagent 等待期间的 sendMedia
+// （图片等）等场景在 turn 中途产生待下发文件，但协议要求文件帧在【最后一个
+// 正文帧之后、引用（reference）帧之前】统一下发 —— 工具调用点立即发送会插队
+// 在正文流中间（subagent 场景下直发经 WS 绕过出站队列，还可能落在合并终帧
+// 之后）。因此工具侧只攒批到本注册表（上传在调用点完成，仅帧下发延后），由
+// turn 收尾序列（reply-dispatcher onIdle 的 terminal-text-complete 之后 /
+// conversation-manager.deliverSubagentFinalResult 的正文完成帧之前）统一取出
+// 下发。低版本链路 / cron 上下文不经过本注册表（工具内直接发送，见
+// send-file-to-user-tool / xyOutbound.sendMedia 的兜底直发分支）。
 //
 // 生命周期与 pending-references 一致：completeTask / deleteSession 时随任务
 // 释放。下发即 drain（读取并清空），终帧后不残留。
