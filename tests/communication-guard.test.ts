@@ -1,52 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { completeTask, deleteSession, markTurnCanceled, registerTask } from "../src/conversation/conversation-manager.js";
+import { completeTask, deleteSession, getCurrentTask, markTurnCanceled, registerTask } from "../src/conversation/conversation-manager.js";
 import { sendCommand } from "../src/formatter.js";
-import { requestsRepeatedCommunication } from "../src/tools/communication-guard.js";
+import {
+  createCommunicationClassifier,
+  REPEATED_COMMUNICATION_MESSAGE,
+  UNCONFIRMED_COMMUNICATION_MESSAGE,
+  type CommunicationDecision,
+} from "../src/tools/communication-guard.js";
+import type { AssistantMessage } from "openclaw/plugin-sdk/llm";
 import type { A2ACommand, XYChannelConfig } from "../src/types.js";
 
 const { sendMessage } = vi.hoisted(() => ({ sendMessage: vi.fn() }));
 vi.mock("../src/transport/client.js", () => ({
   getXYWebSocketManager: () => ({ sendMessage }),
 }));
-
-describe("repeated call and SMS requests", () => {
-  it.each([
-    "帮我给xxxx拨打五次电话",
-    "请给张三打２通电话",
-    "给张三拨打电话12次",
-    "多次给张三打电话",
-    "连续给张三打电话",
-    "给张三打电话直到接通",
-    "给张三打电话，打到他接为止",
-    "给张三打电话，没人接就再打",
-    "给张三打电话，连着打五次",
-    "给张三打电话，然后再打一次",
-    "给李四发5条短信",
-    "给李四发同一条短信五遍",
-    "给李四发短信，接着再发一遍",
-    "给李四发短信，没回复就继续发",
-    "反复给李四发送短信，内容是请回电",
-    "给李四发五次短信：会议取消",
-  ])("blocks %s", (text) => {
-    expect(requestsRepeatedCommunication(text)).toBe(true);
-  });
-
-  it.each([
-    "给张三打一次电话",
-    "给张三拨打电话1次",
-    "拨打10086",
-    "拨打医院电话预约五次检查",
-    "给张三发一条短信，内容是请回电",
-    "给李四发短信说“我给你打了五次电话”",
-    "给李四发短信，内容是我给你打了五次电话",
-    "给李四发短信询问能不能安排两次面试",
-    "别连续给张三打电话",
-    "我昨天给张三打了五次电话",
-    "为什么不能多次拨打电话？",
-  ])("passes %s", (text) => {
-    expect(requestsRepeatedCommunication(text)).toBe(false);
-  });
-});
 
 const config = {} as XYChannelConfig;
 const sessionId = "communication-test-session";
@@ -68,19 +35,107 @@ function sms(content = "请回电", phoneNumber = "+8613800000000"): A2ACommand 
   };
 }
 
+function modelReply(text: string, stopReason = "stop") {
+  return { stopReason, content: [{ type: "text", text }] } as AssistantMessage;
+}
+
+function registerReview(
+  query: string,
+  stream = vi.fn(async () => modelReply("single")),
+  turnId = taskId,
+) {
+  registerTask(sessionId, turnId, messageId, query);
+  const task = getCurrentTask(sessionId)!;
+  task.communicationPolicy!.classify = createCommunicationClassifier(stream, query);
+  return stream;
+}
+
 describe("call and SMS command delivery", () => {
   beforeEach(() => {
     sendMessage.mockReset().mockResolvedValue(undefined);
-    registerTask(sessionId, taskId, messageId);
+    registerReview("给张三打个电话，再发条短信");
   });
 
-  afterEach(() => deleteSession(sessionId));
+  afterEach(() => {
+    vi.useRealTimers();
+    deleteSession(sessionId);
+  });
+
+  it.each([
+    ["帮我给张三拨打五次电话", call(), "StartCall"],
+    ["给张三打个六次", call(), "StartCall"],
+    ["给他打个七次", call(), "StartCall"],
+    ["打到他肯接为止", call(), "StartCall"],
+    ["给李四发短信，隔一会儿再发一遍", sms(), "SendShortMessage"],
+  ] as const)("blocks %s before the first device command when the reviewer returns repeat", async (query, command, action) => {
+    const stream = registerReview(query, vi.fn(async () => modelReply("repeat")));
+    await expect(sendCommand({ ...params, command })).rejects.toThrow(REPEATED_COMMUNICATION_MESSAGE);
+    expect(sendMessage).not.toHaveBeenCalled();
+    const [reviewContext] = stream.mock.calls[0] as unknown as [{ messages: Array<{ content: string }>; tools?: unknown[] }];
+    expect(JSON.parse(reviewContext.messages[0].content)).toEqual({ query, action });
+    expect(reviewContext.tools).toBeUndefined();
+  });
+
+  it.each([["unclear", "stop"], ["single", "length"], ["single.", "stop"]] as const)(
+    "blocks an unconfirmed review (%s, %s)",
+    async (text, reason) => {
+      registerReview("给张三打个电话", vi.fn(async () => modelReply(text, reason)));
+      await expect(sendCommand({ ...params, command: call() })).rejects.toThrow(UNCONFIRMED_COMMUNICATION_MESSAGE);
+      expect(sendMessage).not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks a missing classifier or a failed model review", async () => {
+    registerTask(sessionId, taskId, messageId, "打个电话");
+    await expect(sendCommand({ ...params, command: call() })).rejects.toThrow(UNCONFIRMED_COMMUNICATION_MESSAGE);
+    registerReview("打个电话", vi.fn().mockRejectedValue(new Error("review unavailable")));
+    await expect(sendCommand({ ...params, command: call() })).rejects.toThrow(UNCONFIRMED_COMMUNICATION_MESSAGE);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("aborts a timed-out review and sends zero device commands", async () => {
+    vi.useFakeTimers();
+    let reviewSignal: AbortSignal | undefined;
+    const classify = createCommunicationClassifier(async (_context, signal) => {
+      reviewSignal = signal;
+      return new Promise(() => {});
+    }, "给张三打个电话");
+    getCurrentTask(sessionId)!.communicationPolicy!.classify = classify;
+    const done = expect(sendCommand({ ...params, command: call() })).rejects.toThrow(UNCONFIRMED_COMMUNICATION_MESSAGE);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await done;
+    expect(reviewSignal?.aborted).toBe(true);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("checks that the reviewed turn is still active after waiting for the model", async () => {
+    let resolve: (decision: CommunicationDecision) => void;
+    getCurrentTask(sessionId)!.communicationPolicy!.classify = () => new Promise((done) => { resolve = done; });
+    const done = expect(sendCommand({ ...params, command: call() })).rejects.toThrow("当前请求已结束");
+    registerReview("给李四发一条短信", undefined, "new-turn");
+    resolve!("single");
+    await done;
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("rejects an approval from before a successful steer while the old turn is closing", async () => {
+    let resolve: (decision: CommunicationDecision) => void;
+    const task = getCurrentTask(sessionId)!;
+    task.communicationPolicy!.classify = () => new Promise((done) => { resolve = done; });
+    const done = expect(sendCommand({ ...params, command: call() })).rejects.toThrow("当前请求已结束");
+    task.communicationPolicy = undefined;
+    resolve!("single");
+    await done;
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
 
   it("reserves a call across parallel sends, SIM slots and number formatting", async () => {
+    const stream = registerReview("给张三打个电话");
     const first = sendCommand({ ...params, command: call() });
     const duplicate = sendCommand({ ...params, command: call("+86 138-0000-0000", 1) });
     await expect(duplicate).rejects.toThrow("已阻止重复下发");
     await first;
+    expect(stream).toHaveBeenCalledTimes(1);
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
@@ -105,7 +160,7 @@ describe("call and SMS command delivery", () => {
     await sendCommand({ ...params, command: sms("会议取消") });
     await sendCommand({ ...params, command: call() });
     completeTask(sessionId, taskId);
-    registerTask(sessionId, "next-turn", "next-message");
+    registerReview("给张三打个电话", undefined, "next-turn");
     await sendCommand({ ...params, taskId: "next-turn", messageId: "next-message", command: call() });
     expect(sendMessage).toHaveBeenCalledTimes(4);
   });

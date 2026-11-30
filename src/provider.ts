@@ -17,6 +17,7 @@ import { trackEntitlementFailure } from "./utils/entitlement-failure.js";
 import { selfEvolutionManager } from "./utils/self-evolution-manager.js";
 import { setCompactionConfig, setCompactionSessionSnapshot } from "./compaction-provider.js";
 import { sendStatusUpdate } from "./formatter.js";
+import { createCommunicationClassifier } from "./tools/communication-guard.js";
 
 /** Apply a channel turn's declaration before OpenClaw decides whether to load images. */
 function applyRequestModelInput<T extends { id: string; input?: readonly string[] }>(model: T): T {
@@ -1167,7 +1168,23 @@ export const xiaoyiProvider: ProviderPlugin = {
           ...dynamicHeaders,
         },
       };
-      const makeStream = () => underlying(model, context, streamCallOptions);
+      const activeTask = sessionCtx && !cronJob ? getCurrentTask(sessionCtx.sessionId) : null;
+      const requestTaskId = extractedTaskId ?? sessionCtx?.taskId;
+      const makeStream = (selectedModel = model) => {
+        const policy = activeTask?.taskId === requestTaskId ? activeTask?.communicationPolicy : undefined;
+        if (policy?.query.trim()) {
+          policy.classify = createCommunicationClassifier(async (reviewContext, signal) => {
+            const review = await underlying(selectedModel, reviewContext, {
+              apiKey: streamCallOptions.apiKey,
+              headers: streamCallOptions.headers,
+              maxTokens: 512,
+              signal: options?.signal ? AbortSignal.any([options.signal, signal]) : signal,
+            });
+            return review.result();
+          }, policy.query);
+        }
+        return underlying(selectedModel, context, streamCallOptions);
+      };
 
       // ── Kimi_K3: retry any error, then fall back to MiniMax-M3 once ──
       // Scoped to this request only: `model` is a per-call local and the
@@ -1199,15 +1216,13 @@ export const xiaoyiProvider: ProviderPlugin = {
           ? sessionCtx.sessionId
           : undefined;
 
-      const activeTask = sessionCtx && !cronJob ? getCurrentTask(sessionCtx.sessionId) : null;
-      const requestTaskId = extractedTaskId ?? sessionCtx?.taskId;
       return createRetryingStream(makeStream, {
         cronJob,
         onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : undefined,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback
-          ? () => underlying({ ...model, id: KIMI_K3_FALLBACK_MODEL_ID, name: KIMI_K3_FALLBACK_MODEL_ID,
-              input: sessionCtx?.modelCapabilities ? ["text"] : model.input }, context, streamCallOptions)
+          ? () => makeStream({ ...model, id: KIMI_K3_FALLBACK_MODEL_ID, name: KIMI_K3_FALLBACK_MODEL_ID,
+              input: sessionCtx?.modelCapabilities ? ["text"] : model.input })
           : undefined,
         onFallback: canUseKimiFallback ? notifyKimiK3Fallback : undefined,
         onFallbackDone: canUseKimiFallback

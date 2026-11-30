@@ -22,7 +22,6 @@ import {
   shouldNudgeForSelfEvolutionKeyword,
 } from "../self-evolution-keyword.js";
 import { runWithSessionContext } from "../tools/session-manager.js";
-import { REPEATED_COMMUNICATION_MESSAGE, requestsRepeatedCommunication } from "../tools/communication-guard.js";
 import { configManager } from "../utils/config-manager.js";
 import { addPushId } from "../utils/pushid-manager.js";
 import { getPushDataById } from "../utils/pushdata-manager.js";
@@ -39,6 +38,7 @@ import {
   hasActiveTask,
   bindSessionKey,
   getSession,
+  getCurrentTask,
   getWaitState,
   hasWaitState,
   markParentSettled,
@@ -160,9 +160,7 @@ async function failBeforeDispatch(params: {
     }),
   });
   await outboundQueue.whenIdle();
-  if (getSession(sessionId)?.tasks.some((task) => task.taskId === taskId)) {
-    completeTask(sessionId, taskId);
-  }
+  completeTask(sessionId, taskId);
 }
 
 /**
@@ -451,16 +449,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       });
     }
 
-    const text = extractTextFromParts(parsed.parts);
-    if (requestsRepeatedCommunication(text)) {
-      log.warn("[COMMUNICATION-GUARD] Rejected repeated call or SMS request");
-      await failBeforeDispatch({
-        config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
-        text: REPEATED_COMMUNICATION_MESSAGE, stepName: "请求未执行",
-      });
-      return;
-    }
-
     // ✅ Resolve agent route (following feishu pattern)
     // accountId is "default" for XY (single account mode)
     // Use sessionId as peer.id to ensure all messages in the same session share context
@@ -495,6 +483,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       );
     }
 
+    const text = extractTextFromParts(parsed.parts);
     let textForAgent = text || "";
 
     // Self-evolution keyword nudge — only for real user messages
@@ -592,6 +581,9 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
             source: "user",
           });
       if (steerResult.ok) {
+        // Until the new turn is registered, a pending review must not authorize the old turn.
+        const previousTask = getCurrentTask(parsed.sessionId);
+        if (previousTask) previousTask.communicationPolicy = undefined;
         // steer 生效：第 N 轮已入站未发出的内容一律不再下发 —— 出站队列里
         // 旧 taskId 的待发帧（正文/状态卡命令/文件/引用）全部 purge；装配器
         // 里已累积未入队的文本切段清空。此后端侧只会收到：下方补发的第 N 轮
@@ -621,7 +613,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
             log.error(`[BOT-STEER] Failed to close previous device task:`, err);
           }
         }
-        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId, text);
         log.log(`[BOT-STEER] Direct steer succeeded — message injected into active run`);
         // 在途调用正在流式产出（思考/正文流活跃）：置抑制窗口——窗口内第 N 轮
         // 剩余流式内容只丢帧不记账，在途调用的首个 message_end 处解除（见
@@ -707,7 +699,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
 
     // steer 回退等待结束：停保活心跳，正式注册第 N+1 轮任务（接管后续输出）。
     clearInterval(steerWaitKeepAliveTimer);
-    registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+    registerTask(parsed.sessionId, parsed.taskId, parsed.messageId, text);
     if (!isUpdate || ((steerFailReason === "no-active-run" || strictFullTurn) &&
         !hasWaitState(parsed.sessionId))) {
       bindSessionKey(route.sessionKey, parsed.sessionId, parsed.taskId, parsed.messageId);

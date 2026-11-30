@@ -11,11 +11,13 @@
 
 import { StreamAssembler } from "./stream-assembler.js";
 import { OutboundQueue } from "./outbound-queue.js";
+import type { CommunicationPolicy } from "../tools/communication-guard.js";
 
 export interface TaskEntry {
   taskId: string;
   messageId: string;
   updatedAt: number;
+  communicationPolicy?: CommunicationPolicy;
   /** Call and SMS commands reserved for this turn, including uncertain delivery. */
   communicationCommands?: Set<string>;
 }

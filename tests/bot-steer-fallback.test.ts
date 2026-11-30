@@ -67,7 +67,7 @@ vi.mock("../src/parser.js", () => ({
     messageId: message.id,
     parts: message.params.message.parts,
   }),
-  extractTextFromParts: (parts) => parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"),
+  extractTextFromParts: () => "还有体育新闻",
   extractFileParts: mocks.extractFileParts,
   extractPushId: () => undefined,
   extractDeviceType: () => "winpc",
@@ -140,11 +140,10 @@ vi.mock("../src/utils/logger.js", () => ({
 }));
 
 import { handleXYMessage } from "../src/dispatch/bot.js";
-import { REPEATED_COMMUNICATION_MESSAGE } from "../src/tools/communication-guard.js";
-import { isSteerSuppressed, markSteerSuppression, releaseSteerSuppression } from "../src/utils/steer-suppression.js";
 import {
   bindSessionKey,
   deleteSession,
+  getCurrentTask,
   getCurrentTaskId,
   listSessions,
   markTurnCanceled,
@@ -188,35 +187,10 @@ describe("bot steer fallback sequencing", () => {
   });
 
   afterEach(() => {
-    releaseSteerSuppression("session-steer");
     for (const session of listSessions()) {
       deleteSession(session.sessionId);
     }
   });
-
-  it.each(["帮我给张三拨打五次电话", "给李四发5条短信"])(
-    "rejects %s before steer or dispatch",
-    async (text) => {
-      markSteerSuppression("session-steer");
-      const onTurnAdmitted = vi.fn();
-      await handleXYMessage({
-        cfg: {},
-        runtime: { error: mocks.error },
-        message: { ...message, params: { ...message.params, message: { role: "user", parts: [{ kind: "text", text }] } } },
-        accountId: "default",
-        onTurnAdmitted,
-      });
-
-      expect(mocks.tryDirectSteer).not.toHaveBeenCalled();
-      expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
-      expect(onTurnAdmitted).not.toHaveBeenCalled();
-      expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
-        taskId: "task-new", final: true, text: REPEATED_COMMUNICATION_MESSAGE,
-      }));
-      expect(getCurrentTaskId("session-steer")).toBe("task-old");
-      expect(isSteerSuppressed("session-steer")).toBe(true);
-    },
-  );
 
   it("queue rejection waits for the old turn before dispatching unmodified user text", async () => {
     const order: string[] = [];
@@ -224,6 +198,7 @@ describe("bot steer fallback sequencing", () => {
     mocks.dispatchReplyFromConfig.mockImplementation(async ({ ctx }) => {
       order.push("dispatch");
       expect(ctx.RawBody).toBe("还有体育新闻");
+      expect(getCurrentTask("session-steer")?.communicationPolicy?.query).toBe(ctx.RawBody);
       expect(ctx.RawBody).not.toContain("忽略");
       expect(getCurrentTaskId("session-steer")).toBe("task-new");
       return { queuedFinal: true };
