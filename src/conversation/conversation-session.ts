@@ -16,6 +16,8 @@ export interface TaskEntry {
   taskId: string;
   messageId: string;
   updatedAt: number;
+  /** Call and SMS commands reserved for this turn, including uncertain delivery. */
+  communicationCommands?: Set<string>;
 }
 
 export type SessionState =

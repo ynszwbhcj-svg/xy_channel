@@ -22,6 +22,7 @@ import {
   shouldNudgeForSelfEvolutionKeyword,
 } from "../self-evolution-keyword.js";
 import { runWithSessionContext } from "../tools/session-manager.js";
+import { REPEATED_COMMUNICATION_MESSAGE, requestsRepeatedCommunication } from "../tools/communication-guard.js";
 import { configManager } from "../utils/config-manager.js";
 import { addPushId } from "../utils/pushid-manager.js";
 import { getPushDataById } from "../utils/pushdata-manager.js";
@@ -159,7 +160,9 @@ async function failBeforeDispatch(params: {
     }),
   });
   await outboundQueue.whenIdle();
-  completeTask(sessionId, taskId);
+  if (getSession(sessionId)?.tasks.some((task) => task.taskId === taskId)) {
+    completeTask(sessionId, taskId);
+  }
 }
 
 /**
@@ -448,6 +451,16 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       });
     }
 
+    const text = extractTextFromParts(parsed.parts);
+    if (requestsRepeatedCommunication(text)) {
+      log.warn("[COMMUNICATION-GUARD] Rejected repeated call or SMS request");
+      await failBeforeDispatch({
+        config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
+        text: REPEATED_COMMUNICATION_MESSAGE, stepName: "请求未执行",
+      });
+      return;
+    }
+
     // ✅ Resolve agent route (following feishu pattern)
     // accountId is "default" for XY (single account mode)
     // Use sessionId as peer.id to ensure all messages in the same session share context
@@ -482,8 +495,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       );
     }
 
-    // Extract text and files from parts
-    const text = extractTextFromParts(parsed.parts);
     let textForAgent = text || "";
 
     // Self-evolution keyword nudge — only for real user messages
