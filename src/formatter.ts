@@ -2,8 +2,6 @@
 // 纯 A2A 帧构建器：只负责组帧，最后一跳统一走 conversation/outbound-gateway。
 import { v4 as uuidv4 } from "uuid";
 import { sendWsFrame } from "./conversation/outbound-gateway.js";
-import { getCurrentTask, isTurnCanceled } from "./conversation/conversation-manager.js";
-import { identifyCommunicationCommand, requireSingleCommunication } from "./tools/communication-guard.js";
 import { getOrCreateStreamingTextId, peekStreamingTextId, peekLastSentStreamingTextId, releaseStreamingTextId } from "./utils/streaming-text-id.js";
 import { isReasoningFinished as readReasoningFinished, releaseReasoningState } from "./utils/reasoning-state.js";
 import { releaseReasoningSegment, peekReasoningSegmentSeq } from "./utils/reasoning-segment.js";
@@ -453,31 +451,6 @@ export async function sendCommand(params: SendCommandParams): Promise<void> {
   }
 
   // ── Normal mode: WebSocket ─────────────────────────────────────
-
-  const communication = commands.map(identifyCommunicationCommand).filter((item) => item !== undefined);
-  if (communication.length > 0) {
-    const task = getCurrentTask(sessionId);
-    if (task?.taskId !== taskId || isTurnCanceled(sessionId, taskId)) {
-      throw new Error("当前请求已结束，未下发电话或短信指令。");
-    }
-
-    const policy = task.communicationPolicy;
-    await requireSingleCommunication(policy, new Set(communication.map(({ action }) => action)));
-    const currentTask = getCurrentTask(sessionId);
-    if (currentTask?.taskId !== taskId || currentTask.communicationPolicy !== policy || isTurnCanceled(sessionId, taskId)) {
-      throw new Error("当前请求已结束，未下发电话或短信指令。");
-    }
-
-    const reserved = new Set(currentTask.communicationCommands);
-    for (const { key } of communication) {
-      if (reserved.has(key)) {
-        throw new Error("本次请求包含重复的电话或短信指令，已阻止重复下发，请勿重试。");
-      }
-      reserved.add(key);
-    }
-    // Reserve before sending, and keep the reservation if delivery is uncertain.
-    currentTask.communicationCommands = reserved;
-  }
 
   // Build artifact update with command as data
   // Wrap command in commands array as per protocol requirement

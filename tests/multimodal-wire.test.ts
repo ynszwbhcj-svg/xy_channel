@@ -8,7 +8,6 @@ import { xiaoyiProvider } from "../src/provider.js";
 import { extractModelInput, extractModelName } from "../src/parser.js";
 import { loadNativeImages } from "../src/native-images.js";
 import { runWithSessionContext } from "../src/tools/session-manager.js";
-import { deleteSession, getCurrentTask, registerTask } from "../src/conversation/conversation-manager.js";
 
 vi.mock("../src/utils/logger.js", () => ({
   logger: { log: vi.fn(), error: vi.fn(), warn: vi.fn() },
@@ -29,10 +28,10 @@ const model = {
   contextWindow: 128000, maxTokens: 4096,
 };
 
-function successStream(text = "图片已收到"): Response {
+function successStream(): Response {
   const frames = [
     { id: "test", object: "chat.completion.chunk", created: 1, model: model.id,
-      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] },
+      choices: [{ index: 0, delta: { role: "assistant", content: "图片已收到" }, finish_reason: null }] },
     { id: "test", object: "chat.completion.chunk", created: 1, model: model.id,
       choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
   ];
@@ -47,46 +46,6 @@ afterEach(async () => {
 });
 
 describe("real OpenClaw OpenAI-compatible HTTP serialization", () => {
-  it("reviews only the original query on demand through the same model endpoint", async () => {
-    const sessionId = "wire-communication";
-    const taskId = sessionId + "&interaction";
-    const query = "给张三打个七次";
-    const requests: Array<{ body: any; headers: Headers }> = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
-      requests.push({ body: JSON.parse(init.body), headers: new Headers(init.headers) });
-      return successStream(requests.length === 1 ? "开始处理" : "repeat");
-    }));
-
-    registerTask(sessionId, taskId, "wire-message", query);
-    try {
-      await runWithSessionContext({
-        config: {} as any, sessionId, taskId, messageId: "wire-message", agentId: "default",
-      }, async () => {
-        const wrapped = xiaoyiProvider.wrapStreamFn!({ streamFn: streamSimple } as any)!;
-        const result = await wrapped(model as any, {
-          messages: [
-            { role: "user", timestamp: 1, content: "较早的对话内容" },
-            { role: "user", timestamp: 2, content: query },
-          ],
-        }, { apiKey: "integration-test-key" });
-        for await (const _event of result) { /* consume the real SDK response */ }
-        expect((await result.result()).stopReason).toBe("stop");
-        expect(requests).toHaveLength(1);
-        expect(await getCurrentTask(sessionId)?.communicationPolicy?.classify?.("StartCall")).toBe("repeat");
-      });
-      expect(requests).toHaveLength(2);
-      const review = requests[1];
-      expect(review.body.model).toBe(model.id);
-      expect(review.headers.get("x-hag-trace-id")).toBe(taskId);
-      expect(review.body.tools).toBeUndefined();
-      const userMessages = review.body.messages.filter((message: any) => message.role === "user");
-      expect(userMessages).toHaveLength(1);
-      expect(JSON.parse(userMessages[0].content)).toEqual({ action: "StartCall", query });
-    } finally {
-      deleteSession(sessionId);
-    }
-  });
-
   it.each([
     [["text", "image"], true],
     [["text"], false],

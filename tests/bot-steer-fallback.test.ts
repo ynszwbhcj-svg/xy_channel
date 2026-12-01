@@ -143,7 +143,6 @@ import { handleXYMessage } from "../src/dispatch/bot.js";
 import {
   bindSessionKey,
   deleteSession,
-  getCurrentTask,
   getCurrentTaskId,
   listSessions,
   markTurnCanceled,
@@ -198,7 +197,6 @@ describe("bot steer fallback sequencing", () => {
     mocks.dispatchReplyFromConfig.mockImplementation(async ({ ctx }) => {
       order.push("dispatch");
       expect(ctx.RawBody).toBe("还有体育新闻");
-      expect(getCurrentTask("session-steer")?.communicationPolicy?.query).toBe(ctx.RawBody);
       expect(ctx.RawBody).not.toContain("忽略");
       expect(getCurrentTaskId("session-steer")).toBe("task-new");
       return { queuedFinal: true };
