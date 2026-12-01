@@ -215,7 +215,7 @@ describe("bot steer fallback sequencing", () => {
   it.each([
     { deviceType: "phone", appVer: "11.7.10.212", legacy: false },
     { deviceType: "phone", appVer: "11.7.10.211", legacy: true },
-    { deviceType: "phone", appVer: undefined, legacy: false },
+    { deviceType: "phone", appVer: undefined, legacy: true },
     { deviceType: "smartWatch", appVer: "11.7.10.212", legacy: true },
     { deviceType: "winpc", appVer: "11.7.10.212", legacy: true },
     { deviceType: undefined, appVer: "11.7.10.212", legacy: true },
