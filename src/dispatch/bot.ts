@@ -306,8 +306,8 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
     if (appVer) {
       log.log(`[BOT] Extracted app_ver: ${appVer}`);
     }
-    // 低版本判定（低于 11.7.10.212）：本 turn 所有出站帧 isNew 置 false
-    markAppVersion(parsed.taskId, appVer);
+    // 仅高版本 phone 走新链路；其他设备及低版本统一走老下发逻辑。
+    markAppVersion(parsed.taskId, appVer, deviceType);
     const sdkApiVersion = extractSdkApiVersion(parsed.parts);
     if (sdkApiVersion) {
       log.log(`[BOT] Extracted sdk_api_version: ${sdkApiVersion}`);
