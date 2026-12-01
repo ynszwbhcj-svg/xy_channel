@@ -1,10 +1,9 @@
-// 低版本 App 判定注册表。
+// 老下发链路判定注册表。
 //
-// 上行消息的 variables.systemVariables.app_ver 携带小艺 App 版本号；
-// 低于 LEGACY_APP_VERSION（11.7.10.212）的版本不支持 A2A 链路下发的
-// isNew 标识 —— 这些版本的会话，所有出站帧的 isNew 置为 false。
-//   - 按 taskId 记录：消息入口（bot.ts）抽取 app_ver 时标记；
-//   - 未携带 app_ver 的消息不标记（默认非低版本，isNew 保持 true）；
+// 仅 phone 且 app_ver 不低于 LEGACY_APP_VERSION（11.7.10.212）时走新链路；
+// 非 phone（含缺少 device_type）均走老链路，出站帧 isNew=false。
+// phone 缺少 app_ver 时保持原逻辑：不标记，默认新链路。
+//   - 按 taskId 记录：消息入口（bot.ts）抽取 app_ver/device_type 时标记；
 //   - turn 结束（final 帧发出）或会话销毁时释放。
 //
 // 叶子模块：不依赖 conversation/dispatch 层。
@@ -12,7 +11,7 @@
 /** 低版本阈值：低于 11.7.10.212 视为低版本。 */
 const LEGACY_APP_VERSION = [11, 7, 10, 212] as const;
 
-/** taskId → 是否低版本。 */
+/** taskId → 是否走老下发链路。 */
 const legacyAppVersionByTask = new Map<string, boolean>();
 
 /** 逐段数值比较：appVer 低于阈值返回 true；等于或高于返回 false。 */
@@ -27,13 +26,21 @@ export function isBelowLegacyAppVersion(appVer: string): boolean {
   return false;
 }
 
-/** 消息入口标记本 taskId 的 App 版本（appVer 缺失时不标记，保持默认）。 */
-export function markAppVersion(taskId: string, appVer: string | null | undefined): void {
+/** 消息入口标记本 taskId 的下发链路：仅高版本 phone 走新链路。 */
+export function markAppVersion(
+  taskId: string,
+  appVer: string | null | undefined,
+  deviceType?: string,
+): void {
+  if (deviceType !== "phone") {
+    legacyAppVersionByTask.set(taskId, true);
+    return;
+  }
   if (!appVer) return;
   legacyAppVersionByTask.set(taskId, isBelowLegacyAppVersion(appVer));
 }
 
-/** 查询指定 taskId 是否低版本（默认 false）。 */
+/** 查询指定 taskId 是否走老下发链路（默认 false）。 */
 export function isLegacyAppVersion(taskId: string): boolean {
   return legacyAppVersionByTask.get(taskId) === true;
 }
