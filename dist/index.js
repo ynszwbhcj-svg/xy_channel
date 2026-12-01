@@ -5124,7 +5124,11 @@ function isBelowLegacyAppVersion(appVer) {
   }
   return false;
 }
-function markAppVersion(taskId, appVer) {
+function markAppVersion(taskId, appVer, deviceType) {
+  if (deviceType !== "phone") {
+    legacyAppVersionByTask.set(taskId, true);
+    return;
+  }
   if (!appVer) return;
   legacyAppVersionByTask.set(taskId, isBelowLegacyAppVersion(appVer));
 }
@@ -22077,7 +22081,7 @@ async function handleXYMessage(params) {
     if (appVer) {
       log.log(`[BOT] Extracted app_ver: ${appVer}`);
     }
-    markAppVersion(parsed.taskId, appVer);
+    markAppVersion(parsed.taskId, appVer, deviceType);
     const sdkApiVersion = extractSdkApiVersion(parsed.parts);
     if (sdkApiVersion) {
       log.log(`[BOT] Extracted sdk_api_version: ${sdkApiVersion}`);
