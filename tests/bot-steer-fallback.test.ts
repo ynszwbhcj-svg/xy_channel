@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   tryDirectSteer: vi.fn(),
   createXYReplyDispatcher: vi.fn(),
+  createLegacyReplyDispatcher: vi.fn(),
   dispatchReplyFromConfig: vi.fn(),
   resolveActiveEmbeddedRunSessionId: vi.fn(),
   sendStatusUpdate: vi.fn(),
+  legacySendStatusUpdate: vi.fn(),
   sendA2AResponse: vi.fn(),
   sendDisplayTaskCardData: vi.fn(),
   extractModelInput: vi.fn(),
   extractModelName: vi.fn(),
+  extractDeviceType: vi.fn(),
+  extractAppVer: vi.fn(),
   extractFileParts: vi.fn(),
   downloadFilesFromParts: vi.fn(),
   loadNativeImages: vi.fn(),
@@ -60,6 +64,14 @@ vi.mock("../src/dispatch/reply-dispatcher.js", () => ({
   createXYReplyDispatcher: mocks.createXYReplyDispatcher,
 }));
 
+vi.mock("../src/legacy/reply-dispatcher.js", () => ({
+  createLegacyReplyDispatcher: mocks.createLegacyReplyDispatcher,
+}));
+
+vi.mock("../src/legacy/formatter.js", () => ({
+  sendStatusUpdate: mocks.legacySendStatusUpdate,
+}));
+
 vi.mock("../src/parser.js", () => ({
   parseA2AMessage: (message) => ({
     sessionId: message.params.sessionId,
@@ -70,8 +82,8 @@ vi.mock("../src/parser.js", () => ({
   extractTextFromParts: () => "还有体育新闻",
   extractFileParts: mocks.extractFileParts,
   extractPushId: () => undefined,
-  extractDeviceType: () => "winpc",
-  extractAppVer: () => undefined,
+  extractDeviceType: mocks.extractDeviceType,
+  extractAppVer: mocks.extractAppVer,
   extractSdkApiVersion: () => undefined,
   extractModelName: mocks.extractModelName,
   extractModelInput: mocks.extractModelInput,
@@ -140,6 +152,7 @@ vi.mock("../src/utils/logger.js", () => ({
 }));
 
 import { handleXYMessage } from "../src/dispatch/bot.js";
+import { releaseAppVersion } from "../src/utils/app-version.js";
 import {
   bindSessionKey,
   deleteSession,
@@ -167,6 +180,8 @@ describe("bot steer fallback sequencing", () => {
     mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue(undefined);
     mocks.extractModelInput.mockReturnValue({ input: ["text"], supportsNativeImages: false, source: "missing" });
     mocks.extractModelName.mockReturnValue(undefined);
+    mocks.extractDeviceType.mockReturnValue("phone");
+    mocks.extractAppVer.mockReturnValue("11.7.10.212");
     mocks.extractFileParts.mockReturnValue([]);
     mocks.downloadFilesFromParts.mockResolvedValue([]);
     mocks.loadNativeImages.mockResolvedValue([]);
@@ -174,13 +189,16 @@ describe("bot steer fallback sequencing", () => {
     mocks.runWithSessionContext.mockImplementation((_ctx, fn) => fn());
     mocks.sendDisplayTaskCardData.mockResolvedValue(undefined);
     mocks.sendStatusUpdate.mockResolvedValue(undefined);
+    mocks.legacySendStatusUpdate.mockResolvedValue(undefined);
     mocks.sendA2AResponse.mockResolvedValue(undefined);
-    mocks.createXYReplyDispatcher.mockReturnValue({
+    const dispatcher = {
       dispatcher: {},
       replyOptions: {},
       markDispatchIdle: vi.fn(),
       startStatusInterval: vi.fn(),
-    });
+    };
+    mocks.createXYReplyDispatcher.mockReturnValue(dispatcher);
+    mocks.createLegacyReplyDispatcher.mockReturnValue(dispatcher);
     mocks.dispatchReplyFromConfig.mockResolvedValue({ queuedFinal: true });
     registerTask("session-steer", "task-old", "message-old");
     bindSessionKey("agent:main:direct:session-steer", "session-steer", "task-old", "message-old");
@@ -190,6 +208,38 @@ describe("bot steer fallback sequencing", () => {
     for (const session of listSessions()) {
       deleteSession(session.sessionId);
     }
+    releaseAppVersion("task-new");
+    releaseAppVersion("task-old");
+  });
+
+  it.each([
+    { deviceType: "phone", appVer: "11.7.10.212", legacy: false },
+    { deviceType: "phone", appVer: "11.7.10.211", legacy: true },
+    { deviceType: "phone", appVer: undefined, legacy: false },
+    { deviceType: "smartWatch", appVer: "11.7.10.212", legacy: true },
+    { deviceType: "winpc", appVer: "11.7.10.212", legacy: true },
+    { deviceType: undefined, appVer: "11.7.10.212", legacy: true },
+  ])("selects the expected delivery link for $deviceType (appVer=$appVer)", async ({ deviceType, appVer, legacy }) => {
+    deleteSession("session-steer");
+    mocks.extractDeviceType.mockReturnValue(deviceType);
+    mocks.extractAppVer.mockReturnValue(appVer);
+
+    await handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message,
+      accountId: "default",
+    });
+    await getOrCreateSession("session-steer").outboundQueue.whenIdle();
+
+    expect(mocks.createLegacyReplyDispatcher).toHaveBeenCalledTimes(legacy ? 1 : 0);
+    expect(mocks.createXYReplyDispatcher).toHaveBeenCalledTimes(legacy ? 0 : 1);
+    expect(mocks.legacySendStatusUpdate).toHaveBeenCalledTimes(legacy ? 1 : 0);
+    expect(mocks.sendDisplayTaskCardData).toHaveBeenCalledTimes(legacy ? 0 : 1);
+    expect(mocks.runWithSessionContext).toHaveBeenCalledWith(
+      expect.objectContaining({ deviceType, appVer }),
+      expect.any(Function),
+    );
   });
 
   it("queue rejection waits for the old turn before dispatching unmodified user text", async () => {
