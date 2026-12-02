@@ -16,7 +16,7 @@ import { downloadFilesFromParts } from "../file-download.js";
 import { isImageAttachment } from "../model-input.js";
 import { loadNativeImages, NATIVE_IMAGE_MAX_BYTES, NativeImageInputError } from "../native-images.js";
 import { resolveXYConfig } from "../config.js";
-import { sendClearContextResponse, sendTasksCancelResponse, sendA2AResponse, sendDisplayTaskCardData, sendStatusUpdate } from "../formatter.js";
+import { sendClearContextResponse, sendTasksCancelResponse, sendA2AResponse, sendDisplayTaskCardData } from "../formatter.js";
 import {
   appendSelfEvolutionKeywordNudge,
   shouldNudgeForSelfEvolutionKeyword,
@@ -122,44 +122,25 @@ async function waitForSdkTurnIdle(
   }
 }
 
-/** Close only the rejected incoming task; an older live run keeps its state. */
-async function failBeforeDispatch(params: {
+/** Send a terminal reply for a request that was never registered as active. */
+function finishBeforeDispatch(params: {
   config: XYChannelConfig;
   sessionId: string;
   taskId: string;
   messageId: string;
   text: string;
-  stepName: string;
 }): Promise<void> {
-  const { config, sessionId, taskId, messageId, text, stepName } = params;
+  const { config, sessionId, taskId, messageId, text } = params;
   const outboundQueue = getOrCreateSession(sessionId).outboundQueue;
-  const legacy = isLegacyAppVersion(taskId);
+  const sendFinal = isLegacyAppVersion(taskId) ? legacySendA2AResponse : sendA2AResponse;
   outboundQueue.enqueue({
     taskId,
-    label: "inbound-failure-status",
-    send: () => (legacy ? legacySendStatusUpdate : sendStatusUpdate)({
-      config, sessionId, taskId, messageId, text, state: "failed",
-    }),
-  });
-  if (!legacy) {
-    outboundQueue.enqueue({
-      taskId,
-      label: "inbound-failure-card",
-      send: () => sendDisplayTaskCardData({
-        config, sessionId, taskId, messageId, index: 1, stepName, isFinal: true,
-      }),
-    });
-  }
-  outboundQueue.enqueue({
-    taskId,
-    label: "inbound-failure-final",
-    send: () => (legacy ? legacySendA2AResponse : sendA2AResponse)({
+    label: "inbound-final",
+    send: () => sendFinal({
       config, sessionId, taskId, messageId, text, append: false, final: true,
-      errorCode: 99921111, errorMessage: text,
     }),
   });
-  await outboundQueue.whenIdle();
-  completeTask(sessionId, taskId);
+  return outboundQueue.whenIdle();
 }
 
 /**
@@ -411,42 +392,45 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
     const config = resolveXYConfig(cfg);
     cacheXYConfig(config);
 
-    // 低版本链路（app_ver < 11.7.10.212）：按合并前 0730 的下发逻辑 ——
-    // 直发初始 status-update，不发 DisplayTaskCardData 起始卡。
-    // 新版本链路：下发 DisplayTaskCardData 起始卡（index=1，任务正在处理中）。
-    // 走会话出站队列而非直发，排在上一 turn 可能在途的终态帧之后（steer 场景）；
-    // 配对卡的 final 帧由 reply-dispatcher / conversation-manager 在对话轮结束时下发。
-    if (isLegacyAppVersion(parsed.taskId)) {
-      log.log(`[BOT] Sending initial status update (legacy)`);
-      void legacySendStatusUpdate({
-        config,
-        sessionId: parsed.sessionId,
-        taskId: parsed.taskId,
-        messageId: parsed.messageId,
-        text: "任务正在处理中，请稍候~",
-        state: "working",
-      }).catch((err) => {
-        log.error(`Failed to send initial status update (legacy):`, err);
-      });
-    } else {
-      const startSession = getOrCreateSession(parsed.sessionId);
-      const startTaskId = parsed.taskId;
-      const startMessageId = parsed.messageId;
-      startSession.outboundQueue.enqueue({
-        taskId: startTaskId,
-        label: "task-card-start",
-        send: () =>
-          sendDisplayTaskCardData({
-            config,
-            sessionId: parsed.sessionId,
-            taskId: startTaskId,
-            messageId: startMessageId,
-            index: 1,
-            stepName: "任务正在处理中",
-            isFinal: false,
-          }),
-      });
-    }
+    // 启动帧在请求获准后发送，避免未派发的请求留下未关闭的起始卡。
+    const sendTurnStart = (): void => {
+      // 低版本链路（app_ver < 11.7.10.212）：按合并前 0730 的下发逻辑 ——
+      // 直发初始 status-update，不发 DisplayTaskCardData 起始卡。
+      // 新版本链路：下发 DisplayTaskCardData 起始卡（index=1，任务正在处理中）。
+      // 走会话出站队列而非直发，排在上一 turn 可能在途的终态帧之后（steer 场景）；
+      // 配对卡的 final 帧由 reply-dispatcher / conversation-manager 在对话轮结束时下发。
+      if (isLegacyAppVersion(parsed.taskId)) {
+        log.log(`[BOT] Sending initial status update (legacy)`);
+        void legacySendStatusUpdate({
+          config,
+          sessionId: parsed.sessionId,
+          taskId: parsed.taskId,
+          messageId: parsed.messageId,
+          text: "任务正在处理中，请稍候~",
+          state: "working",
+        }).catch((err) => {
+          log.error(`Failed to send initial status update (legacy):`, err);
+        });
+      } else {
+        const startSession = getOrCreateSession(parsed.sessionId);
+        const startTaskId = parsed.taskId;
+        const startMessageId = parsed.messageId;
+        startSession.outboundQueue.enqueue({
+          taskId: startTaskId,
+          label: "task-card-start",
+          send: () =>
+            sendDisplayTaskCardData({
+              config,
+              sessionId: parsed.sessionId,
+              taskId: startTaskId,
+              messageId: startMessageId,
+              index: 1,
+              stepName: "任务正在处理中",
+              isFinal: false,
+            }),
+        });
+      }
+    };
 
     // ✅ Resolve agent route (following feishu pattern)
     // accountId is "default" for XY (single account mode)
@@ -536,9 +520,9 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           ? err.message
           : "图片处理失败，请检查图片格式和大小后重试。";
         log.error(`[MODEL-INPUT] Native image preparation failed:`, err);
-        await failBeforeDispatch({
+        await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId,
-          messageId: parsed.messageId, text, stepName: "图片处理失败",
+          messageId: parsed.messageId, text,
         });
         return;
       }
@@ -611,6 +595,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           }
         }
         registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+        sendTurnStart();
         log.log(`[BOT-STEER] Direct steer succeeded — message injected into active run`);
         // 在途调用正在流式产出（思考/正文流活跃）：置抑制窗口——窗口内第 N 轮
         // 剩余流式内容只丢帧不记账，在途调用的首个 message_end 处解除（见
@@ -629,8 +614,8 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       steerFailReason = (steerResult as { reason: string }).reason;
       log.log(`[BOT-STEER] Direct steer failed (${steerFailReason}), waiting for previous turn before re-dispatch`);
       // 保活：等待第 N 轮发送完成期间，以第 N+1 轮 id 周期性下发 A2A command，
-      // 防止端侧对第 N+1 条 query 判超时无响应（起始卡在入站时已下发，此处补
-      // 周期心跳）。高版本发 DisplayTaskCardData（与 manager 30s 保活卡同构），
+      // 防止端侧对第 N+1 条 query 判超时无响应。高版本发 DisplayTaskCardData
+      // （与 manager 30s 保活卡同构），
       // 低版本发 status-update；派发正式开始（registerTask）或被 strictFullTurn
       // 回绝时停止。刻意不注册进任务链：registerTask 提前会让旧 dispatcher 的
       // getActiveTaskId 解析到第 N+1 轮，第 N 轮剩余帧被误挂到新 id。
@@ -682,13 +667,10 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       const readiness = await waitForSdkTurnIdle(route.sessionKey, log);
       if (readiness !== "idle") {
         clearInterval(steerWaitKeepAliveTimer);
-        const text = readiness === "timeout"
-          ? "上一条任务仍在处理中，本次请求暂未执行，请稍后重试。"
-          : "暂时无法确认会话状态，本次请求暂未执行，请稍后重试。";
         log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}`);
-        await failBeforeDispatch({
+        await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId,
-          messageId: parsed.messageId, text, stepName: "请求暂未执行",
+          messageId: parsed.messageId, text: "当前能力繁忙，请稍后重试",
         });
         return;
       }
@@ -701,6 +683,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
         !hasWaitState(parsed.sessionId))) {
       bindSessionKey(route.sessionKey, parsed.sessionId, parsed.taskId, parsed.messageId);
     }
+    sendTurnStart();
     if (isUpdate) log.log(`[BOT-STEER] Previous turn settled, re-dispatching as a new turn`);
 
     // Update selection only after new-turn admission; an incoming steer must
