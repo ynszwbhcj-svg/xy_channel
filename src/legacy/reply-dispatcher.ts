@@ -24,6 +24,7 @@ import {
 import { startLegacyStatusHeartbeat, stopLegacyStatusHeartbeat, deliverLegacySubagentFinalResult } from "./keepalive.js";
 import { StreamAssembler } from "../conversation/stream-assembler.js";
 import { computeBodyDelta, computeReasoningDelta, releaseDeltaTextTracker } from "../utils/delta-text-tracker.js";
+import { isLockFailure, LOCK_FAILURE_REPLY } from "../utils/lock-failure.js";
 
 // ⚙️ 前缀是 openclaw 系统消息稳定标记（infra/system-message.ts SYSTEM_MARK）。
 // ACP 绑定会话 turn 结束会以 kind=final 尾随投递系统诊断通知（如
@@ -235,6 +236,7 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
 
   let hasSentResponse = false;
   let finalSent = false;
+  let lastDispatchError: unknown;
 
   // ── 文本装配与出站时序由对话管理层拥有 ─────────────────────
   // assembler：model/injected 段拼接 + deliver 权威文本修正，生命周期随本
@@ -320,8 +322,10 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
             .replace(/^✅ Context compacted.*$/, "✅ 上下文整理完成，继续之前的工作。");
         }
 
-        // ⚠️ 将 openclaw 技术性英文失败文案替换为中文兜底提示（见 rewriteOpenclawFailureText）
-        text = rewriteOpenclawFailureText(text);
+        // 锁竞争/锁超时错误统一提供重试与重启入口；正常回答提及锁错误名时不受影响。
+        text = payload.isError && isLockFailure(text)
+          ? LOCK_FAILURE_REPLY
+          : rewriteOpenclawFailureText(text);
         const entitlementReply = info?.kind === "final" && payload.isError
           ? selectEntitlementFailureReply(text, getCurrentTask(sessionId))
           : undefined;
@@ -383,6 +387,7 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
           scopedLog().log(`[ON-ERROR] Ignoring error from canceled/superseded turn: ${String(err)}`);
           return;
         }
+        lastDispatchError = err;
         runtime.error?.(`xy: ${info.kind} reply failed: ${String(err)}`);
         stopStatusInterval();
 
@@ -647,7 +652,7 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
                     sessionId,
                     taskId: failureTaskId,
                     messageId: failureMessageId,
-                    text: "任务执行异常，请重试~",
+                    text: isLockFailure(lastDispatchError) ? LOCK_FAILURE_REPLY : "任务执行异常，请重试~",
                     append: true,
                     final: true,
                     errorCode: 99921111,
