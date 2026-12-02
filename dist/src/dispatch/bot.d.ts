@@ -1,4 +1,5 @@
 import type { ClawdbotConfig, RuntimeEnv } from "openclaw/plugin-sdk";
+import { type SteerModel } from "../model-input.js";
 import type { A2AJsonRpcRequest } from "../types.js";
 /**
  * Parameters for handling an XY message.
@@ -13,8 +14,12 @@ export interface HandleXYMessageParams {
     acquireDispatchInitGate?: () => Promise<() => void>;
     /** steer 回退前等待同 session 的旧 dispatch 收尾，避免并发争用会话写锁。 */
     waitForPreviousTurn?: () => Promise<void>;
-    /** Attachments/model changes must enter a complete turn instead of text-only steer. */
+    /** Model changes and explicit ordering boundaries need a complete turn. */
     forceNewTurn?: boolean;
+    /** The monitor admitted this same-model image message to the steer path. */
+    steerNativeImages?: boolean;
+    /** Compatible same-provider model requested for the live run. */
+    steerModel?: SteerModel;
     /** Commit the monitor's model snapshot only after this complete turn is admitted. */
     onTurnAdmitted?: () => void;
 }

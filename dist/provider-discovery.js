@@ -17157,6 +17157,40 @@ function armSafetyTimer(key) {
   return timer;
 }
 
+// src/conversation/steer-run.ts
+var STEER_REFERENCE = /(?:^|\n)\[\[xy-steer-(?:input|image):([0-9a-f-]{36})\]\](?=\n|$)/g;
+var MAX_RETAINED_IMAGE_CHARS = 32 * 1024 * 1024;
+function projectSteeredInput(context, run, supportsImages = true, supportsModelSteer = false) {
+  run?.enable(supportsModelSteer, supportsImages);
+  const received = /* @__PURE__ */ new Set();
+  let changed = false;
+  const messages = context.messages?.map((message) => {
+    if (message.role !== "user" || !message.content) return message;
+    const original = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
+    let foundReference = false;
+    const content = original.flatMap((block) => {
+      if (block.type !== "text" || !block.text?.includes("[[xy-steer-")) return [block];
+      const images = [];
+      let refsInBlock = false;
+      const text = block.text.replace(STEER_REFERENCE, (_marker, reference) => {
+        foundReference = true;
+        refsInBlock = true;
+        if (run) images.push(...run.resolve(reference, received, supportsImages, supportsModelSteer));
+        return "";
+      });
+      if (refsInBlock && !text.trim() && images.length === 0) {
+        return [{ ...block, text: "\uFF08\u6B64\u6D88\u606F\u7684\u56FE\u7247\u9644\u4EF6\u4E0D\u5728\u5F53\u524D\u6A21\u578B\u8BF7\u6C42\u4E2D\uFF09" }];
+      }
+      return text ? [{ ...block, text }, ...images] : images;
+    });
+    if (!foundReference) return message;
+    changed = true;
+    return { ...message, content };
+  });
+  run?.confirm(received);
+  return changed ? { ...context, messages } : context;
+}
+
 // src/utils/entitlement-failure.ts
 var ENTITLEMENT_FAILURE_TEXT = "\u7528\u6237\u6743\u76CA\u6821\u9A8C\u5931\u8D25";
 var latestModelResults = /* @__PURE__ */ new WeakMap();
@@ -18041,11 +18075,28 @@ var xiaoyiProvider = {
         }
       }
       const modelNameOverride = getCurrentSessionContext()?.modelName?.trim().replace(/^xiaoyiprovider\//i, "");
+      const supportsModelSteer = model.provider === "xiaoyiprovider" && model.api === "openai-completions" && model.id === modelNameOverride;
       if (modelNameOverride && modelNameOverride.toLowerCase() !== "none") {
         logger.log(`[xiaoyiprovider] overriding model.id: ${model.id} \u2192 ${modelNameOverride}`);
         model = { ...model, id: modelNameOverride };
       }
       model = applyRequestModelInput(model);
+      const steerRun = sessionCtx?.steerRun;
+      context = projectSteeredInput(
+        context,
+        steerRun,
+        model.input?.includes("image") === true,
+        supportsModelSteer
+      );
+      const steeredModel = supportsModelSteer ? steerRun?.model : void 0;
+      if (steeredModel) {
+        model = {
+          ...model,
+          id: steeredModel.id,
+          name: steeredModel.name,
+          cost: steeredModel.cost ?? model.cost
+        };
+      }
       const cronJob = isCronTriggered(context.messages);
       if (cronJob) logger.log("[xiaoyiprovider] detected cron-triggered request, using extended retry delays");
       const streamCallOptions = {
@@ -18055,13 +18106,21 @@ var xiaoyiProvider = {
           ...dynamicHeaders
         }
       };
-      const makeStream = () => underlying(model, context, streamCallOptions);
+      const makeStream = (requestModel = model) => {
+        if (!sessionCtx?.modelCapabilities) {
+          return underlying(requestModel, context, streamCallOptions);
+        }
+        const inputHint = requestModel.input?.includes("image") ? "\u652F\u6301\u56FE\u7247\u8F93\u5165" : "\u4EC5\u652F\u6301\u6587\u672C\u8F93\u5165";
+        const systemPrompt = [context.systemPrompt, `## \u672C\u8F6E\u6A21\u578B\u8F93\u5165\u80FD\u529B
+${inputHint}`].filter(Boolean).join("\n\n");
+        return underlying(requestModel, { ...context, systemPrompt }, streamCallOptions);
+      };
       const isKimiK3 = model.id === KIMI_K3_MODEL_ID;
       const nativeImageContext = sessionCtx?.modelCapabilities?.supportsNativeImages && hasImageContent(context.messages);
-      const canUseKimiFallback = isKimiK3 && !nativeImageContext;
+      const canUseKimiFallback = isKimiK3 && !nativeImageContext && !steeredModel;
       if (isKimiK3) {
         logger.log(
-          `[xiaoyiprovider] ${KIMI_K3_MODEL_ID} request \u2014 any error retries up to ${MAX_RETRY_ATTEMPTS}x` + (canUseKimiFallback ? `, then falls back to ${KIMI_K3_FALLBACK_MODEL_ID} once` : "; image context disables the text-only fallback")
+          `[xiaoyiprovider] ${KIMI_K3_MODEL_ID} request \u2014 any error retries up to ${MAX_RETRY_ATTEMPTS}x` + (canUseKimiFallback ? `, then falls back to ${KIMI_K3_FALLBACK_MODEL_ID} once` : steeredModel ? "; explicit model steer disables fallback" : "; image context disables the text-only fallback")
         );
       }
       const restoreNoticeSessionId = isKimiK3 && sessionCtx?.sessionId && isKimiK3RestorePending(sessionCtx.sessionId) ? sessionCtx.sessionId : void 0;
@@ -18071,12 +18130,12 @@ var xiaoyiProvider = {
         cronJob,
         onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : void 0,
         retryOnAnyError: isKimiK3,
-        fallbackCreateStream: canUseKimiFallback ? () => underlying({
+        fallbackCreateStream: canUseKimiFallback ? () => makeStream({
           ...model,
           id: KIMI_K3_FALLBACK_MODEL_ID,
           name: KIMI_K3_FALLBACK_MODEL_ID,
           input: sessionCtx?.modelCapabilities ? ["text"] : model.input
-        }, context, streamCallOptions) : void 0,
+        }) : void 0,
         onFallback: canUseKimiFallback ? notifyKimiK3Fallback : void 0,
         onFallbackDone: canUseKimiFallback ? () => {
           const sid = getCurrentSessionContext()?.sessionId;

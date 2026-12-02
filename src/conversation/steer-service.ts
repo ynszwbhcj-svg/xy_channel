@@ -29,6 +29,7 @@ export interface SteerParams {
    * 可能经过 ACP binding 调整）。未提供时回退到对话管理层绑定的 sessionKey。
    */
   sessionKey?: string;
+  expectedActiveSessionId?: string;
 }
 
 /**
@@ -46,7 +47,7 @@ export function tryDirectSteer(params: SteerParams): SteerResult {
   }
 
   const activeRun = resolveActiveEmbeddedRunSessionId(sessionKey);
-  if (!activeRun) {
+  if (!activeRun || (params.expectedActiveSessionId && activeRun !== params.expectedActiveSessionId)) {
     log.log(`[STEER:${source}] No active embedded run for sessionKey=${sessionKey.slice(0, 30)}`);
     return { ok: false, reason: "no-active-run" };
   }

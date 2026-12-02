@@ -19170,6 +19170,141 @@ var init_pushdata_manager = __esm({
   }
 });
 
+// src/conversation/steer-run.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
+function startSteerRun(sessionId, sessionKey) {
+  const run = new SteerRun(sessionId, sessionKey);
+  activeRuns.set(sessionId, run);
+  return run;
+}
+function findSteerRun(sessionId, sessionKey) {
+  const run = activeRuns.get(sessionId);
+  return !sessionKey || run?.sessionKey === sessionKey ? run : void 0;
+}
+function projectSteeredInput(context, run, supportsImages = true, supportsModelSteer = false) {
+  run?.enable(supportsModelSteer, supportsImages);
+  const received = /* @__PURE__ */ new Set();
+  let changed = false;
+  const messages = context.messages?.map((message) => {
+    if (message.role !== "user" || !message.content) return message;
+    const original = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
+    let foundReference = false;
+    const content = original.flatMap((block) => {
+      if (block.type !== "text" || !block.text?.includes("[[xy-steer-")) return [block];
+      const images = [];
+      let refsInBlock = false;
+      const text = block.text.replace(STEER_REFERENCE, (_marker, reference) => {
+        foundReference = true;
+        refsInBlock = true;
+        if (run) images.push(...run.resolve(reference, received, supportsImages, supportsModelSteer));
+        return "";
+      });
+      if (refsInBlock && !text.trim() && images.length === 0) {
+        return [{ ...block, text: "\uFF08\u6B64\u6D88\u606F\u7684\u56FE\u7247\u9644\u4EF6\u4E0D\u5728\u5F53\u524D\u6A21\u578B\u8BF7\u6C42\u4E2D\uFF09" }];
+      }
+      return text ? [{ ...block, text }, ...images] : images;
+    });
+    if (!foundReference) return message;
+    changed = true;
+    return { ...message, content };
+  });
+  run?.confirm(received);
+  return changed ? { ...context, messages } : context;
+}
+var STEER_REFERENCE, MAX_RETAINED_IMAGE_CHARS, activeRuns, SteerRun;
+var init_steer_run = __esm({
+  "src/conversation/steer-run.ts"() {
+    STEER_REFERENCE = /(?:^|\n)\[\[xy-steer-(?:input|image):([0-9a-f-]{36})\]\](?=\n|$)/g;
+    MAX_RETAINED_IMAGE_CHARS = 32 * 1024 * 1024;
+    activeRuns = /* @__PURE__ */ new Map();
+    SteerRun = class {
+      constructor(sessionId, sessionKey) {
+        this.sessionId = sessionId;
+        this.sessionKey = sessionKey;
+      }
+      sessionId;
+      sessionKey;
+      pending = /* @__PURE__ */ new Map();
+      chars = 0;
+      sequence = 0;
+      lastHandoff = 0;
+      imageReady = false;
+      modelReady = false;
+      closed = false;
+      lastModelSequence = 0;
+      selectedModel;
+      prepare(text, images, callbacks, model) {
+        const chars = images.reduce((sum, image) => sum + image.data.length, 0);
+        if (this.closed || activeRuns.get(this.sessionId) !== this || chars > 0 && !this.imageReady || !chars && !model || model && !this.canSteerModel || this.chars + chars > MAX_RETAINED_IMAGE_CHARS) return void 0;
+        const reference = randomUUID5();
+        this.chars += chars;
+        this.pending.set(reference, {
+          ...callbacks,
+          sequence: ++this.sequence,
+          images,
+          model,
+          delivered: false
+        });
+        return {
+          text: `${text}
+[[xy-steer-${model ? "input" : "image"}:${reference}]]`,
+          discard: () => {
+            if (this.pending.delete(reference)) this.chars -= chars;
+          }
+        };
+      }
+      /** A later text steer already owns the output, even if an image has yet to arrive. */
+      noteTextHandoff() {
+        this.lastHandoff = this.sequence;
+      }
+      enable(supportsModelSteer = false, supportsImages = true) {
+        if (this.closed) return;
+        if (supportsImages) this.imageReady = true;
+        if (supportsModelSteer) this.modelReady = true;
+      }
+      get canSteerModel() {
+        return !this.closed && this.modelReady;
+      }
+      get hasModelSteer() {
+        return Array.from(this.pending.values()).some(({ model }) => Boolean(model));
+      }
+      get model() {
+        return this.closed ? void 0 : this.selectedModel;
+      }
+      resolve(reference, received, supportsImages, supportsModelSteer) {
+        if (activeRuns.get(this.sessionId) !== this) return [];
+        const entry = this.pending.get(reference);
+        if (!entry || entry.model && !supportsModelSteer || entry.images.length > 0 && !supportsImages) return [];
+        received.add(entry);
+        return entry.images;
+      }
+      confirm(received) {
+        for (const entry of received) {
+          if (entry.delivered) continue;
+          entry.delivered = true;
+          if (entry.model && entry.sequence > this.lastModelSequence) {
+            this.selectedModel = entry.model;
+            this.lastModelSequence = entry.sequence;
+          }
+          const takeOver = entry.sequence > this.lastHandoff;
+          if (takeOver) this.lastHandoff = entry.sequence;
+          entry.onDelivered(takeOver);
+        }
+      }
+      close() {
+        this.closed = true;
+        if (activeRuns.get(this.sessionId) === this) activeRuns.delete(this.sessionId);
+        const remaining = [...this.pending.values()];
+        this.pending.clear();
+        this.chars = 0;
+        for (const entry of remaining) {
+          if (!entry.delivered) entry.onUndelivered();
+        }
+      }
+    };
+  }
+});
+
 // src/utils/entitlement-failure.ts
 function trackEntitlementFailure(task) {
   const outcome = { entitlementFailed: false, replySelected: false };
@@ -21044,6 +21179,7 @@ var init_reply_dispatcher2 = __esm({
 });
 
 // src/model-input.ts
+import { isDeepStrictEqual } from "node:util";
 function resolveModelInput(raw) {
   const source = raw === void 0 ? "missing" : Array.isArray(raw) && raw.every((value) => typeof value === "string") ? "request" : "invalid";
   const supportsNativeImages = source === "request" && raw.includes("image");
@@ -21076,6 +21212,18 @@ function inheritSelectedModelName(active, incoming) {
     modelName: comparableModelName(incoming.modelName) ?? comparableModelName(active?.modelName),
     modelCapabilities: { ...incoming.modelCapabilities, input: [...incoming.modelCapabilities.input] }
   };
+}
+function resolveModelSteerTarget(cfg, active, incoming) {
+  const provider = cfg.models?.providers?.xiaoyiprovider;
+  const activeName = comparableModelName(active?.modelName);
+  const incomingName = comparableModelName(incoming.modelName);
+  if (!provider?.baseUrl || !activeName || !incomingName || active?.modelCapabilities.supportsNativeImages !== incoming.modelCapabilities.supportsNativeImages) return void 0;
+  const current = provider.models?.find(({ id: id2 }) => id2 === activeName);
+  const next = provider.models?.find(({ id: id2 }) => id2 === incomingName);
+  if (!current || !next || (current.api ?? provider.api ?? "openai-completions") !== "openai-completions" || (next.api ?? provider.api ?? "openai-completions") !== "openai-completions" || (current.baseUrl ?? provider.baseUrl) !== (next.baseUrl ?? provider.baseUrl) || current.input?.includes("image") !== incoming.modelCapabilities.supportsNativeImages || !current.input?.includes("text")) return void 0;
+  const { id: _currentId, name: _currentName, cost: _currentCost, api: _currentApi, baseUrl: _currentUrl, ...currentSettings } = current;
+  const { id, name, cost, api: _nextApi, baseUrl: _nextUrl, ...nextSettings } = next;
+  return isDeepStrictEqual(currentSettings, nextSettings) ? { id, name, cost } : void 0;
 }
 var init_model_input = __esm({
   "src/model-input.ts"() {
@@ -21252,7 +21400,7 @@ var init_parser = __esm({
 // src/file-download.ts
 import fs15 from "fs/promises";
 import path11 from "path";
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 async function downloadFile(url, destPath, maxBytes) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3e4);
@@ -21284,7 +21432,7 @@ async function downloadFilesFromParts(fileParts, tempDir = "/tmp/xy_channel", op
   for (const filePart of fileParts) {
     const { name, mimeType, uri } = filePart;
     const safeName = name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const destPath = path11.join(tempDir, `${Date.now()}_${randomUUID5()}_${safeName}`);
+    const destPath = path11.join(tempDir, `${Date.now()}_${randomUUID6()}_${safeName}`);
     try {
       await downloadFile(uri, destPath, isImageAttachment(filePart) ? options?.maxImageBytes : void 0);
       downloadedFiles.push({
@@ -21645,7 +21793,7 @@ function tryDirectSteer(params) {
     return { ok: false, reason: "no-session" };
   }
   const activeRun = resolveActiveEmbeddedRunSessionId(sessionKey);
-  if (!activeRun) {
+  if (!activeRun || params.expectedActiveSessionId && activeRun !== params.expectedActiveSessionId) {
     log.log(`[STEER:${source}] No active embedded run for sessionKey=${sessionKey.slice(0, 30)}`);
     return { ok: false, reason: "no-active-run" };
   }
@@ -21695,24 +21843,12 @@ async function waitForSdkTurnIdle(sessionKey, log) {
     await new Promise((resolve2) => setTimeout(resolve2, CHANNEL_READY_POLL_MS));
   }
 }
-async function failBeforeDispatch(params) {
+function finishBeforeDispatch(params) {
   const { config, sessionId, taskId, messageId, text } = params;
   const outboundQueue = getOrCreateSession(sessionId).outboundQueue;
   outboundQueue.enqueue({
     taskId,
-    label: "inbound-failure-status",
-    send: () => sendStatusUpdate({
-      config,
-      sessionId,
-      taskId,
-      messageId,
-      text,
-      state: "failed"
-    })
-  });
-  outboundQueue.enqueue({
-    taskId,
-    label: "inbound-failure-final",
+    label: "inbound-final",
     send: () => sendA2AResponse({
       config,
       sessionId,
@@ -21720,13 +21856,10 @@ async function failBeforeDispatch(params) {
       messageId,
       text,
       append: false,
-      final: true,
-      errorCode: 99921111,
-      errorMessage: text
+      final: true
     })
   });
-  await outboundQueue.whenIdle();
-  completeTask(sessionId, taskId);
+  return outboundQueue.whenIdle();
 }
 async function waitForPreviousTurnWithTimeoutWarning(waitForPreviousTurn, onTimeout) {
   if (!waitForPreviousTurn) {
@@ -21819,7 +21952,7 @@ async function handleXYMessage(params) {
         return;
       }
     }
-    const isUpdate = hasActiveTask(parsed.sessionId);
+    let isUpdate = hasActiveTask(parsed.sessionId);
     if (isUpdate) {
       log.log(`[BOT] STEER MODE - Second message detected, new taskId=${parsed.taskId}`);
     }
@@ -21917,6 +22050,12 @@ async function handleXYMessage(params) {
     }
     let mediaPayload = {};
     const fileParts = extractFileParts(parsed.parts);
+    const imageParts = fileParts.filter(isImageAttachment);
+    const wantsImageSteer = params.steerNativeImages && !params.forceNewTurn && modelCapabilities.supportsNativeImages && imageParts.length > 0;
+    const steerModel = params.forceNewTurn ? void 0 : params.steerModel;
+    const wantsSteerReference = wantsImageSteer || Boolean(steerModel);
+    const steerRun = wantsSteerReference && isUpdate && route.sessionKey ? findSteerRun(parsed.sessionId, route.sessionKey) : void 0;
+    const sdkSessionId = steerRun ? resolveActiveEmbeddedRunSessionId2(route.sessionKey) : void 0;
     const downloadedFiles = await downloadFilesFromParts(
       fileParts,
       void 0,
@@ -21924,7 +22063,6 @@ async function handleXYMessage(params) {
     );
     log.log(`[BOT] Downloaded ${downloadedFiles.length} file(s)`);
     mediaPayload = buildXYMediaPayload(downloadedFiles);
-    const imageParts = fileParts.filter(isImageAttachment);
     let nativeImages = [];
     if (modelCapabilities.supportsNativeImages && imageParts.length > 0) {
       try {
@@ -21937,16 +22075,128 @@ async function handleXYMessage(params) {
       } catch (err) {
         const text2 = err instanceof NativeImageInputError ? err.message : "\u56FE\u7247\u5904\u7406\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u56FE\u7247\u683C\u5F0F\u548C\u5927\u5C0F\u540E\u91CD\u8BD5\u3002";
         log.error(`[MODEL-INPUT] Native image preparation failed:`, err);
-        await failBeforeDispatch({
+        const finished = finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
           taskId: parsed.taskId,
           messageId: parsed.messageId,
-          text: text2,
-          stepName: "\u56FE\u7247\u5904\u7406\u5931\u8D25"
+          text: text2
         });
+        if (!wantsSteerReference) await finished;
         return;
       }
+    }
+    const handoffSteer = (imageCount = 0) => {
+      const previousTaskId = getCurrentTaskId(parsed.sessionId);
+      const previousMessageId = getCurrentMessageId(parsed.sessionId);
+      const steerSession = getOrCreateSession(parsed.sessionId);
+      const outboundQueue = steerSession.outboundQueue;
+      if (previousTaskId) {
+        outboundQueue.purge(previousTaskId);
+      }
+      steerSession.assembler?.cutSegment();
+      registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+      if (hasStreamActivity(parsed.sessionId)) {
+        markSteerSuppression(parsed.sessionId);
+        log.log(`[BOT-STEER] Suppression window armed \u2014 in-flight stream output dropped until next assistant message_start`);
+      }
+      if (previousTaskId && previousMessageId) {
+        outboundQueue.enqueue({
+          taskId: previousTaskId,
+          label: "steer-previous-task-final",
+          send: () => sendA2AResponse({
+            config,
+            sessionId: parsed.sessionId,
+            taskId: previousTaskId,
+            messageId: previousMessageId,
+            text: "",
+            append: true,
+            final: true
+          })
+        });
+      }
+      log.log(`[BOT-STEER] Direct steer succeeded \u2014 message injected into active run, images=${imageCount}`);
+      outboundQueue.enqueue({
+        taskId: parsed.taskId,
+        label: "task-card-start",
+        send: () => isLegacyAppVersion(parsed.taskId) ? sendStatusUpdate2({
+          config,
+          sessionId: parsed.sessionId,
+          taskId: parsed.taskId,
+          messageId: parsed.messageId,
+          text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~",
+          state: "working"
+        }) : sendDisplayTaskCardData({
+          config,
+          sessionId: parsed.sessionId,
+          taskId: parsed.taskId,
+          messageId: parsed.messageId,
+          index: 1,
+          stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D",
+          isFinal: false
+        })
+      });
+    };
+    if (wantsSteerReference) {
+      const failSteer = () => {
+        void finishBeforeDispatch({
+          config,
+          sessionId: parsed.sessionId,
+          taskId: parsed.taskId,
+          messageId: parsed.messageId,
+          text: steerModel ? "\u672C\u6B21\u5207\u6362\u6A21\u578B\u7684\u63D2\u8BDD\u672A\u80FD\u52A0\u5165\u6B63\u5728\u5904\u7406\u7684\u4EFB\u52A1\uFF0C\u8BF7\u91CD\u8BD5\u3002" : "\u672C\u6B21\u56FE\u7247\u63D2\u8BDD\u672A\u80FD\u52A0\u5165\u6B63\u5728\u5904\u7406\u7684\u4EFB\u52A1\uFF0C\u8BF7\u91CD\u8BD5\u3002"
+        });
+      };
+      const otherMediaPaths = downloadedFiles.filter((file) => !wantsImageSteer || !isImageAttachment(file)).map((file) => file.path);
+      const steerText = otherMediaPaths.length ? `${textForAgent}
+\u3010\u7528\u6237\u4E0A\u4F20\u9644\u4EF6\u3011\uFF1A${JSON.stringify(otherMediaPaths)}` : textForAgent;
+      const currentTaskId = getCurrentTaskId(parsed.sessionId);
+      const prepared = currentTaskId && sdkSessionId && !isTurnCanceled(parsed.sessionId, currentTaskId) ? steerRun?.prepare(steerText, nativeImages, {
+        onDelivered: (takeOver) => {
+          log.log(`[BOT-STEER] Input matched in model request, model=${steerModel?.id ?? "(unchanged)"}, images=${nativeImages.length}`);
+          if (takeOver) {
+            handoffSteer(nativeImages.length);
+          } else {
+            getOrCreateSession(parsed.sessionId).outboundQueue.enqueue({
+              taskId: parsed.taskId,
+              label: "steer-input-final",
+              send: () => sendA2AResponse({
+                config,
+                sessionId: parsed.sessionId,
+                taskId: parsed.taskId,
+                messageId: parsed.messageId,
+                text: "",
+                append: true,
+                final: true
+              })
+            });
+          }
+        },
+        onUndelivered: failSteer
+      }, steerModel) : void 0;
+      if (prepared) {
+        try {
+          if (tryDirectSteer({
+            sessionId: parsed.sessionId,
+            sessionKey: route.sessionKey,
+            expectedActiveSessionId: sdkSessionId,
+            text: prepared.text,
+            source: "user"
+          }).ok) {
+            log.log(`[BOT-STEER] Input reference queued, model=${steerModel?.id ?? "(unchanged)"}, images=${nativeImages.length}`);
+            return;
+          }
+        } catch (err) {
+          log.warn("[BOT-STEER] Input steer queue threw:", err);
+        }
+        prepared.discard();
+      }
+      if (!route.sessionKey || hasActiveTask(parsed.sessionId) || resolveActiveEmbeddedRunSessionId2(route.sessionKey)) {
+        log.log("[BOT-STEER] Input steer could not join the active run");
+        failSteer();
+        return;
+      }
+      isUpdate = false;
     }
     const requiresNewTurn = params.forceNewTurn || nativeImages.length > 0;
     if (isUpdate && !requiresNewTurn && mediaPayload.MediaPaths?.length) {
@@ -21959,8 +22209,6 @@ async function handleXYMessage(params) {
     let steerFailReason;
     let steerWaitKeepAliveTimer;
     if (isUpdate && route.sessionKey) {
-      const previousTaskId = getCurrentTaskId(parsed.sessionId);
-      const previousMessageId = getCurrentMessageId(parsed.sessionId);
       const steerResult = requiresNewTurn ? { ok: false, reason: "new-turn-required" } : tryDirectSteer({
         sessionId: parsed.sessionId,
         sessionKey: route.sessionKey,
@@ -21968,58 +22216,8 @@ async function handleXYMessage(params) {
         source: "user"
       });
       if (steerResult.ok) {
-        const steerSession = getSession(parsed.sessionId);
-        if (previousTaskId) {
-          steerSession?.outboundQueue.purge(previousTaskId);
-        }
-        steerSession?.assembler?.cutSegment();
-        if (previousTaskId && previousMessageId) {
-          try {
-            await sendA2AResponse({
-              config,
-              sessionId: parsed.sessionId,
-              taskId: previousTaskId,
-              messageId: previousMessageId,
-              text: "",
-              append: true,
-              final: true
-            });
-          } catch (err) {
-            log.error(`[BOT-STEER] Failed to close previous device task:`, err);
-          }
-        }
-        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
-        log.log(`[BOT-STEER] Direct steer succeeded \u2014 message injected into active run`);
-        if (isLegacyAppVersion(parsed.taskId)) {
-          void sendStatusUpdate2({
-            config,
-            sessionId: parsed.sessionId,
-            taskId: parsed.taskId,
-            messageId: parsed.messageId,
-            text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~",
-            state: "working"
-          }).catch((err) => {
-            log.error(`Failed to send steer start status update (legacy):`, err);
-          });
-        } else {
-          getOrCreateSession(parsed.sessionId).outboundQueue.enqueue({
-            taskId: parsed.taskId,
-            label: "task-card-start",
-            send: () => sendDisplayTaskCardData({
-              config,
-              sessionId: parsed.sessionId,
-              taskId: parsed.taskId,
-              messageId: parsed.messageId,
-              index: 1,
-              stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D",
-              isFinal: false
-            })
-          });
-        }
-        if (hasStreamActivity(parsed.sessionId)) {
-          markSteerSuppression(parsed.sessionId);
-          log.log(`[BOT-STEER] Suppression window armed \u2014 in-flight stream output dropped until next assistant message_start`);
-        }
+        findSteerRun(parsed.sessionId, route.sessionKey)?.noteTextHandoff();
+        handoffSteer();
         return;
       }
       steerFailReason = steerResult.reason;
@@ -22065,13 +22263,12 @@ async function handleXYMessage(params) {
         clearInterval(steerWaitKeepAliveTimer);
         const text2 = readiness === "timeout" ? "\u4E0A\u4E00\u6761\u4EFB\u52A1\u4ECD\u5728\u5904\u7406\u4E2D\uFF0C\u672C\u6B21\u8BF7\u6C42\u6682\u672A\u6267\u884C\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" : "\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u4F1A\u8BDD\u72B6\u6001\uFF0C\u672C\u6B21\u8BF7\u6C42\u6682\u672A\u6267\u884C\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
         log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}`);
-        await failBeforeDispatch({
+        await finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
           taskId: parsed.taskId,
           messageId: parsed.messageId,
-          text: text2,
-          stepName: "\u8BF7\u6C42\u6682\u672A\u6267\u884C"
+          text: text2
         });
         return;
       }
@@ -22305,9 +22502,11 @@ async function handleXYMessage(params) {
         const releaseDispatchInitGate = params.acquireDispatchInitGate ? await params.acquireDispatchInitGate() : () => {
         };
         try {
-          const dispatchPromise = runWithSessionContext(sessionContext, async () => {
+          const steerRun2 = route.sessionKey ? startSteerRun(parsed.sessionId, route.sessionKey) : void 0;
+          const dispatchPromise = runWithSessionContext({ ...sessionContext, steerRun: steerRun2 }, async () => {
             log.log(`[ALS-PROOF] bot entered dispatch scope sessionId=${sessionContext.sessionId} taskId=${sessionContext.taskId} isSteer=${isUpdate}`);
             log.log(`[BOT-DISPATCH] dispatchReplyFromConfig starting, body.length=${ctxPayload.Body?.length ?? 0}`);
+            let dispatched = false;
             try {
               params.onTurnAdmitted?.();
               const result = await core.channel.reply.dispatchReplyFromConfig({
@@ -22316,11 +22515,34 @@ async function handleXYMessage(params) {
                 dispatcher,
                 replyOptions: nativeImages.length > 0 ? { ...replyOptions, images: nativeImages, imageOrder: nativeImages.map(() => "inline") } : replyOptions
               });
+              dispatched = true;
               log.log(`[BOT-DISPATCH] dispatchReplyFromConfig returned, result=${JSON.stringify(result)}`);
               return result;
             } catch (dispatchErr) {
               log.error(`[BOT-DISPATCH] dispatchReplyFromConfig threw: ${dispatchErr instanceof Error ? `${dispatchErr.name}: ${dispatchErr.message}` : String(dispatchErr)}`, dispatchErr instanceof Error ? dispatchErr.stack?.slice(0, 500) : void 0);
               throw dispatchErr;
+            } finally {
+              const selectedModel = steerRun2?.model;
+              steerRun2?.close();
+              if (dispatched && selectedModel && route.sessionKey && modelName && selectedModel.id !== modelName) {
+                try {
+                  await updateSessionStoreEntry({
+                    storePath: resolveStorePath(),
+                    sessionKey: route.sessionKey,
+                    update: (entry) => {
+                      if (isTurnCanceled(parsed.sessionId, parsed.taskId) || isTurnSuperseded(parsed.sessionId, parsed.taskId) || entry.providerOverride !== "xiaoyiprovider" || entry.modelOverride?.replace(/^xiaoyiprovider\//i, "") !== modelName.replace(/^xiaoyiprovider\//i, "")) return null;
+                      return {
+                        modelOverride: selectedModel.id,
+                        modelOverrideSource: "user",
+                        model: selectedModel.id,
+                        modelProvider: "xiaoyiprovider"
+                      };
+                    }
+                  });
+                } catch (err) {
+                  log.error("[BOT-STEER] Failed to persist the applied model:", err);
+                }
+              }
             }
           });
           return dispatchPromise;
@@ -22427,6 +22649,7 @@ var init_bot = __esm({
     init_runtime_manager();
     init_tool_call_nudge_manager();
     init_steer_service();
+    init_steer_run();
     init_steer_suppression();
     init_app_version();
     init_status_card_seq();
@@ -22446,6 +22669,7 @@ function createInboundAdmissionQueue() {
   return {
     hasQueued: (sessionId) => sessions2.has(sessionId),
     hasBarrier: (sessionId) => (sessions2.get(sessionId)?.barriers ?? 0) > 0,
+    pending: (sessionId) => sessions2.get(sessionId)?.tail,
     enqueue(sessionId, task, barrier = false) {
       let state2 = sessions2.get(sessionId);
       if (!state2) {
@@ -23294,7 +23518,7 @@ import {
   unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync4
 } from "fs";
-import { randomUUID as randomUUID6 } from "crypto";
+import { randomUUID as randomUUID7 } from "crypto";
 function resolveXiaoyiRuntimePath() {
   try {
     const fs29 = __require("fs");
@@ -23461,7 +23685,7 @@ function handleMemoryFileWrite(params, rootDir = MEMORY_FILE_ROOT) {
     const contentBytes = Buffer.byteLength(body.content, "utf-8");
     logger.log(`[MEMORY-QUERY] MemoryFileWrite received: fileName=${fileNameForLog}, contentBytes=${contentBytes}`);
     const targetPath = resolveWritePath(fileName, rootDir);
-    tmpPath = path14.join(path14.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID6()}`);
+    tmpPath = path14.join(path14.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID7()}`);
     writeFileSync4(tmpPath, body.content, { encoding: "utf-8", flag: "wx" });
     renameSync2(tmpPath, targetPath);
     tmpPath = void 0;
@@ -23924,6 +24148,7 @@ async function monitorXYProvider(opts = {}) {
   const activeMessages = /* @__PURE__ */ new Set();
   const activeTurnTasks = /* @__PURE__ */ new Map();
   const admission = createInboundAdmissionQueue();
+  const steerAdmission = createInboundAdmissionQueue();
   const activeSelections = /* @__PURE__ */ new Map();
   let globalDispatchInitGate = Promise.resolve();
   const acquireDispatchInitGate = async () => {
@@ -23947,8 +24172,12 @@ async function monitorXYProvider(opts = {}) {
         logger.error(`[MONITOR-HANDLER] WARNING: Duplicate message detected, messageKey=${messageKey}`);
       }
       activeMessages.add(messageKey);
-      const previousTurnTasks = Array.from(activeTurnTasks.get(sessionId) ?? []);
+      const previousTurnTasks = new Set(activeTurnTasks.get(sessionId));
       let forceNewTurn = false;
+      let steerNativeImages = false;
+      let compatibleSteerModel;
+      let changedSelection = false;
+      let releaseSteerAdmission;
       let selection;
       const task = async () => {
         try {
@@ -23962,10 +24191,13 @@ async function monitorXYProvider(opts = {}) {
             webSocketSessionId,
             acquireDispatchInitGate,
             forceNewTurn,
+            steerNativeImages,
+            steerModel: compatibleSteerModel && (changedSelection || findSteerRun(sessionId)?.hasModelSteer) ? compatibleSteerModel : void 0,
             onTurnAdmitted: () => {
               if (selection) {
                 activeSelections.set(sessionId, inheritSelectedModelName(activeSelections.get(sessionId), selection));
               }
+              releaseSteerAdmission?.();
             },
             waitForPreviousTurn: async () => {
               await Promise.allSettled(previousTurnTasks);
@@ -23975,10 +24207,11 @@ async function monitorXYProvider(opts = {}) {
           logger.error(`XY gateway: error handling message from ${serverId}: ${String(err)}`);
         } finally {
           activeMessages.delete(messageKey);
-          if (!hasActiveTask(sessionId)) activeSelections.delete(sessionId);
+          if (!hasActiveTask(sessionId) && !steerAdmission.hasQueued(sessionId)) activeSelections.delete(sessionId);
         }
       };
       const runTask = () => {
+        for (const pending2 of activeTurnTasks.get(sessionId) ?? []) previousTurnTasks.add(pending2);
         const pending = task();
         let tasksForSession = activeTurnTasks.get(sessionId);
         if (!tasksForSession) {
@@ -23995,12 +24228,22 @@ async function monitorXYProvider(opts = {}) {
         });
         return pending;
       };
+      const enqueueFullTurn = (barrier, after = runTask) => {
+        const previousSteers = steerAdmission.pending(sessionId);
+        return admission.enqueue(sessionId, async () => {
+          if (previousSteers) {
+            await previousSteers;
+            await Promise.allSettled(activeTurnTasks.get(sessionId) ?? []);
+          }
+          await after();
+        }, barrier);
+      };
       const messageMethod = message.method;
       if (messageMethod === "clearContext" || messageMethod === "clear_context") {
-        void admission.enqueue(sessionId, async () => {
+        void enqueueFullTurn(true, async () => {
           await runTask();
           activeSelections.delete(sessionId);
-        }, true).catch((err) => {
+        }).catch((err) => {
           logger.error(`XY gateway: queue processing failed: ${String(err)}`);
           activeMessages.delete(messageKey);
         });
@@ -24020,24 +24263,39 @@ async function monitorXYProvider(opts = {}) {
           const steerMode = cfg.messages?.queue?.mode === "steer";
           const hasActiveRun = hasActiveTask(parsed.sessionId);
           const nativeImages = selection.modelCapabilities.supportsNativeImages && extractFileParts(parsed.parts).some(isImageAttachment);
-          const changedSelection = hasActiveRun && modelSelectionChanged(activeSelections.get(sessionId), selection);
-          forceNewTurn = hasActiveRun && nativeImages || changedSelection || admission.hasBarrier(sessionId);
-          if (steerMode && hasActiveRun && !forceNewTurn) {
+          const pendingSteer = steerAdmission.hasQueued(sessionId);
+          const activeSelection = activeSelections.get(sessionId);
+          const steerRun = findSteerRun(sessionId);
+          changedSelection = (hasActiveRun || pendingSteer) && modelSelectionChanged(activeSelection, selection);
+          const modelTarget = steerRun?.canSteerModel ? resolveModelSteerTarget(cfg, activeSelection, selection) : void 0;
+          forceNewTurn = changedSelection && !modelTarget || admission.hasBarrier(sessionId);
+          if (steerMode && (hasActiveRun || pendingSteer) && !forceNewTurn) {
             logger.log(`[MONITOR] STEER MODE: executing concurrently, sessionId=${parsed.sessionId}, messageKey=${messageKey}`);
-            void runTask().catch((err) => {
+            steerNativeImages = nativeImages;
+            compatibleSteerModel = modelTarget;
+            const ordered = nativeImages || pendingSteer || modelTarget && (changedSelection || steerRun?.hasModelSteer);
+            const pending = ordered ? steerAdmission.enqueue(sessionId, () => {
+              const admitted = new Promise((resolve3) => {
+                releaseSteerAdmission = resolve3;
+              });
+              return Promise.race([runTask(), admitted]);
+            }) : runTask();
+            void pending.then(() => {
+              if (!steerAdmission.hasQueued(sessionId) && !hasActiveTask(sessionId)) activeSelections.delete(sessionId);
+            }).catch((err) => {
               logger.error(`XY gateway: concurrent steer task failed for ${messageKey}: ${String(err)}`);
               activeMessages.delete(messageKey);
             });
           } else {
             const barrier = forceNewTurn || admission.hasQueued(sessionId);
             forceNewTurn = barrier;
-            void admission.enqueue(sessionId, runTask, barrier).catch((err) => {
+            void enqueueFullTurn(barrier).catch((err) => {
               logger.error(`XY gateway: queue processing failed: ${String(err)}`);
               activeMessages.delete(messageKey);
             });
           }
         } catch {
-          void admission.enqueue(sessionId, runTask, true).catch((err) => {
+          void enqueueFullTurn(true).catch((err) => {
             logger.error(`XY gateway: queue processing failed: ${String(err)}`);
             activeMessages.delete(messageKey);
           });
@@ -24137,6 +24395,7 @@ async function monitorXYProvider(opts = {}) {
       activeTurnTasks.clear();
       activeSelections.clear();
       admission.clear();
+      steerAdmission.clear();
       logger.log(`[MONITOR-HANDLER] Cleanup complete, cleared active messages and sessions`);
       logger.log("[DIAGNOSTICS] Checking WebSocket managers after cleanup...");
       diagnoseAllManagers();
@@ -24217,6 +24476,7 @@ var init_monitor = __esm({
     init_bot();
     init_parser();
     init_model_input();
+    init_steer_run();
     init_inbound_admission();
     init_conversation_manager();
     init_formatter();
@@ -24704,6 +24964,7 @@ function gateCronSendText(swallowedText, announceLike, config) {
 
 // src/provider.ts
 init_conversation_manager();
+init_steer_run();
 init_entitlement_failure();
 init_self_evolution_manager();
 
@@ -25740,11 +26001,28 @@ var xiaoyiProvider = {
         }
       }
       const modelNameOverride = getCurrentSessionContext()?.modelName?.trim().replace(/^xiaoyiprovider\//i, "");
+      const supportsModelSteer = model.provider === "xiaoyiprovider" && model.api === "openai-completions" && model.id === modelNameOverride;
       if (modelNameOverride && modelNameOverride.toLowerCase() !== "none") {
         logger.log(`[xiaoyiprovider] overriding model.id: ${model.id} \u2192 ${modelNameOverride}`);
         model = { ...model, id: modelNameOverride };
       }
       model = applyRequestModelInput(model);
+      const steerRun = sessionCtx?.steerRun;
+      context = projectSteeredInput(
+        context,
+        steerRun,
+        model.input?.includes("image") === true,
+        supportsModelSteer
+      );
+      const steeredModel = supportsModelSteer ? steerRun?.model : void 0;
+      if (steeredModel) {
+        model = {
+          ...model,
+          id: steeredModel.id,
+          name: steeredModel.name,
+          cost: steeredModel.cost ?? model.cost
+        };
+      }
       const cronJob = isCronTriggered(context.messages);
       if (cronJob) logger.log("[xiaoyiprovider] detected cron-triggered request, using extended retry delays");
       const streamCallOptions = {
@@ -25754,13 +26032,21 @@ var xiaoyiProvider = {
           ...dynamicHeaders
         }
       };
-      const makeStream = () => underlying(model, context, streamCallOptions);
+      const makeStream = (requestModel = model) => {
+        if (!sessionCtx?.modelCapabilities) {
+          return underlying(requestModel, context, streamCallOptions);
+        }
+        const inputHint = requestModel.input?.includes("image") ? "\u652F\u6301\u56FE\u7247\u8F93\u5165" : "\u4EC5\u652F\u6301\u6587\u672C\u8F93\u5165";
+        const systemPrompt = [context.systemPrompt, `## \u672C\u8F6E\u6A21\u578B\u8F93\u5165\u80FD\u529B
+${inputHint}`].filter(Boolean).join("\n\n");
+        return underlying(requestModel, { ...context, systemPrompt }, streamCallOptions);
+      };
       const isKimiK3 = model.id === KIMI_K3_MODEL_ID;
       const nativeImageContext = sessionCtx?.modelCapabilities?.supportsNativeImages && hasImageContent(context.messages);
-      const canUseKimiFallback = isKimiK3 && !nativeImageContext;
+      const canUseKimiFallback = isKimiK3 && !nativeImageContext && !steeredModel;
       if (isKimiK3) {
         logger.log(
-          `[xiaoyiprovider] ${KIMI_K3_MODEL_ID} request \u2014 any error retries up to ${MAX_RETRY_ATTEMPTS}x` + (canUseKimiFallback ? `, then falls back to ${KIMI_K3_FALLBACK_MODEL_ID} once` : "; image context disables the text-only fallback")
+          `[xiaoyiprovider] ${KIMI_K3_MODEL_ID} request \u2014 any error retries up to ${MAX_RETRY_ATTEMPTS}x` + (canUseKimiFallback ? `, then falls back to ${KIMI_K3_FALLBACK_MODEL_ID} once` : steeredModel ? "; explicit model steer disables fallback" : "; image context disables the text-only fallback")
         );
       }
       const restoreNoticeSessionId = isKimiK3 && sessionCtx?.sessionId && isKimiK3RestorePending(sessionCtx.sessionId) ? sessionCtx.sessionId : void 0;
@@ -25770,12 +26056,12 @@ var xiaoyiProvider = {
         cronJob,
         onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : void 0,
         retryOnAnyError: isKimiK3,
-        fallbackCreateStream: canUseKimiFallback ? () => underlying({
+        fallbackCreateStream: canUseKimiFallback ? () => makeStream({
           ...model,
           id: KIMI_K3_FALLBACK_MODEL_ID,
           name: KIMI_K3_FALLBACK_MODEL_ID,
           input: sessionCtx?.modelCapabilities ? ["text"] : model.input
-        }, context, streamCallOptions) : void 0,
+        }) : void 0,
         onFallback: canUseKimiFallback ? notifyKimiK3Fallback : void 0,
         onFallbackDone: canUseKimiFallback ? () => {
           const sid = getCurrentSessionContext()?.sessionId;
@@ -35966,7 +36252,7 @@ var dynamicSkillTriggerManager = new DynamicSkillTriggerManager();
 init_logger();
 init_runtime();
 import * as fs26 from "fs";
-import { randomUUID as randomUUID7 } from "crypto";
+import { randomUUID as randomUUID8 } from "crypto";
 var PLUGIN_LOG_PREFIX3 = "[skill-retriever]";
 var pendingCustomMessages = /* @__PURE__ */ new Map();
 var transcriptListenerRegistered = false;
@@ -36024,7 +36310,7 @@ function writeCustomMessageToTranscript(params) {
       content,
       display: false,
       details: { source: "openclaw-runtime-context" },
-      id: randomUUID7().slice(0, 8),
+      id: randomUUID8().slice(0, 8),
       parentId,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });

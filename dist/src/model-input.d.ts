@@ -1,3 +1,4 @@
+import type { ClawdbotConfig } from "openclaw/plugin-sdk";
 /** Per-message model input policy supplied by Xiaoyi clients. */
 export type XYModelInput = "text" | "image";
 export interface ModelInputCapabilities {
@@ -20,3 +21,8 @@ export interface ModelSelection {
 /** Omitted modelName retains existing session selection; omitted input never does. */
 export declare function modelSelectionChanged(active: ModelSelection | undefined, incoming: ModelSelection): boolean;
 export declare function inheritSelectedModelName(active: ModelSelection | undefined, incoming: ModelSelection): ModelSelection;
+type ConfiguredModel = NonNullable<NonNullable<ClawdbotConfig["models"]>["providers"]>[string]["models"][number];
+export type SteerModel = Pick<ConfiguredModel, "id" | "name" | "cost">;
+/** The live run retains its tools and budgets. Only exchange models with the same execution settings. */
+export declare function resolveModelSteerTarget(cfg: ClawdbotConfig, active: ModelSelection | undefined, incoming: ModelSelection): SteerModel | undefined;
+export {};

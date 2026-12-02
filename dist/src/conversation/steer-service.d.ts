@@ -15,6 +15,7 @@ export interface SteerParams {
      * 可能经过 ACP binding 调整）。未提供时回退到对话管理层绑定的 sessionKey。
      */
     sessionKey?: string;
+    expectedActiveSessionId?: string;
 }
 /**
  * 尝试将 steer 文本直接注入当前会话的活跃 embedded run。

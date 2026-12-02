@@ -153,6 +153,7 @@ vi.mock("../src/utils/logger.js", () => ({
 
 import { handleXYMessage } from "../src/dispatch/bot.js";
 import { releaseAppVersion } from "../src/utils/app-version.js";
+import { findSteerRun, projectSteeredInput, startSteerRun } from "../src/conversation/steer-run.js";
 import {
   bindSessionKey,
   deleteSession,
@@ -205,6 +206,7 @@ describe("bot steer fallback sequencing", () => {
   });
 
   afterEach(() => {
+    findSteerRun("session-steer", "agent:main:direct:session-steer")?.close();
     for (const session of listSessions()) {
       deleteSession(session.sessionId);
     }
@@ -362,22 +364,187 @@ describe("bot steer fallback sequencing", () => {
     ).toHaveLength(0);
   });
 
-  it("native image steer keeps real images and source metadata in a complete new turn", async () => {
-    const capabilities = { input: ["text", "image"], supportsNativeImages: true, source: "request" };
+  function setupNativeImage() {
     const file = { name: "photo.png", mimeType: "image/png", uri: "https://example.test/photo.png" };
     const downloaded = { ...file, path: "/tmp/xy_channel/unique_photo.png" };
     const images = [{ type: "image", data: "png-data", mimeType: "image/png" }];
+    mocks.extractModelInput.mockReturnValue({ input: ["text", "image"], supportsNativeImages: true, source: "request" });
+    mocks.extractFileParts.mockReturnValue([file]);
+    mocks.downloadFilesFromParts.mockResolvedValue([downloaded]);
+    mocks.loadNativeImages.mockResolvedValue(images);
+    return { downloaded, images };
+  }
+
+  function startProviderRun() {
+    const imageRun = startSteerRun("session-steer", "agent:main:direct:session-steer");
+    imageRun.enable();
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("sdk-session-a");
+    return imageRun;
+  }
+
+  it("submits image references immediately and changes ownership only on provider receipt", async () => {
+    const { images } = setupNativeImage();
+    const imageRun = startProviderRun();
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+    let sendOldFinal!: () => void;
+    mocks.sendA2AResponse.mockImplementationOnce(() => new Promise<void>((resolve) => { sendOldFinal = resolve; }));
+    const waitForPreviousTurn = vi.fn();
+    const onTurnAdmitted = vi.fn();
+
+    try {
+      await handleXYMessage({
+        cfg: {}, runtime: { error: mocks.error }, message, accountId: "default",
+        steerNativeImages: true, waitForPreviousTurn, onTurnAdmitted,
+      });
+      const { text, expectedActiveSessionId } = mocks.tryDirectSteer.mock.calls[0][0];
+      expect(expectedActiveSessionId).toBe("sdk-session-a");
+      expect(text).toContain("还有体育新闻");
+      expect(text).not.toContain(images[0].data);
+      expect(getCurrentTaskId("session-steer")).toBe("task-old");
+      expect(mocks.sendA2AResponse).not.toHaveBeenCalled();
+      const projected = projectSteeredInput({ messages: [{ role: "user", content: text, timestamp: 0 }] }, imageRun);
+      expect(projected.messages[0].content).toEqual([{ type: "text", text: "还有体育新闻" }, ...images]);
+      expect(getCurrentTaskId("session-steer")).toBe("task-new");
+      expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-old", final: true }));
+      expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
+      expect(waitForPreviousTurn).not.toHaveBeenCalled();
+      expect(onTurnAdmitted).not.toHaveBeenCalled();
+    } finally {
+      sendOldFinal?.();
+      await getOrCreateSession("session-steer").outboundQueue.whenIdle();
+    }
+  });
+
+  it.each(["unsupported", "rejected", "unconsumed"])("closes only the incoming image on %s delivery", async (delivery) => {
+    setupNativeImage();
+    const imageRun = delivery !== "unsupported" ? startProviderRun() : undefined;
+    mocks.tryDirectSteer.mockReturnValue(delivery === "unconsumed"
+      ? { ok: true, mode: "direct" }
+      : { ok: false, reason: "queue-rejected" });
+    const waitForPreviousTurn = vi.fn();
+    await handleXYMessage({
+      cfg: {}, runtime: { error: mocks.error }, message, accountId: "default",
+      steerNativeImages: true, waitForPreviousTurn,
+    });
+    imageRun?.close();
+    await getOrCreateSession("session-steer").outboundQueue.whenIdle();
+    expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
+    expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-new", final: true, text: expect.stringContaining("图片插话未能加入"),
+    }));
+    expect(mocks.sendA2AResponse.mock.calls[0][0]).not.toHaveProperty("errorCode");
+    expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
+    expect(getCurrentTaskId("session-steer")).toBe("task-old");
+    expect(mocks.tryDirectSteer).toHaveBeenCalledTimes(delivery === "unsupported" ? 0 : 1);
+    expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
+    expect(waitForPreviousTurn).not.toHaveBeenCalled();
+  });
+
+  it("keeps C as output owner when the model request later consumes B's image", async () => {
+    setupNativeImage();
+    const imageRun = startProviderRun();
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+    const params = { cfg: {}, runtime: { error: mocks.error }, accountId: "default" };
+    await handleXYMessage({ ...params, message, steerNativeImages: true });
+    const imageText = mocks.tryDirectSteer.mock.calls[0][0].text;
+    mocks.extractFileParts.mockReturnValue([]);
+    mocks.downloadFilesFromParts.mockResolvedValue([]);
+    const nextMessage = { ...message, id: "message-c", params: { ...message.params, id: "task-c" } };
+    await handleXYMessage({ ...params, message: nextMessage });
+    expect(getCurrentTaskId("session-steer")).toBe("task-c");
+    projectSteeredInput({ messages: [{ role: "user", content: imageText, timestamp: 0 }] }, imageRun);
+    await getOrCreateSession("session-steer").outboundQueue.whenIdle();
+    expect(getCurrentTaskId("session-steer")).toBe("task-c");
+    expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-new", final: true, text: "",
+    }));
+    expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
+  });
+
+  it("releases the image steer path even while its final text is waiting on transport", async () => {
+    setupNativeImage();
+    let finishSend!: () => void;
+    mocks.sendA2AResponse.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSend = resolve; }));
+    try {
+      await handleXYMessage({
+        cfg: {}, runtime: { error: mocks.error }, message, accountId: "default", steerNativeImages: true,
+      });
+      expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
+      expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
+      expect(getCurrentTaskId("session-steer")).toBe("task-old");
+    } finally {
+      finishSend?.();
+      await getOrCreateSession("session-steer").outboundQueue.whenIdle();
+    }
+    expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-new", final: true }));
+  });
+
+  it("persists an applied model only after dispatch, without overwriting a later selection", async () => {
+    deleteSession("session-steer");
+    const selected = { id: "ModelB", name: "Model B", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    let entry = { modelOverride: "ModelA", providerOverride: "xiaoyiprovider" };
+    mocks.extractModelName.mockReturnValue("ModelA");
+    mocks.updateSessionStoreEntry.mockImplementation(async ({ update }) => {
+      const patch = await update(entry);
+      if (patch) entry = { ...entry, ...patch };
+      return entry;
+    });
+    mocks.dispatchReplyFromConfig.mockImplementation(async () => {
+      const scope = findSteerRun("session-steer")!;
+      scope.enable(true, false);
+      mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("sdk-session-a");
+      mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+      await handleXYMessage({
+        cfg: {}, runtime: { error: mocks.error }, accountId: "default", steerModel: selected,
+        message: { ...message, id: "message-b", params: { ...message.params, id: "task-b" } },
+      });
+      const { text } = mocks.tryDirectSteer.mock.calls[0][0];
+      expect(getCurrentTaskId("session-steer")).toBe("task-new");
+      projectSteeredInput({ messages: [{ role: "user", content: text, timestamp: 0 }] }, scope, false, true);
+      expect(getCurrentTaskId("session-steer")).toBe("task-b");
+      expect(entry.modelOverride).toBe("ModelA");
+      expect(mocks.updateSessionStoreEntry).toHaveBeenCalledTimes(1);
+      return { queuedFinal: true };
+    });
+    await handleXYMessage({ cfg: {}, runtime: { error: mocks.error }, message, accountId: "default" });
+    expect(entry.modelOverride).toBe("ModelB");
+    expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
+    expect(mocks.updateSessionStoreEntry).toHaveBeenCalledTimes(2);
+    const persist = mocks.updateSessionStoreEntry.mock.calls[1][0].update;
+    expect(persist({ modelOverride: "ModelC", providerOverride: "xiaoyiprovider" })).toBeNull();
+  });
+
+  it("starts a normal native image turn when A completes during attachment preparation", async () => {
+    const { downloaded, images } = setupNativeImage();
+    const imageRun = startProviderRun();
+    mocks.downloadFilesFromParts.mockImplementationOnce(async () => {
+      imageRun.close();
+      mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue(undefined);
+      deleteSession("session-steer");
+      return [downloaded];
+    });
+    const waitForPreviousTurn = vi.fn();
+    await handleXYMessage({
+      cfg: {}, runtime: { error: mocks.error }, message, accountId: "default",
+      steerNativeImages: true, waitForPreviousTurn,
+    });
+    expect(mocks.tryDirectSteer).not.toHaveBeenCalled();
+    expect(waitForPreviousTurn).not.toHaveBeenCalled();
+    expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledWith(expect.objectContaining({
+      replyOptions: expect.objectContaining({ images, imageOrder: ["inline"] }),
+    }));
+  });
+
+  it("keeps real images and source metadata when a complete turn is required", async () => {
+    const capabilities = { input: ["text", "image"], supportsNativeImages: true, source: "request" };
+    const { downloaded, images } = setupNativeImage();
     const order: string[] = [];
     const originalCfg = {
       tools: { media: { image: { enabled: true, models: [{ provider: "vision" }] }, audio: { enabled: true } } },
       messages: { queue: { mode: "steer", cap: 8, byChannel: { "xiaoyi-channel": "steer", telegram: "collect" } } },
     } as any;
     const originalJson = JSON.stringify(originalCfg);
-    mocks.extractModelInput.mockReturnValue(capabilities);
     mocks.extractModelName.mockReturnValue("Vision_Model");
-    mocks.extractFileParts.mockReturnValue([file]);
-    mocks.downloadFilesFromParts.mockResolvedValue([downloaded]);
-    mocks.loadNativeImages.mockResolvedValue(images);
     mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
     mocks.updateSessionStoreEntry.mockImplementation(async () => { order.push("model-store"); return {}; });
     mocks.dispatchReplyFromConfig.mockImplementation(async ({ ctx, cfg, replyOptions }) => {
@@ -433,8 +600,10 @@ describe("bot steer fallback sequencing", () => {
     expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
     expect(mocks.tryDirectSteer).not.toHaveBeenCalled();
     expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
-      final: true, errorCode: 99921111, text: expect.stringContaining("图片下载失败"),
+      final: true, text: expect.stringContaining("图片下载失败"),
     }));
+    expect(mocks.sendA2AResponse.mock.calls[0][0]).not.toHaveProperty("errorCode");
+    expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
     expect(getCurrentTaskId("session-steer")).toBe("task-old");
     expect(mocks.updateSessionStoreEntry).not.toHaveBeenCalled();
     expect(onTurnAdmitted).not.toHaveBeenCalled();
@@ -512,8 +681,11 @@ describe("bot steer fallback sequencing", () => {
       expect(mocks.updateSessionStoreEntry).not.toHaveBeenCalled();
       expect(onTurnAdmitted).not.toHaveBeenCalled();
       expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
-        final: true, errorCode: 99921111, text: expect.stringContaining("暂未执行"),
+        final: true, text: expect.stringContaining("暂未执行"),
       }));
+      expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
+      expect(mocks.sendA2AResponse.mock.calls[0][0]).not.toHaveProperty("errorCode");
+      expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
       expect(getCurrentTaskId("session-steer")).toBe(state === "cleared-task-chain" ? null : "task-old");
     } finally {
       vi.clearAllTimers();
@@ -537,6 +709,8 @@ describe("bot steer fallback sequencing", () => {
     expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
       final: true, text: expect.stringContaining("无法确认会话状态"),
     }));
+    expect(mocks.sendA2AResponse.mock.calls[0][0]).not.toHaveProperty("errorCode");
+    expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
     expect(getCurrentTaskId("session-steer")).toBe("task-old");
   });
 

@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
+import type { ClawdbotConfig } from "openclaw/plugin-sdk";
+
 /** Per-message model input policy supplied by Xiaoyi clients. */
 export type XYModelInput = "text" | "image";
 
@@ -57,4 +60,32 @@ export function inheritSelectedModelName(active: ModelSelection | undefined, inc
     modelName: comparableModelName(incoming.modelName) ?? comparableModelName(active?.modelName),
     modelCapabilities: { ...incoming.modelCapabilities, input: [...incoming.modelCapabilities.input] },
   };
+}
+
+type ConfiguredModel = NonNullable<NonNullable<ClawdbotConfig["models"]>["providers"]>[string]["models"][number];
+export type SteerModel = Pick<ConfiguredModel, "id" | "name" | "cost">;
+
+/** The live run retains its tools and budgets. Only exchange models with the same execution settings. */
+export function resolveModelSteerTarget(
+  cfg: ClawdbotConfig,
+  active: ModelSelection | undefined,
+  incoming: ModelSelection,
+): SteerModel | undefined {
+  const provider = cfg.models?.providers?.xiaoyiprovider;
+  const activeName = comparableModelName(active?.modelName);
+  const incomingName = comparableModelName(incoming.modelName);
+  if (!provider?.baseUrl || !activeName || !incomingName ||
+      active?.modelCapabilities.supportsNativeImages !== incoming.modelCapabilities.supportsNativeImages) return undefined;
+
+  const current = provider.models?.find(({ id }) => id === activeName);
+  const next = provider.models?.find(({ id }) => id === incomingName);
+  if (!current || !next || (current.api ?? provider.api ?? "openai-completions") !== "openai-completions" ||
+      (next.api ?? provider.api ?? "openai-completions") !== "openai-completions" ||
+      (current.baseUrl ?? provider.baseUrl) !== (next.baseUrl ?? provider.baseUrl) ||
+      current.input?.includes("image") !== incoming.modelCapabilities.supportsNativeImages ||
+      !current.input?.includes("text")) return undefined;
+
+  const { id: _currentId, name: _currentName, cost: _currentCost, api: _currentApi, baseUrl: _currentUrl, ...currentSettings } = current;
+  const { id, name, cost, api: _nextApi, baseUrl: _nextUrl, ...nextSettings } = next;
+  return isDeepStrictEqual(currentSettings, nextSettings) ? { id, name, cost } : undefined;
 }

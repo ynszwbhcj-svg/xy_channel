@@ -26,6 +26,7 @@ vi.mock("../src/dispatch/reply-dispatcher.js", () => ({ cleanupStaleTempFiles: v
 vi.mock("../src/utils/logger.js", () => ({ logger: { log: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { monitorXYProvider } from "../src/dispatch/monitor.js";
+import { findSteerRun, startSteerRun } from "../src/conversation/steer-run.js";
 
 function deferred() {
   let resolve!: () => void;
@@ -74,22 +75,55 @@ describe("monitor multimodal admission", () => {
       }
     });
     controller = new AbortController();
-    running = monitorXYProvider({ config: { messages: { queue: { mode: "steer" } } }, abortSignal: controller.signal });
+    const model = { id: "Vision", name: "Vision", input: ["text", "image"], reasoning: false, contextWindow: 32768, maxTokens: 1024 };
+    running = monitorXYProvider({
+      config: {
+        messages: { queue: { mode: "steer" } },
+        models: { providers: { xiaoyiprovider: {
+          baseUrl: "https://model.invalid/v1", api: "openai-completions",
+          models: [model, { ...model, id: "VisionAlt" }, { ...model, id: "ShortWindow", contextWindow: 8192 }],
+        } } },
+      },
+      abortSignal: controller.signal,
+    });
   });
   afterEach(async () => {
     for (const gate of gates.values()) gate.resolve();
     await drain();
     controller.abort();
     await running;
+    findSteerRun("a")?.close();
   });
   function emit(msg: ReturnType<typeof message> | any) {
     mocks.ws.emit("message", msg, msg.params?.sessionId ?? msg.sessionId, "test-server");
   }
   function ids() { return mocks.handle.mock.calls.map(([params]) => params.message.id); }
 
-  it("preserves same-model text steer but queues images and subsequent text in order", async () => {
+  it("orders a compatible model switch and a later explicit switch back without waiting for A", async () => {
+    const run = startSteerRun("a", "agent:main:direct:a");
+    run.enable(true);
+    gates.set("first", deferred());
+    gates.set("switch", deferred());
+    keepActive.add("switch");
+    emit(message("first"));
+    await drain();
+    emit(message("switch", ["text", "image"], { model: "VisionAlt", image: true }));
+    emit(message("switch-back"));
+    await drain();
+    expect(ids()).toEqual(["first", "switch"]);
+    const staged = mocks.handle.mock.calls[1][0];
+    expect(staged).toMatchObject({ forceNewTurn: false, steerNativeImages: true, steerModel: { id: "VisionAlt" } });
+    expect(run.prepare("switch", [], { onDelivered() {}, onUndelivered() {} }, staged.steerModel)).toBeDefined();
+    gates.get("switch")!.resolve();
+    await drain();
+    expect(ids()).toEqual(["first", "switch", "switch-back"]);
+    expect(mocks.handle.mock.calls[2][0]).toMatchObject({ forceNewTurn: false, steerModel: { id: "Vision" } });
+  });
+
+  it("admits an image steer during A and delays the next text only until image handoff", async () => {
     gates.set("first", deferred());
     gates.set("image", deferred());
+    keepActive.add("image");
     emit(message("first"));
     await drain();
     emit(message("steer"));
@@ -101,22 +135,61 @@ describe("monitor multimodal admission", () => {
     emit(message("after-image"));
     emit(message("other-session", ["text"], { session: "b" }));
     await drain();
-    expect(ids()).toEqual(["first", "steer", "other-session"]);
-    gates.get("first")!.resolve();
-    await drain();
-    expect(ids()).toEqual(["first", "steer", "other-session", "image"]);
-    expect(mocks.handle.mock.calls[3][0].forceNewTurn).toBe(true);
+    expect(ids()).toEqual(["first", "steer", "image", "other-session"]);
+    expect(mocks.handle.mock.calls[2][0]).toMatchObject({ forceNewTurn: false, steerNativeImages: true });
     gates.get("image")!.resolve();
     await drain();
-    expect(ids()).toEqual(["first", "steer", "other-session", "image", "after-image"]);
-    expect(mocks.handle.mock.calls[4][0].forceNewTurn).toBe(true);
+    expect(ids()).toEqual(["first", "steer", "image", "other-session", "after-image"]);
+    expect(mocks.handle.mock.calls[4][0]).toMatchObject({ forceNewTurn: false, steerNativeImages: false });
+  });
+
+  it("lets the next text start after an idle image fallback enters dispatch, ahead of a model change", async () => {
+    const original = deferred();
+    const imageRun = deferred();
+    const imageStarted = deferred();
+    mocks.handle.mockImplementation(async ({ message: msg, onTurnAdmitted }) => {
+      if (msg.id === "first") {
+        mocks.active.add("a");
+        onTurnAdmitted?.();
+        await original.promise;
+        mocks.active.delete("a");
+      } else if (msg.id === "image") {
+        await imageStarted.promise;
+        mocks.active.add("a");
+        onTurnAdmitted?.();
+        await imageRun.promise;
+        mocks.active.delete("a");
+      }
+    });
+    try {
+      emit(message("first"));
+      await drain();
+      emit(message("image", ["text", "image"], { image: true }));
+      emit(message("after-image"));
+      emit(message("switch-model", ["text"], { model: "Text" }));
+      await drain();
+      expect(ids()).toEqual(["first", "image"]);
+      original.resolve();
+      imageStarted.resolve();
+      await drain();
+      expect(ids()).toEqual(["first", "image", "after-image"]);
+      imageRun.resolve();
+      await drain();
+      expect(ids()).toEqual(["first", "image", "after-image", "switch-model"]);
+    } finally {
+      original.resolve();
+      imageStarted.resolve();
+      imageRun.resolve();
+    }
   });
 
   it.each([
     [["text"], "Vision"],
     [undefined, "Vision"],
     [["text", "image"], "DifferentModel"],
+    [["text", "image"], "ShortWindow"],
   ])("isolates model/capability switch %j/%s from the active run", async (input, selectedModel) => {
+    startSteerRun("a", "agent:main:direct:a").enable(true);
     gates.set("first", deferred());
     emit(message("first"));
     await drain();
