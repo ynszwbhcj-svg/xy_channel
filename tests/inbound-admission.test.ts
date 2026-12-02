@@ -40,6 +40,23 @@ describe("image/model turn admission", () => {
     await next;
     expect(queue.hasQueued("a")).toBe(false);
   });
+
+  it("tracks queued message identities by taskId until each task starts", async () => {
+    const queue = createInboundAdmissionQueue();
+    const running = deferred();
+    const first = queue.enqueue("a", async () => { await running.promise; }, false,
+      { taskId: "task-first", messageId: "message-first" });
+    const second = queue.enqueue("a", async () => {}, false,
+      { taskId: "task-second", messageId: "message-second" });
+
+    expect(queue.queuedMessages("a").map((entry) => entry.taskId)).toEqual(["task-first", "task-second"]);
+    await Promise.resolve();
+    expect(queue.queuedMessages("a").map((entry) => entry.taskId)).toEqual(["task-second"]);
+
+    running.resolve();
+    await Promise.all([first, second]);
+    expect(queue.queuedMessages("a")).toEqual([]);
+  });
 });
 
 describe("queued message metadata", () => {

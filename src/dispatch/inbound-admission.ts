@@ -7,8 +7,9 @@
 export interface QueuedInboundMessage {
   taskId: string;
   messageId: string;
-  /** 该消息自身的下发链路判定（与 bot.ts markAppVersion/isLegacyAppVersion 同口径）。 */
-  isLegacy: boolean;
+  /** 该消息自身的下发链路判定（与 bot.ts markAppVersion/isLegacyAppVersion 同口径）；
+   *  缺省按新链路处理（与 isLegacyAppVersion 默认 false 一致）。 */
+  isLegacy?: boolean;
 }
 
 export function createInboundAdmissionQueue() {
@@ -24,6 +25,19 @@ export function createInboundAdmissionQueue() {
      */
     queuedMessages: (sessionId: string): QueuedInboundMessage[] =>
       [...(queuedBySession.get(sessionId) ?? [])],
+    /**
+     * 按 taskId 移除仍在排队的消息 meta（挤占/取消场景：任务已补空 final 或
+     * cancel 响应，不再参与 30s 排队保活）。无匹配返回 false。
+     */
+    removeQueuedMessage: (sessionId: string, taskId: string): boolean => {
+      const list = queuedBySession.get(sessionId);
+      if (!list) return false;
+      const index = list.findIndex((entry) => entry.taskId === taskId);
+      if (index < 0) return false;
+      list.splice(index, 1);
+      if (list.length === 0) queuedBySession.delete(sessionId);
+      return true;
+    },
     enqueue(
       sessionId: string,
       task: () => Promise<void>,
