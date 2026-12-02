@@ -53,6 +53,7 @@ vi.mock("../src/utils/logger.js", () => ({
 }));
 
 import { createXYReplyDispatcher } from "../src/dispatch/reply-dispatcher.js";
+import { LOCK_FAILURE_REPLY } from "../src/utils/lock-failure.js";
 import {
   deleteSession,
   getOrCreateSession,
@@ -422,5 +423,75 @@ describe("reply dispatcher turn ownership", () => {
 
     // 汇总状态卡已下线：不再发送"任务处理已完成" status 卡
     expect(cards.filter((p) => p.text === "任务处理已完成")).toHaveLength(0);
+  });
+
+  it("wraps session write lock errors in the response body", async () => {
+    const sessionId = "sess-lock-deliver";
+    registerTask(sessionId, "task-lock", "msg-lock");
+    const turn = createDispatcher(sessionId, "task-lock", "msg-lock");
+
+    await turn.dispatcher.deliver({
+      text: "SessionWriteLockTimeoutError: session file locked (timeout 60000ms): pid=885 alive=true /tmp/session.jsonl.lock",
+      isError: true,
+    }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const finalCalls = mocks.sendA2AResponse.mock.calls
+      .map(([params]) => params)
+      .filter((params) => params.final === true);
+    expect(finalCalls).toHaveLength(1);
+    expect(finalCalls[0]).toMatchObject({
+      text: LOCK_FAILURE_REPLY,
+      append: false,
+      final: true,
+    });
+  });
+
+  it("does not rewrite a normal answer that mentions a lock error", async () => {
+    const sessionId = "sess-lock-normal-answer";
+    registerTask(sessionId, "task-normal", "msg-normal");
+    const turn = createDispatcher(sessionId, "task-normal", "msg-normal");
+    const answer = "SessionWriteLockTimeoutError 表示会话写锁等待超时，可以从并发任务入手排查。";
+
+    await turn.dispatcher.deliver({ text: answer }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const finalCalls = mocks.sendA2AResponse.mock.calls
+      .map(([params]) => params)
+      .filter((params) => params.final === true);
+    expect(finalCalls).toHaveLength(1);
+    expect(finalCalls[0].text).toBe(answer);
+  });
+
+  it("wraps onError lock failures without changing A2A status updates", async () => {
+    const sessionId = "sess-lock-on-error";
+    registerTask(sessionId, "task-error", "msg-error");
+    const turn = createDispatcher(sessionId, "task-error", "msg-error");
+
+    await turn.dispatcher.onError(
+      new Error("SessionWriteLockTimeoutError: session file locked (timeout 60000ms)"),
+      { kind: "run" },
+    );
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const failureFinal = mocks.sendA2AResponse.mock.calls
+      .map(([params]) => params)
+      .find((params) => params.errorCode === 99921111);
+    expect(failureFinal).toMatchObject({
+      text: LOCK_FAILURE_REPLY,
+      append: false,
+      final: true,
+      errorMessage: "任务执行异常，请重试",
+    });
+    expect(mocks.sendStatusUpdate.mock.calls.map(([params]) => ({
+      text: params.text,
+      state: params.state,
+    }))).toEqual([
+      { text: "处理失败，请稍后重试", state: "failed" },
+      { text: "任务处理中断了", state: "failed" },
+    ]);
   });
 });
