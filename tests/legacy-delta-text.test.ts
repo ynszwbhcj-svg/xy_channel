@@ -49,6 +49,7 @@ vi.mock("../src/utils/logger.js", () => ({
 }));
 
 import { createLegacyReplyDispatcher } from "../src/legacy/reply-dispatcher.js";
+import { LOCK_FAILURE_REPLY } from "../src/utils/lock-failure.js";
 import {
   deleteSession,
   getOrCreateSession,
@@ -290,5 +291,50 @@ describe("legacy dispatcher delta-append streaming", () => {
     expect(frames.every((p) => p.append === true)).toBe(true);
     expect(frames.map((p) => p.text).join("")).toBe("commonsandbox-v15-8bd45-12050830-17fb150b");
     expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
+  });
+
+  it("wraps lock errors while retaining legacy delta-append semantics", async () => {
+    const sessionId = "sess-legacy-lock-deliver";
+    const taskId = "task-legacy-lock-deliver";
+    registerTask(sessionId, taskId, "msg-legacy-lock-deliver");
+    const turn = createDispatcher(sessionId, taskId, "msg-legacy-lock-deliver");
+
+    await turn.dispatcher.deliver({
+      text: "SessionWriteLockTimeoutError: session file locked (timeout 60000ms)",
+      isError: true,
+    }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const frames = bodyFrames();
+    expect(frames.every((params) => params.append === true)).toBe(true);
+    expect(frames.map((params) => params.text).join("")).toBe(LOCK_FAILURE_REPLY);
+    expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
+  });
+
+  it("wraps onError lock failures without changing legacy A2A status updates", async () => {
+    const sessionId = "sess-legacy-lock-on-error";
+    const taskId = "task-legacy-lock-on-error";
+    registerTask(sessionId, taskId, "msg-legacy-lock-on-error");
+    const turn = createDispatcher(sessionId, taskId, "msg-legacy-lock-on-error");
+
+    await turn.dispatcher.onError(new Error("LockTimeoutError: lock acquisition timed out"), { kind: "run" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const failureFinal = bodyFrames().find((params) => params.errorCode === 99921111);
+    expect(failureFinal).toMatchObject({
+      text: LOCK_FAILURE_REPLY,
+      append: true,
+      final: true,
+      errorMessage: "任务执行异常，请重试",
+    });
+    expect(mocks.sendStatusUpdate.mock.calls.map(([params]) => ({
+      text: params.text,
+      state: params.state,
+    }))).toEqual([
+      { text: "处理失败，请稍后重试", state: "failed" },
+      { text: "任务处理中断了~", state: "failed" },
+    ]);
   });
 });

@@ -19684,6 +19684,47 @@ var init_stream_assembler = __esm({
   }
 });
 
+// src/utils/lock-failure.ts
+function matchesLockFailureText(text) {
+  return LOCK_ERROR_NAME_RE.test(text) || LOCK_ERROR_CODE_RE.test(text) || LOCK_ERROR_MESSAGE_RES.some((pattern) => pattern.test(text));
+}
+function isLockFailure(input) {
+  return visit(input, 0, /* @__PURE__ */ new Set());
+}
+function visit(input, depth, seen) {
+  if (input == null || depth > MAX_ERROR_DEPTH) return false;
+  if (typeof input === "string") return matchesLockFailureText(input);
+  if (typeof input !== "object") return false;
+  if (seen.has(input)) return false;
+  seen.add(input);
+  const record = input;
+  for (const field of ["name", "code", "message", "errorMessage"]) {
+    const value = record[field];
+    if (typeof value === "string" && matchesLockFailureText(value)) return true;
+  }
+  for (const field of ["error", "cause"]) {
+    if (visit(record[field], depth + 1, seen)) return true;
+  }
+  return false;
+}
+var LOCK_FAILURE_REPLY, LOCK_ERROR_NAME_RE, LOCK_ERROR_CODE_RE, LOCK_ERROR_MESSAGE_RES, MAX_ERROR_DEPTH;
+var init_lock_failure = __esm({
+  "src/utils/lock-failure.ts"() {
+    LOCK_FAILURE_REPLY = "\u5F53\u524D\u73AF\u5883\u6682\u65F6\u7E41\u5FD9\uFF0C\u672C\u6B21\u8BF7\u6C42\u672A\u80FD\u5B8C\u6210\u3002\n\u8BF7\u7B49\u5F85\u7247\u523B\u540E\u91CD\u8BD5\uFF1B\u82E5\u591A\u6B21\u91CD\u8BD5\u4ECD\u5931\u8D25\uFF0C\u53EF\u70B9\u51FB[\u91CD\u542F\u73AF\u5883](superlink://vassistant?startmode=rebootClawEnv)\u3002\n\u91CD\u542F\u4F1A\u4E2D\u65AD\u6B63\u5728\u6267\u884C\u7684\u4EFB\u52A1\uFF0C\u8BF7\u786E\u8BA4\u540E\u518D\u64CD\u4F5C\u3002";
+    LOCK_ERROR_NAME_RE = /\b(?:SessionWriteLockTimeoutError|[A-Za-z]*LockTimeoutError|[A-Za-z]*LockError)\b/;
+    LOCK_ERROR_CODE_RE = /\b(?:OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT|ELOCKED|SQLITE_BUSY|SQLITE_LOCKED)\b/;
+    LOCK_ERROR_MESSAGE_RES = [
+      /\bsession file locked\b/i,
+      /\block(?: acquisition)?(?: timed out| timeout)\b/i,
+      /\block acquisition failed\b/i,
+      /\b(?:failed|unable|could not|cannot) to acquire (?:the )?lock\b/i,
+      /\b(?:failed|unable|could not|cannot) acquire (?:the )?lock\b/i,
+      /\bdatabase(?: table)? is locked\b/i
+    ];
+    MAX_ERROR_DEPTH = 4;
+  }
+});
+
 // src/dispatch/reply-dispatcher.ts
 import fs14 from "fs/promises";
 import path10 from "path";
@@ -19797,6 +19838,7 @@ function createXYReplyDispatcher(params) {
   };
   let hasSentResponse = false;
   let finalSent = false;
+  let lastDispatchError;
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler();
   session.assembler = assembler;
@@ -19844,7 +19886,7 @@ function createXYReplyDispatcher(params) {
           "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\uFF08\u5171 $1 \u6761\u6D88\u606F\uFF09\uFF0C\u8BF7\u7A0D\u5019\u2026"
         ).replace(/^🧹 Compacting context\.\.\.$/, "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\u2026").replace(/^🧹 Compaction complete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210").replace(/^🧹 Compaction incomplete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u672A\u5B8C\u6210").replace(/^🧹 Compaction not needed$/, "\u{1F9F9} \u65E0\u9700\u6574\u7406\u4E0A\u4E0B\u6587").replace(/^✅ Context compacted.*$/, "\u2705 \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210\uFF0C\u7EE7\u7EED\u4E4B\u524D\u7684\u5DE5\u4F5C\u3002");
       }
-      text = rewriteOpenclawFailureText(text);
+      text = payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText(text);
       const entitlementReply = info?.kind === "final" && payload.isError ? selectEntitlementFailureReply(text, getCurrentTask(sessionId)) : void 0;
       text = entitlementReply ?? text;
       scopedLog().log(`[DELIVER] kind=${info?.kind}, text.length=${text.length}`);
@@ -19911,6 +19953,7 @@ function createXYReplyDispatcher(params) {
         scopedLog().log(`[ON-ERROR] Ignoring error from canceled/superseded turn: ${String(err)}`);
         return;
       }
+      lastDispatchError = err;
       runtime.error?.(`xy: ${info.kind} reply failed: ${String(err)}`);
       stopStatusInterval();
       if (!hasSentResponse) {
@@ -20151,7 +20194,7 @@ function createXYReplyDispatcher(params) {
                 sessionId,
                 taskId: failureTaskId,
                 messageId: failureMessageId,
-                text: "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5",
+                text: isLockFailure(lastDispatchError) ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5",
                 append: false,
                 final: true,
                 errorCode: 99921111,
@@ -20367,6 +20410,7 @@ var init_reply_dispatcher = __esm({
     init_pending_files();
     init_status_card_seq();
     init_body_round_cards();
+    init_lock_failure();
     SYSTEM_NOTICE_MARK = "\u2699\uFE0F";
     OPENCLAW_FAILURE_RULES = [
       {
@@ -20793,6 +20837,7 @@ function createLegacyReplyDispatcher(params) {
   };
   let hasSentResponse = false;
   let finalSent = false;
+  let lastDispatchError;
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler({ accumulateModelSegments: false });
   session.assembler = assembler;
@@ -20838,7 +20883,7 @@ function createLegacyReplyDispatcher(params) {
           "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\uFF08\u5171 $1 \u6761\u6D88\u606F\uFF09\uFF0C\u8BF7\u7A0D\u5019\u2026"
         ).replace(/^🧹 Compacting context\.\.\.$/, "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\u2026").replace(/^🧹 Compaction complete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210").replace(/^🧹 Compaction incomplete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u672A\u5B8C\u6210").replace(/^🧹 Compaction not needed$/, "\u{1F9F9} \u65E0\u9700\u6574\u7406\u4E0A\u4E0B\u6587").replace(/^✅ Context compacted.*$/, "\u2705 \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210\uFF0C\u7EE7\u7EED\u4E4B\u524D\u7684\u5DE5\u4F5C\u3002");
       }
-      text = rewriteOpenclawFailureText2(text);
+      text = payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText2(text);
       const entitlementReply = info?.kind === "final" && payload.isError ? selectEntitlementFailureReply(text, getCurrentTask(sessionId)) : void 0;
       text = entitlementReply ?? text;
       scopedLog().log(`[DELIVER] kind=${info?.kind}, text.length=${text.length}`);
@@ -20883,6 +20928,7 @@ function createLegacyReplyDispatcher(params) {
         scopedLog().log(`[ON-ERROR] Ignoring error from canceled/superseded turn: ${String(err)}`);
         return;
       }
+      lastDispatchError = err;
       runtime.error?.(`xy: ${info.kind} reply failed: ${String(err)}`);
       stopStatusInterval();
       if (!hasSentResponse) {
@@ -21069,7 +21115,7 @@ function createLegacyReplyDispatcher(params) {
                 sessionId,
                 taskId: failureTaskId,
                 messageId: failureMessageId,
-                text: "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5~",
+                text: isLockFailure(lastDispatchError) ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5~",
                 append: true,
                 final: true,
                 errorCode: 99921111,
@@ -21245,6 +21291,7 @@ var init_reply_dispatcher2 = __esm({
     init_keepalive();
     init_stream_assembler();
     init_delta_text_tracker();
+    init_lock_failure();
     SYSTEM_NOTICE_MARK2 = "\u2699\uFE0F";
     OPENCLAW_FAILURE_RULES2 = [
       {
