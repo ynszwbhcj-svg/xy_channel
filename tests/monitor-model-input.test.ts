@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   active: new Set<string>(),
   handle: vi.fn(),
   sendA2AResponse: vi.fn(),
+  sendTasksCancelResponse: vi.fn(),
 }));
 vi.mock("../src/transport/client.js", () => ({
   getXYWebSocketManager: () => mocks.ws,
@@ -16,7 +17,11 @@ vi.mock("../src/dispatch/bot.js", () => ({ handleXYMessage: mocks.handle }));
 vi.mock("../src/conversation/conversation-manager.js", () => ({
   hasActiveTask: (sessionId: string) => mocks.active.has(sessionId), listActiveTaskBindings: () => [],
 }));
-vi.mock("../src/formatter.js", () => ({ sendA2AResponse: mocks.sendA2AResponse, sendFileArtifacts: vi.fn() }));
+vi.mock("../src/formatter.js", () => ({
+  sendA2AResponse: mocks.sendA2AResponse,
+  sendTasksCancelResponse: mocks.sendTasksCancelResponse,
+  sendFileArtifacts: vi.fn(),
+}));
 vi.mock("../src/trigger-handler.js", () => ({ handleTriggerEvent: vi.fn() }));
 vi.mock("../src/self-evolution-handler.js", () => ({ handleSelfEvolutionEvent: vi.fn(), handleSelfEvolutionStateGetEvent: vi.fn() }));
 vi.mock("../src/login-token-handler.js", () => ({ handleLoginTokenEvent: vi.fn() }));
@@ -64,6 +69,8 @@ describe("monitor multimodal admission", () => {
     mocks.handle.mockReset();
     mocks.sendA2AResponse.mockReset();
     mocks.sendA2AResponse.mockResolvedValue(undefined);
+    mocks.sendTasksCancelResponse.mockReset();
+    mocks.sendTasksCancelResponse.mockResolvedValue(undefined);
     mocks.handle.mockImplementation(async ({ message: msg, forceNewTurn, onTurnAdmitted }) => {
       if (msg.method === "tasks/send") {
         if (rejected.has(msg.id)) return; // e.g. image failed validation before dispatch
@@ -214,13 +221,38 @@ describe("monitor multimodal admission", () => {
     emit(message("latest"));
     await drain();
 
-    expect(ids()).toEqual(["first", "cancel-old"]);
+    expect(ids()).toEqual(["first"]);
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: "a",
+      taskId: "task-old",
+      messageId: "cancel-old",
+    }));
     expect(mocks.sendA2AResponse).not.toHaveBeenCalled();
 
     gates.get("first")!.resolve();
     await drain();
-    expect(ids()).toEqual(["first", "cancel-old", "latest"]);
+    expect(ids()).toEqual(["first", "latest"]);
     expect(mocks.sendA2AResponse).not.toHaveBeenCalled();
+  });
+
+  it("does not cancel a queued turn when the request taskId does not match its meta", async () => {
+    gates.set("first", deferred());
+    emit(message("first"));
+    await drain();
+    emit(message("old", ["text", "image"], { image: true }));
+    emit({
+      method: "tasks/cancel",
+      id: "cancel-other",
+      params: { sessionId: "a", id: "task-other" },
+    });
+    await drain();
+
+    expect(ids()).toEqual(["first", "cancel-other"]);
+    expect(mocks.sendTasksCancelResponse).not.toHaveBeenCalled();
+
+    gates.get("first")!.resolve();
+    await drain();
+    expect(ids()).toEqual(["first", "cancel-other", "old"]);
   });
 
   it("does not start queued image turns after the monitor is stopped", async () => {

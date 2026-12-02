@@ -8,7 +8,7 @@ import { extractFileParts, extractModelInput, extractModelName, parseA2AMessage 
 import { inheritSelectedModelName, isImageAttachment, modelSelectionChanged, type ModelSelection } from "../model-input.js";
 import { createInboundAdmissionQueue } from "./inbound-admission.js";
 import { hasActiveTask, listActiveTaskBindings } from "../conversation/conversation-manager.js";
-import { sendA2AResponse } from "../formatter.js";
+import { sendA2AResponse, sendTasksCancelResponse } from "../formatter.js";
 import { handleTriggerEvent } from "../trigger-handler.js";
 import { handleSelfEvolutionEvent, handleSelfEvolutionStateGetEvent } from "../self-evolution-handler.js";
 import { handleLoginTokenEvent } from "../login-token-handler.js";
@@ -211,10 +211,25 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
         });
       } else if (messageMethod === "tasks/cancel" || messageMethod === "tasks_cancel") {
         const cancelTaskId = message.params?.id || message.id;
+        const queued = admission.queuedMessages(sessionId).some((entry) => entry.taskId === cancelTaskId);
         const pending = pendingTurns.get(sessionId);
-        if (pending?.taskId === cancelTaskId) pending.cancelReceived = true;
-        // tasks/cancel 仅发送一个简单的响应，不涉及复杂的任务状态变更，
-        // 因此无需排队等待，直接并发执行以确保客户端及时收到 canceled 响应。
+        if (queued && pending?.taskId === cancelTaskId) {
+          // 排队任务尚未创建 run：按 taskId 精确取消，不能误 abort 当前活跃 run。
+          pending.evicted = true;
+          pending.cancelReceived = true;
+          void sendTasksCancelResponse({
+            config: account,
+            sessionId,
+            taskId: cancelTaskId,
+            messageId: message.id,
+          }).catch((err) => {
+            logger.error(`XY gateway: queued cancel response failed: ${String(err)}`);
+          }).finally(() => {
+            activeMessages.delete(messageKey);
+          });
+          return;
+        }
+        // 非排队目标交给 bot 校验当前任务身份并按需 abort，保持并发响应。
         logger.log(`[MONITOR] CANCEL: executing concurrently, messageKey=${messageKey}`);
         void runTask().catch((err) => {
           logger.error(`XY gateway: concurrent cancel task failed for ${messageKey}: ${String(err)}`);
@@ -256,7 +271,10 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             void admission.enqueue(sessionId, async () => {
               if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
               if (!pending.evicted) await runTask();
-            }, barrier).catch((err) => {
+            }, barrier, {
+              taskId: pending.taskId,
+              messageId: pending.messageId,
+            }).catch((err) => {
               logger.error(`XY gateway: queue processing failed: ${String(err)}`);
             }).finally(() => {
               activeMessages.delete(messageKey);
