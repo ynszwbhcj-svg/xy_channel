@@ -184,6 +184,12 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
           activeMessages.delete(messageKey);
         });
       } else if (messageMethod === "tasks/cancel" || messageMethod === "tasks_cancel") {
+        // Record cancellation synchronously: a later inbound turn may evict this
+        // queued task before the concurrent cancel handler finishes its response.
+        const cancelTaskId = message.params?.id || message.id;
+        if (typeof cancelTaskId === "string" && cancelTaskId) {
+          admission.markCanceled(sessionId, cancelTaskId);
+        }
         // tasks/cancel 仅发送一个简单的响应，不涉及复杂的任务状态变更，
         // 因此无需排队等待，直接并发执行以确保客户端及时收到 canceled 响应。
         logger.log(`[MONITOR] CANCEL: executing concurrently, messageKey=${messageKey}`);
@@ -216,14 +222,41 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             // Later text messages must not jump ahead into the previous run.
             const barrier = forceNewTurn || admission.hasQueued(sessionId);
             forceNewTurn = barrier;
-            void admission.enqueue(sessionId, runTask, barrier).catch((err) => {
+            void admission.enqueue(sessionId, runTask, barrier, {
+              taskId: parsed.taskId,
+              onEvict: () => {
+                // A queued turn evicted without tasks/cancel never reaches its
+                // dispatcher. Close its device task like a successful steer;
+                // the admission entry guarantees this callback runs only once.
+                logger.log(`[MONITOR] INBOUND EVICT: sending empty final, messageKey=${messageKey}`);
+                void (async () => {
+                  await sendA2AResponse({
+                    config: resolveXYConfig(cfg),
+                    sessionId: parsed.sessionId,
+                    taskId: parsed.taskId,
+                    messageId: parsed.messageId,
+                    text: "",
+                    append: true,
+                    final: true,
+                  });
+                })().catch((err) => {
+                  logger.error(`XY gateway: failed to send evicted inbound final for ${messageKey}: ${String(err)}`);
+                });
+              },
+            }).catch((err) => {
               logger.error(`XY gateway: queue processing failed: ${String(err)}`);
+              activeMessages.delete(messageKey);
+            }).finally(() => {
+              // Evicted entries never execute runTask/finally, so release their
+              // duplicate-detection key when admission settles instead.
               activeMessages.delete(messageKey);
             });
           }
         } catch {
-          void admission.enqueue(sessionId, runTask, true).catch((err) => {
+          void admission.enqueue(sessionId, runTask, true, {}).catch((err) => {
             logger.error(`XY gateway: queue processing failed: ${String(err)}`);
+            activeMessages.delete(messageKey);
+          }).finally(() => {
             activeMessages.delete(messageKey);
           });
         }
