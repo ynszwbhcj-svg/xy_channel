@@ -22053,7 +22053,7 @@ async function handleXYMessage(params) {
           sessionId: parsed.sessionId,
           taskId: parsed.taskId,
           messageId: parsed.messageId,
-          text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019"
+          text: "\u5F53\u524D\u80FD\u529B\u7E41\u5FD9\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5"
         });
         return;
       }

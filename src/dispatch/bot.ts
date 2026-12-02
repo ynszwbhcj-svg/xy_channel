@@ -580,7 +580,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
         log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}`);
         await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
-          text: "任务正在处理中，请稍候",
+          text: "当前能力繁忙，请稍后重试",
         });
         return;
       }
