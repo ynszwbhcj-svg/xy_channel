@@ -15,7 +15,8 @@ vi.mock("../src/dispatch/bot.js", () => ({ handleXYMessage: mocks.handle }));
 vi.mock("../src/conversation/conversation-manager.js", () => ({
   hasActiveTask: (sessionId: string) => mocks.active.has(sessionId), listActiveTaskBindings: () => [],
 }));
-vi.mock("../src/formatter.js", () => ({ sendA2AResponse: vi.fn(), sendFileArtifacts: vi.fn() }));
+vi.mock("../src/formatter.js", () => ({ sendA2AResponse: vi.fn(async () => {}), sendFileArtifacts: vi.fn(), sendDisplayTaskCardData: vi.fn(async () => {}) }));
+vi.mock("../src/legacy/formatter.js", () => ({ sendStatusUpdate: vi.fn(async () => {}) }));
 vi.mock("../src/trigger-handler.js", () => ({ handleTriggerEvent: vi.fn() }));
 vi.mock("../src/self-evolution-handler.js", () => ({ handleSelfEvolutionEvent: vi.fn(), handleSelfEvolutionStateGetEvent: vi.fn() }));
 vi.mock("../src/login-token-handler.js", () => ({ handleLoginTokenEvent: vi.fn() }));
@@ -23,9 +24,10 @@ vi.mock("../src/cron-query-handler.js", () => ({ handleCronQueryEvent: vi.fn() }
 vi.mock("../src/memory-query-handler.js", () => ({ handleMemoryQueryEvent: vi.fn() }));
 vi.mock("../src/update-task-conv-id-handler.js", () => ({ handleUpdateTaskConvIdEvent: vi.fn() }));
 vi.mock("../src/dispatch/reply-dispatcher.js", () => ({ cleanupStaleTempFiles: vi.fn() }));
-vi.mock("../src/utils/logger.js", () => ({ logger: { log: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock("../src/utils/logger.js", () => ({ logger: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), withContext: () => ({ log: vi.fn(), warn: vi.fn(), error: vi.fn() }) } }));
 
 import { monitorXYProvider } from "../src/dispatch/monitor.js";
+import { sendStatusUpdate as legacySendStatusUpdate } from "../src/legacy/formatter.js";
 
 function deferred() {
   let resolve!: () => void;
@@ -187,5 +189,46 @@ describe("monitor multimodal admission", () => {
     gates.get("first")!.resolve();
     await drain();
     expect(ids()).toEqual(["first"]);
+  });
+
+  it("sends a 30s keepalive round for each queued message until they start executing", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(legacySendStatusUpdate).mockClear();
+      gates.set("first", deferred());
+      gates.set("second", deferred());
+      emit(message("first"));
+      await drain();
+      // second 是图片消息：forceNewTurn → 入 admission 排队，并启动本会话 30s 保活定时器
+      emit(message("second", ["text", "image"], { image: true }));
+      await drain();
+      // third 是文本消息：hasBarrier → 也入队等待
+      emit(message("third"));
+      await drain();
+      // 入队不发即时保活；第一轮在 30s 后
+      expect(legacySendStatusUpdate).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      // 测试消息不带 app_ver/device_type → isLegacy → status-update 保活
+      expect(vi.mocked(legacySendStatusUpdate).mock.calls.map(([p]) => p.taskId))
+        .toEqual(["task-second", "task-third"]);
+      expect(vi.mocked(legacySendStatusUpdate).mock.calls.map(([p]) => p.messageId))
+        .toEqual(["second", "third"]);
+
+      // first 完成 → second 开始执行（出队）；third 仍在排队 → 下一轮只发 third
+      gates.get("first")!.resolve();
+      await drain();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(vi.mocked(legacySendStatusUpdate).mock.calls.map(([p]) => p.taskId))
+        .toEqual(["task-second", "task-third", "task-third"]);
+
+      // second 完成 → third 开始执行 → 队列排空 → 定时器自停，之后不再发
+      gates.get("second")!.resolve();
+      await drain();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(vi.mocked(legacySendStatusUpdate).mock.calls.length).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

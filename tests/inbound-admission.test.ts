@@ -41,3 +41,69 @@ describe("image/model turn admission", () => {
     expect(queue.hasQueued("a")).toBe(false);
   });
 });
+
+describe("queued message metadata", () => {
+  const flush = () => new Promise<void>((done) => setImmediate(done));
+
+  it("registers metas FIFO and removes each entry when its task starts", async () => {
+    const queue = createInboundAdmissionQueue();
+    const first = deferred();
+    const second = deferred();
+    const order: string[] = [];
+    const p1 = queue.enqueue("a", async () => { order.push("one"); await first.promise; }, false,
+      { taskId: "t1", messageId: "m1", isLegacy: false });
+    const p2 = queue.enqueue("a", async () => { order.push("two"); await second.promise; }, false,
+      { taskId: "t2", messageId: "m2", isLegacy: true });
+
+    // 同步视角：两条都已登记（首个任务的包装器尚未进入微任务执行）
+    expect(queue.queuedMessages("a")).toEqual([
+      { taskId: "t1", messageId: "m1", isLegacy: false },
+      { taskId: "t2", messageId: "m2", isLegacy: true },
+    ]);
+
+    await flush();
+    expect(order).toEqual(["one"]);
+    // 第一条开始执行即出队；第二条仍在排队
+    expect(queue.queuedMessages("a")).toEqual([
+      { taskId: "t2", messageId: "m2", isLegacy: true },
+    ]);
+
+    first.resolve();
+    await p1;
+    await flush();
+    expect(order).toEqual(["one", "two"]);
+    expect(queue.queuedMessages("a")).toEqual([]);
+    second.resolve();
+    await p2;
+  });
+
+  it("keeps meta registered while the task is blocked behind a running one", async () => {
+    const queue = createInboundAdmissionQueue();
+    const running = deferred();
+    const p1 = queue.enqueue("a", async () => { await running.promise; }, false,
+      { taskId: "t1", messageId: "m1", isLegacy: false });
+    const p2 = queue.enqueue("a", async () => {}, false,
+      { taskId: "t2", messageId: "m2", isLegacy: true });
+    await flush();
+    // t1 在跑（已出队），t2 在等（仍登记）—— 这正是排队保活要覆盖的集合
+    expect(queue.queuedMessages("a").map(m => m.taskId)).toEqual(["t2"]);
+    running.resolve();
+    await Promise.all([p1, p2]);
+    expect(queue.queuedMessages("a")).toEqual([]);
+  });
+
+  it("omits metadata-less tasks and clear() wipes queued metadata", async () => {
+    const queue = createInboundAdmissionQueue();
+    const gate = deferred();
+    const p = queue.enqueue("a", async () => { await gate.promise; });
+    await flush();
+    expect(queue.queuedMessages("a")).toEqual([]);
+    gate.resolve();
+    await p;
+
+    queue.enqueue("a", async () => {}, false, { taskId: "t3", messageId: "m3", isLegacy: false });
+    expect(queue.queuedMessages("a").length).toBe(1);
+    queue.clear();
+    expect(queue.queuedMessages("a")).toEqual([]);
+  });
+});
