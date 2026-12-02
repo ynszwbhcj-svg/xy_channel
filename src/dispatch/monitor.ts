@@ -76,6 +76,32 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
   // Create session queue for ordered message processing
   const admission = createInboundAdmissionQueue();
   const activeSelections = new Map<string, ModelSelection>();
+  const pendingTurns = new Map<string, {
+    taskId: string;
+    messageId: string;
+    evicted: boolean;
+    cancelReceived: boolean;
+  }>();
+
+  const evictPendingTurn = (sessionId: string): void => {
+    const pending = pendingTurns.get(sessionId);
+    if (!pending) return;
+    pendingTurns.delete(sessionId);
+    pending.evicted = true;
+    if (pending.cancelReceived) return;
+    // 与 steer 成功相同：被挤占且未取消的历史 task 补一个空 final。
+    void sendA2AResponse({
+      config: account,
+      sessionId,
+      taskId: pending.taskId,
+      messageId: pending.messageId,
+      text: "",
+      append: true,
+      final: true,
+    }).catch((err) => {
+      logger.error(`XY gateway: failed to send evicted inbound final: ${String(err)}`);
+    });
+  };
 
   // Global gate that serializes dispatch initialization across sessions.
   // When a new session starts dispatching, it acquires this gate and holds it
@@ -184,6 +210,9 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
           activeMessages.delete(messageKey);
         });
       } else if (messageMethod === "tasks/cancel" || messageMethod === "tasks_cancel") {
+        const cancelTaskId = message.params?.id || message.id;
+        const pending = pendingTurns.get(sessionId);
+        if (pending?.taskId === cancelTaskId) pending.cancelReceived = true;
         // tasks/cancel 仅发送一个简单的响应，不涉及复杂的任务状态变更，
         // 因此无需排队等待，直接并发执行以确保客户端及时收到 canceled 响应。
         logger.log(`[MONITOR] CANCEL: executing concurrently, messageKey=${messageKey}`);
@@ -216,12 +245,25 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             // Later text messages must not jump ahead into the previous run.
             const barrier = forceNewTurn || admission.hasQueued(sessionId);
             forceNewTurn = barrier;
-            void admission.enqueue(sessionId, runTask, barrier).catch((err) => {
+            evictPendingTurn(sessionId);
+            const pending = {
+              taskId: parsed.taskId,
+              messageId: parsed.messageId,
+              evicted: false,
+              cancelReceived: false,
+            };
+            pendingTurns.set(sessionId, pending);
+            void admission.enqueue(sessionId, async () => {
+              if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
+              if (!pending.evicted) await runTask();
+            }, barrier).catch((err) => {
               logger.error(`XY gateway: queue processing failed: ${String(err)}`);
+            }).finally(() => {
               activeMessages.delete(messageKey);
             });
           }
         } catch {
+          evictPendingTurn(sessionId);
           void admission.enqueue(sessionId, runTask, true).catch((err) => {
             logger.error(`XY gateway: queue processing failed: ${String(err)}`);
             activeMessages.delete(messageKey);
@@ -350,6 +392,7 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
       activeMessages.clear();
       activeTurnTasks.clear();
       activeSelections.clear();
+      pendingTurns.clear();
       admission.clear();
       logger.log(`[MONITOR-HANDLER] Cleanup complete, cleared active messages and sessions`);
 
