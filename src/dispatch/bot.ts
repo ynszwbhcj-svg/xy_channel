@@ -12,7 +12,7 @@ import { downloadFilesFromParts } from "../file-download.js";
 import { isImageAttachment } from "../model-input.js";
 import { loadNativeImages, NATIVE_IMAGE_MAX_BYTES, NativeImageInputError } from "../native-images.js";
 import { resolveXYConfig } from "../config.js";
-import { sendStatusUpdate, sendClearContextResponse, sendTasksCancelResponse, sendA2AResponse, sendDisplayTaskCardData } from "../formatter.js";
+import { sendClearContextResponse, sendTasksCancelResponse, sendA2AResponse, sendDisplayTaskCardData } from "../formatter.js";
 import {
   appendSelfEvolutionKeywordNudge,
   shouldNudgeForSelfEvolutionKeyword,
@@ -73,34 +73,24 @@ async function waitForSdkTurnIdle(
   }
 }
 
-/** Close only the rejected incoming task; an older live run keeps its state. */
-async function failBeforeDispatch(params: {
+/** Send a terminal reply for a request that was never registered as active. */
+function finishBeforeDispatch(params: {
   config: XYChannelConfig;
   sessionId: string;
   taskId: string;
   messageId: string;
   text: string;
-  stepName: string;
 }): Promise<void> {
   const { config, sessionId, taskId, messageId, text } = params;
   const outboundQueue = getOrCreateSession(sessionId).outboundQueue;
   outboundQueue.enqueue({
     taskId,
-    label: "inbound-failure-status",
-    send: () => sendStatusUpdate({
-      config, sessionId, taskId, messageId, text, state: "failed",
-    }),
-  });
-  outboundQueue.enqueue({
-    taskId,
-    label: "inbound-failure-final",
+    label: "inbound-final",
     send: () => sendA2AResponse({
       config, sessionId, taskId, messageId, text, append: false, final: true,
-      errorCode: 99921111, errorMessage: text,
     }),
   });
-  await outboundQueue.whenIdle();
-  completeTask(sessionId, taskId);
+  return outboundQueue.whenIdle();
 }
 
 /**
@@ -414,9 +404,9 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           ? err.message
           : "图片处理失败，请检查图片格式和大小后重试。";
         log.error(`[MODEL-INPUT] Native image preparation failed:`, err);
-        await failBeforeDispatch({
+        await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId,
-          messageId: parsed.messageId, text, stepName: "图片处理失败",
+          messageId: parsed.messageId, text,
         });
         return;
       }
@@ -587,13 +577,10 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       const readiness = await waitForSdkTurnIdle(route.sessionKey, log);
       if (readiness !== "idle") {
         clearInterval(steerWaitKeepAliveTimer);
-        const text = readiness === "timeout"
-          ? "上一条任务仍在处理中，本次请求暂未执行，请稍后重试。"
-          : "暂时无法确认会话状态，本次请求暂未执行，请稍后重试。";
         log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}`);
-        await failBeforeDispatch({
-          config, sessionId: parsed.sessionId, taskId: parsed.taskId,
-          messageId: parsed.messageId, text, stepName: "请求暂未执行",
+        await finishBeforeDispatch({
+          config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
+          text: "任务正在处理中，请稍候",
         });
         return;
       }

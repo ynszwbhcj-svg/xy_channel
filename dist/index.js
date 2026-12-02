@@ -21695,24 +21695,12 @@ async function waitForSdkTurnIdle(sessionKey, log) {
     await new Promise((resolve2) => setTimeout(resolve2, CHANNEL_READY_POLL_MS));
   }
 }
-async function failBeforeDispatch(params) {
+function finishBeforeDispatch(params) {
   const { config, sessionId, taskId, messageId, text } = params;
   const outboundQueue = getOrCreateSession(sessionId).outboundQueue;
   outboundQueue.enqueue({
     taskId,
-    label: "inbound-failure-status",
-    send: () => sendStatusUpdate({
-      config,
-      sessionId,
-      taskId,
-      messageId,
-      text,
-      state: "failed"
-    })
-  });
-  outboundQueue.enqueue({
-    taskId,
-    label: "inbound-failure-final",
+    label: "inbound-final",
     send: () => sendA2AResponse({
       config,
       sessionId,
@@ -21720,13 +21708,10 @@ async function failBeforeDispatch(params) {
       messageId,
       text,
       append: false,
-      final: true,
-      errorCode: 99921111,
-      errorMessage: text
+      final: true
     })
   });
-  await outboundQueue.whenIdle();
-  completeTask(sessionId, taskId);
+  return outboundQueue.whenIdle();
 }
 async function waitForPreviousTurnWithTimeoutWarning(waitForPreviousTurn, onTimeout) {
   if (!waitForPreviousTurn) {
@@ -21937,13 +21922,12 @@ async function handleXYMessage(params) {
       } catch (err) {
         const text2 = err instanceof NativeImageInputError ? err.message : "\u56FE\u7247\u5904\u7406\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u56FE\u7247\u683C\u5F0F\u548C\u5927\u5C0F\u540E\u91CD\u8BD5\u3002";
         log.error(`[MODEL-INPUT] Native image preparation failed:`, err);
-        await failBeforeDispatch({
+        await finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
           taskId: parsed.taskId,
           messageId: parsed.messageId,
-          text: text2,
-          stepName: "\u56FE\u7247\u5904\u7406\u5931\u8D25"
+          text: text2
         });
         return;
       }
@@ -22063,15 +22047,13 @@ async function handleXYMessage(params) {
       const readiness = await waitForSdkTurnIdle(route.sessionKey, log);
       if (readiness !== "idle") {
         clearInterval(steerWaitKeepAliveTimer);
-        const text2 = readiness === "timeout" ? "\u4E0A\u4E00\u6761\u4EFB\u52A1\u4ECD\u5728\u5904\u7406\u4E2D\uFF0C\u672C\u6B21\u8BF7\u6C42\u6682\u672A\u6267\u884C\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" : "\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u4F1A\u8BDD\u72B6\u6001\uFF0C\u672C\u6B21\u8BF7\u6C42\u6682\u672A\u6267\u884C\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
         log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}`);
-        await failBeforeDispatch({
+        await finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
           taskId: parsed.taskId,
           messageId: parsed.messageId,
-          text: text2,
-          stepName: "\u8BF7\u6C42\u6682\u672A\u6267\u884C"
+          text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019"
         });
         return;
       }
