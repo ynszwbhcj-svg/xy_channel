@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   active: new Set<string>(),
   handle: vi.fn(),
   sendA2AResponse: vi.fn(),
+  sendTasksCancelResponse: vi.fn(),
 }));
 vi.mock("../src/transport/client.js", () => ({
   getXYWebSocketManager: () => mocks.ws,
@@ -18,6 +19,7 @@ vi.mock("../src/conversation/conversation-manager.js", () => ({
 }));
 vi.mock("../src/formatter.js", () => ({
   sendA2AResponse: mocks.sendA2AResponse,
+  sendTasksCancelResponse: mocks.sendTasksCancelResponse,
   sendFileArtifacts: vi.fn(),
   sendDisplayTaskCardData: vi.fn(async () => {}),
 }));
@@ -70,6 +72,8 @@ describe("monitor multimodal admission", () => {
     mocks.handle.mockReset();
     mocks.sendA2AResponse.mockReset();
     mocks.sendA2AResponse.mockResolvedValue(undefined);
+    mocks.sendTasksCancelResponse.mockReset();
+    mocks.sendTasksCancelResponse.mockResolvedValue(undefined);
     mocks.handle.mockImplementation(async ({ message: msg, forceNewTurn, onTurnAdmitted }) => {
       if (msg.method === "tasks/send") {
         if (rejected.has(msg.id)) return; // e.g. image failed validation before dispatch
@@ -220,13 +224,38 @@ describe("monitor multimodal admission", () => {
     emit(message("latest"));
     await drain();
 
-    expect(ids()).toEqual(["first", "cancel-old"]);
+    expect(ids()).toEqual(["first"]);
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: "a",
+      taskId: "task-old",
+      messageId: "cancel-old",
+    }));
     expect(mocks.sendA2AResponse).not.toHaveBeenCalled();
 
     gates.get("first")!.resolve();
     await drain();
-    expect(ids()).toEqual(["first", "cancel-old", "latest"]);
+    expect(ids()).toEqual(["first", "latest"]);
     expect(mocks.sendA2AResponse).not.toHaveBeenCalled();
+  });
+
+  it("does not cancel a queued turn when the request taskId does not match its meta", async () => {
+    gates.set("first", deferred());
+    emit(message("first"));
+    await drain();
+    emit(message("old", ["text", "image"], { image: true }));
+    emit({
+      method: "tasks/cancel",
+      id: "cancel-other",
+      params: { sessionId: "a", id: "task-other" },
+    });
+    await drain();
+
+    expect(ids()).toEqual(["first", "cancel-other"]);
+    expect(mocks.sendTasksCancelResponse).not.toHaveBeenCalled();
+
+    gates.get("first")!.resolve();
+    await drain();
+    expect(ids()).toEqual(["first", "cancel-other", "old"]);
   });
 
   it("does not start queued image turns after the monitor is stopped", async () => {
@@ -265,18 +294,12 @@ describe("monitor multimodal admission", () => {
       expect(vi.mocked(legacySendStatusUpdate).mock.calls.map(([p]) => p.messageId))
         .toEqual(["second", "third"]);
 
-      // first 完成 → second 开始执行（出队）；third 仍在排队 → 下一轮只发 third
+      // first 完成 → 已被 third 挤占的 second 直接跳过，third 开始执行并出队；
+      // 队列排空后保活定时器自停，之后不再发。
       gates.get("first")!.resolve();
       await drain();
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(vi.mocked(legacySendStatusUpdate).mock.calls.map(([p]) => p.taskId))
-        .toEqual(["task-second", "task-third", "task-third"]);
-
-      // second 完成 → third 开始执行 → 队列排空 → 定时器自停，之后不再发
-      gates.get("second")!.resolve();
-      await drain();
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(vi.mocked(legacySendStatusUpdate).mock.calls.length).toBe(3);
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(vi.mocked(legacySendStatusUpdate).mock.calls.length).toBe(2);
     } finally {
       vi.useRealTimers();
     }

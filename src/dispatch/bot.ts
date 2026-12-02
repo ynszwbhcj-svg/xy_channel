@@ -216,28 +216,34 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       const log = logger.withContext(sessionId, taskId);
       log.log(`[BOT] Tasks cancel request`);
 
-      // 让"停止"真正停止：abort 当前活跃 run，避免在途上一轮完整吐到端侧。
-      // 通过 conversation-manager 的 getSession 拿到 openclaw sessionKey，再解析活跃 run。
-      const sessionKey = getSession(sessionId)?.sessionKey;
-      if (!sessionKey) {
-        log.warn(`[TASKS_CANCEL] No sessionKey bound for sessionId, cannot abort active run`);
+      // 排队任务已由 monitor 按 taskId 取消；这里仅允许取消当前活跃任务。
+      // steer 下当前 taskId 与 dispatcher taskId 可能不同，两者均指向同一活跃 run。
+      const dispatchTaskId = getCurrentDispatchTaskId(sessionId);
+      const currentTaskId = getCurrentTaskId(sessionId);
+      if (taskId !== dispatchTaskId && taskId !== currentTaskId) {
+        log.log(`[TASKS_CANCEL] taskId does not match the active task, nothing to abort`);
       } else {
-        const activeRun = resolveActiveEmbeddedRunSessionId(sessionKey);
-        if (activeRun) {
-          const ownerTaskId = getCurrentDispatchTaskId(sessionId) ?? getCurrentTaskId(sessionId) ?? taskId;
-          const aborted = abortAgentHarnessRun(activeRun);
-          log.log(`[TASKS_CANCEL] aborted active run=${activeRun} result=${aborted}`);
-          if (aborted) {
-            // tasks/cancel 已有 canceled 终态响应；旧 turn 后续不得再发失败/正文帧。
-            // 该标记只控制输出生命周期，绝不修改下一条消息的上下文。
-            markTurnCanceled(sessionId, ownerTaskId);
-            const session = getSession(sessionId);
-            for (const entry of session?.tasks ?? []) {
-              session?.outboundQueue.purge(entry.taskId);
-            }
-          }
+        const sessionKey = getSession(sessionId)?.sessionKey;
+        if (!sessionKey) {
+          log.warn(`[TASKS_CANCEL] No sessionKey bound for sessionId, cannot abort active run`);
         } else {
-          log.log(`[TASKS_CANCEL] No active embedded run for sessionKey, nothing to abort`);
+          const activeRun = resolveActiveEmbeddedRunSessionId(sessionKey);
+          if (activeRun) {
+            const ownerTaskId = dispatchTaskId ?? currentTaskId ?? taskId;
+            const aborted = abortAgentHarnessRun(activeRun);
+            log.log(`[TASKS_CANCEL] aborted active run=${activeRun} result=${aborted}`);
+            if (aborted) {
+              // tasks/cancel 已有 canceled 终态响应；旧 turn 后续不得再发失败/正文帧。
+              // 该标记只控制输出生命周期，绝不修改下一条消息的上下文。
+              markTurnCanceled(sessionId, ownerTaskId);
+              const session = getSession(sessionId);
+              for (const entry of session?.tasks ?? []) {
+                session?.outboundQueue.purge(entry.taskId);
+              }
+            }
+          } else {
+            log.log(`[TASKS_CANCEL] No active embedded run for sessionKey, nothing to abort`);
+          }
         }
       }
 
