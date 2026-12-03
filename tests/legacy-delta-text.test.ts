@@ -50,12 +50,14 @@ vi.mock("../src/utils/logger.js", () => ({
 
 import { createLegacyReplyDispatcher } from "../src/legacy/reply-dispatcher.js";
 import { LOCK_FAILURE_REPLY } from "../src/utils/lock-failure.js";
+import { noteLockFailureLifecycleEvent } from "../src/conversation/lock-failure-tracker.js";
 import {
   deleteSession,
   getOrCreateSession,
   listSessions,
   markTurnInflight,
   registerTask,
+  bindSessionKey,
 } from "../src/conversation/conversation-manager.js";
 import {
   computeBodyDelta,
@@ -71,7 +73,7 @@ function mockDispatcherFactory() {
   }));
 }
 
-function createDispatcher(sessionId: string, taskId: string, messageId: string) {
+function createDispatcher(sessionId: string, taskId: string, messageId: string, sessionKey?: string) {
   const created = createLegacyReplyDispatcher({
     cfg: {},
     runtime: { error: mocks.error },
@@ -79,6 +81,7 @@ function createDispatcher(sessionId: string, taskId: string, messageId: string) 
     taskId,
     messageId,
     accountId: "default",
+    sessionKey,
   });
   markTurnInflight(sessionId, taskId);
   return created;
@@ -233,6 +236,50 @@ describe("legacy dispatcher delta-append streaming", () => {
     }))).toEqual([
       { text: "处理失败，请稍后重试", state: "failed" },
       { text: "任务处理中断了~", state: "failed" },
+    ]);
+  });
+
+  it("sends the lock reply after lifecycle error without onError in legacy mode", async () => {
+    const sessionId = "sess-legacy-lock-lifecycle";
+    const taskId = "task-legacy-lock-lifecycle";
+    const messageId = "msg-legacy-lock-lifecycle";
+    const sessionKey = "agent:main:direct:sess-legacy-lock-lifecycle";
+    bindSessionKey(sessionKey, sessionId, taskId, messageId);
+    registerTask(sessionId, taskId, messageId);
+    const turn = createDispatcher(sessionId, taskId, messageId, sessionKey);
+
+    expect(noteLockFailureLifecycleEvent({
+      runId: "run-legacy-lock",
+      sessionKey,
+      stream: "lifecycle",
+      data: {
+        phase: "error",
+        error: "session file locked (timeout 60000ms): pid=877 alive=true ageMs=75441 /tmp/session.jsonl.lock",
+      },
+    })).toBe(true);
+    await turn.dispatcher.deliver({
+      text: "⚠️ Something went wrong while processing your request. Please try again, or use /new to start a fresh session.",
+    }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const frames = bodyFrames();
+    expect(frames.every((params) => params.append === true)).toBe(true);
+    expect(frames.map((params) => params.text).join("")).toBe(LOCK_FAILURE_REPLY);
+    expect(frames.at(-1)).toMatchObject({
+      sessionId,
+      taskId,
+      messageId,
+      text: "",
+      append: true,
+      final: true,
+    });
+    // 保留低版本原有完成状态，不把正常 deliver 路径改成 failed。
+    expect(mocks.sendStatusUpdate.mock.calls.map(([params]) => ({
+      text: params.text,
+      state: params.state,
+    }))).toEqual([
+      { text: "任务处理已完成~", state: "completed" },
     ]);
   });
 });

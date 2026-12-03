@@ -37,6 +37,7 @@ import {
   releaseLastSentStreamingTextId,
 } from "../src/utils/streaming-text-id.js";
 import { completeTask, registerTask, deleteSession } from "../src/conversation/conversation-manager.js";
+import { LOCK_FAILURE_REPLY } from "../src/utils/lock-failure.js";
 import type { XYChannelConfig, A2ACommand } from "../src/types.js";
 
 const config = {} as XYChannelConfig;
@@ -252,5 +253,29 @@ describe("工具状态卡 thinkIndex 捎带（旧一轮思考收尾帧已发 + �
     // 捎带仍未被消费，下一张工具卡携带 [4]
     await sendExecuteStatusCard({ config, sessionId, taskId, messageId, text: "使用工具" });
     expect(sentStatusCardPayloads().at(-1)?.thinkIndex).toEqual(["4"]);
+  });
+
+  it("锁错误提示可通过 WebSocket 出站链原样发送，不依赖会话写锁", async () => {
+    await sendA2AResponse({
+      config,
+      sessionId,
+      taskId,
+      messageId,
+      text: LOCK_FAILURE_REPLY,
+      append: false,
+      final: true,
+      errorCode: 99921111,
+      errorMessage: "任务执行异常，请重试",
+    });
+
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1);
+    const sentMessage = mocks.sendMessage.mock.calls[0][1] as { msgDetail: string };
+    const frame = JSON.parse(sentMessage.msgDetail);
+    expect(frame.result.final).toBe(true);
+    expect(frame.result.artifact.parts).toContainEqual({
+      kind: "text",
+      text: LOCK_FAILURE_REPLY,
+    });
+    expect(frame.error).toEqual({ code: 99921111, message: "任务执行异常，请重试" });
   });
 });
