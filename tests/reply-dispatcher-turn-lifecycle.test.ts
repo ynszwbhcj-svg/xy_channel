@@ -54,6 +54,7 @@ vi.mock("../src/utils/logger.js", () => ({
 
 import { createXYReplyDispatcher } from "../src/dispatch/reply-dispatcher.js";
 import { LOCK_FAILURE_REPLY } from "../src/utils/lock-failure.js";
+import { noteLockFailureLifecycleEvent } from "../src/conversation/lock-failure-tracker.js";
 import {
   deleteSession,
   getOrCreateSession,
@@ -61,6 +62,7 @@ import {
   markTurnCanceled,
   markTurnInflight,
   registerTask,
+  bindSessionKey,
   rotateStreamingTextSegment,
 } from "../src/conversation/conversation-manager.js";
 import { peekStreamingTextId } from "../src/utils/streaming-text-id.js";
@@ -75,7 +77,7 @@ function mockDispatcherFactory() {
   }));
 }
 
-function createDispatcher(sessionId: string, taskId: string, messageId: string) {
+function createDispatcher(sessionId: string, taskId: string, messageId: string, sessionKey?: string) {
   const created = createXYReplyDispatcher({
     cfg: {},
     runtime: { error: mocks.error },
@@ -83,6 +85,7 @@ function createDispatcher(sessionId: string, taskId: string, messageId: string) 
     taskId,
     messageId,
     accountId: "default",
+    sessionKey,
   });
   markTurnInflight(sessionId, taskId);
   return created;
@@ -493,5 +496,47 @@ describe("reply dispatcher turn ownership", () => {
       { text: "处理失败，请稍后重试", state: "failed" },
       { text: "任务处理中断了", state: "failed" },
     ]);
+  });
+
+  it("sends the lock reply after a real lifecycle error without an onError callback", async () => {
+    const sessionId = "sess-real-lock-lifecycle";
+    const taskId = "task-real-lock-lifecycle";
+    const messageId = "msg-real-lock-lifecycle";
+    const sessionKey = "agent:main:direct:sess-real-lock-lifecycle";
+    bindSessionKey(sessionKey, sessionId, taskId, messageId);
+    registerTask(sessionId, taskId, messageId);
+    const turn = createDispatcher(sessionId, taskId, messageId, sessionKey);
+
+    // xdy-lock.log 2026-12-03T12:02:26：OpenClaw 只发 lifecycle error 后抛出，
+    // dispatcher.onError 不会收到该 agent 运行错误。
+    expect(noteLockFailureLifecycleEvent({
+      runId: "run-real-lock",
+      sessionKey,
+      stream: "lifecycle",
+      data: {
+        phase: "error",
+        error: "session file locked (timeout 60000ms): pid=877 alive=true ageMs=75441 /home/sandbox/.openclaw/agents/main/sessions/ae33af88-07d6-41f5-833a-b493521b4f2b.jsonl.lock",
+      },
+    })).toBe(true);
+    // 真实 Channel 日志随后收到的是 110 字符的通用错误正文，而非锁错误原文。
+    await turn.dispatcher.deliver({
+      text: "⚠️ Something went wrong while processing your request. Please try again, or use /new to start a fresh session.",
+    }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const finalCalls = mocks.sendA2AResponse.mock.calls
+      .map(([params]) => params)
+      .filter((params) => params.final === true);
+    expect(finalCalls).toHaveLength(1);
+    expect(finalCalls[0]).toMatchObject({
+      sessionId,
+      taskId,
+      messageId,
+      text: LOCK_FAILURE_REPLY,
+      append: false,
+      final: true,
+    });
+    expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
   });
 });

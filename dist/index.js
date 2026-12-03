@@ -19711,10 +19711,11 @@ var LOCK_FAILURE_REPLY, LOCK_ERROR_NAME_RE, LOCK_ERROR_CODE_RE, LOCK_ERROR_MESSA
 var init_lock_failure = __esm({
   "src/utils/lock-failure.ts"() {
     LOCK_FAILURE_REPLY = "\u5F53\u524D\u73AF\u5883\u6682\u65F6\u7E41\u5FD9\uFF0C\u672C\u6B21\u8BF7\u6C42\u672A\u80FD\u5B8C\u6210\u3002\n\u8BF7\u7B49\u5F85\u7247\u523B\u540E\u91CD\u8BD5\uFF1B\u82E5\u591A\u6B21\u91CD\u8BD5\u4ECD\u5931\u8D25\uFF0C\u53EF\u70B9\u51FB[\u91CD\u542F\u73AF\u5883](superlink://vassistant?startmode=rebootClawEnv)\u3002\n\u91CD\u542F\u4F1A\u4E2D\u65AD\u6B63\u5728\u6267\u884C\u7684\u4EFB\u52A1\uFF0C\u8BF7\u786E\u8BA4\u540E\u518D\u64CD\u4F5C\u3002";
-    LOCK_ERROR_NAME_RE = /\b(?:SessionWriteLockTimeoutError|[A-Za-z]*LockTimeoutError|[A-Za-z]*LockError)\b/;
-    LOCK_ERROR_CODE_RE = /\b(?:OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT|ELOCKED|SQLITE_BUSY|SQLITE_LOCKED)\b/;
+    LOCK_ERROR_NAME_RE = /\b(?:SessionWriteLockTimeoutError|SessionWriteLockStaleError|[A-Za-z]*LockTimeoutError|[A-Za-z]*LockError)\b/;
+    LOCK_ERROR_CODE_RE = /\b(?:OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT|OPENCLAW_SESSION_WRITE_LOCK_STALE|ELOCKED|SQLITE_BUSY|SQLITE_LOCKED|file_lock_timeout|file_lock_stale)\b/i;
     LOCK_ERROR_MESSAGE_RES = [
       /\bsession file locked\b/i,
+      /\bsession file lock stale\b/i,
       /\block(?: acquisition)?(?: timed out| timeout)\b/i,
       /\block acquisition failed\b/i,
       /\b(?:failed|unable|could not|cannot) to acquire (?:the )?lock\b/i,
@@ -19722,6 +19723,31 @@ var init_lock_failure = __esm({
       /\bdatabase(?: table)? is locked\b/i
     ];
     MAX_ERROR_DEPTH = 4;
+  }
+});
+
+// src/conversation/lock-failure-tracker.ts
+function noteLockFailureLifecycleEvent(event) {
+  const evt = event;
+  if (evt?.stream !== "lifecycle" || evt.data?.phase !== "error") return false;
+  const sessionKey = typeof evt.sessionKey === "string" ? evt.sessionKey.trim() : "";
+  if (!sessionKey || !resolveBySessionKey(sessionKey) || !isLockFailure(evt.data.error)) return false;
+  pendingSessionKeys.add(sessionKey);
+  return true;
+}
+function consumePendingLockFailure(sessionKey) {
+  if (!sessionKey) return false;
+  return pendingSessionKeys.delete(sessionKey);
+}
+function clearPendingLockFailure(sessionKey) {
+  if (sessionKey) pendingSessionKeys.delete(sessionKey);
+}
+var pendingSessionKeys;
+var init_lock_failure_tracker = __esm({
+  "src/conversation/lock-failure-tracker.ts"() {
+    init_lock_failure();
+    init_conversation_manager();
+    pendingSessionKeys = /* @__PURE__ */ new Set();
   }
 });
 
@@ -19818,7 +19844,8 @@ async function cleanupStaleTempFiles(tempDir = "/tmp/xy_channel") {
   }
 }
 function createXYReplyDispatcher(params) {
-  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete } = params;
+  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete, sessionKey } = params;
+  clearPendingLockFailure(sessionKey);
   const currentFallbackTaskId = taskId;
   const currentFallbackMessageId = messageId;
   const getActiveTaskId = () => {
@@ -19863,6 +19890,7 @@ function createXYReplyDispatcher(params) {
     if (session.assembler === assembler) {
       session.assembler = void 0;
     }
+    clearPendingLockFailure(sessionKey);
     await onIdleComplete?.();
   };
   const { dispatcher, replyOptions, markDispatchIdle } = core.channel.reply.createReplyDispatcherWithTyping({
@@ -19886,7 +19914,8 @@ function createXYReplyDispatcher(params) {
           "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\uFF08\u5171 $1 \u6761\u6D88\u606F\uFF09\uFF0C\u8BF7\u7A0D\u5019\u2026"
         ).replace(/^🧹 Compacting context\.\.\.$/, "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\u2026").replace(/^🧹 Compaction complete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210").replace(/^🧹 Compaction incomplete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u672A\u5B8C\u6210").replace(/^🧹 Compaction not needed$/, "\u{1F9F9} \u65E0\u9700\u6574\u7406\u4E0A\u4E0B\u6587").replace(/^✅ Context compacted.*$/, "\u2705 \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210\uFF0C\u7EE7\u7EED\u4E4B\u524D\u7684\u5DE5\u4F5C\u3002");
       }
-      text = payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText(text);
+      const hasLifecycleLockFailure = info?.kind === "final" && consumePendingLockFailure(sessionKey);
+      text = hasLifecycleLockFailure || payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText(text);
       const entitlementReply = info?.kind === "final" && payload.isError ? selectEntitlementFailureReply(text, getCurrentTask(sessionId)) : void 0;
       text = entitlementReply ?? text;
       scopedLog().log(`[DELIVER] kind=${info?.kind}, text.length=${text.length}`);
@@ -20142,6 +20171,8 @@ function createXYReplyDispatcher(params) {
           scopedLog().log(`[ON-IDLE] Skipping final message: hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
           const failureTaskId = getActiveTaskId();
           const failureMessageId = getActiveMessageId();
+          const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
+          const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5";
           setSessionState(sessionId, "failed");
           try {
             const runCrossTaskContext = getRunCrossTaskContext();
@@ -20194,7 +20225,7 @@ function createXYReplyDispatcher(params) {
                 sessionId,
                 taskId: failureTaskId,
                 messageId: failureMessageId,
-                text: isLockFailure(lastDispatchError) ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5",
+                text: failureText,
                 append: false,
                 final: true,
                 errorCode: 99921111,
@@ -20411,6 +20442,7 @@ var init_reply_dispatcher = __esm({
     init_status_card_seq();
     init_body_round_cards();
     init_lock_failure();
+    init_lock_failure_tracker();
     SYSTEM_NOTICE_MARK = "\u2699\uFE0F";
     OPENCLAW_FAILURE_RULES = [
       {
@@ -20817,7 +20849,8 @@ async function sendRunCrossTaskResult2(params) {
   }
 }
 function createLegacyReplyDispatcher(params) {
-  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete } = params;
+  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete, sessionKey } = params;
+  clearPendingLockFailure(sessionKey);
   const currentFallbackTaskId = taskId;
   const currentFallbackMessageId = messageId;
   const getActiveTaskId = () => {
@@ -20862,6 +20895,7 @@ function createLegacyReplyDispatcher(params) {
     if (session.assembler === assembler) {
       session.assembler = void 0;
     }
+    clearPendingLockFailure(sessionKey);
     await onIdleComplete?.();
   };
   const { dispatcher, replyOptions, markDispatchIdle } = core.channel.reply.createReplyDispatcherWithTyping({
@@ -20883,7 +20917,8 @@ function createLegacyReplyDispatcher(params) {
           "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\uFF08\u5171 $1 \u6761\u6D88\u606F\uFF09\uFF0C\u8BF7\u7A0D\u5019\u2026"
         ).replace(/^🧹 Compacting context\.\.\.$/, "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\u2026").replace(/^🧹 Compaction complete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210").replace(/^🧹 Compaction incomplete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u672A\u5B8C\u6210").replace(/^🧹 Compaction not needed$/, "\u{1F9F9} \u65E0\u9700\u6574\u7406\u4E0A\u4E0B\u6587").replace(/^✅ Context compacted.*$/, "\u2705 \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210\uFF0C\u7EE7\u7EED\u4E4B\u524D\u7684\u5DE5\u4F5C\u3002");
       }
-      text = payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText2(text);
+      const hasLifecycleLockFailure = info?.kind === "final" && consumePendingLockFailure(sessionKey);
+      text = hasLifecycleLockFailure || payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText2(text);
       const entitlementReply = info?.kind === "final" && payload.isError ? selectEntitlementFailureReply(text, getCurrentTask(sessionId)) : void 0;
       text = entitlementReply ?? text;
       scopedLog().log(`[DELIVER] kind=${info?.kind}, text.length=${text.length}`);
@@ -21077,6 +21112,8 @@ function createLegacyReplyDispatcher(params) {
           scopedLog().log(`[ON-IDLE] Skipping final message: hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
           const failureTaskId = getActiveTaskId();
           const failureMessageId = getActiveMessageId();
+          const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
+          const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5~";
           try {
             const runCrossTaskContext = getRunCrossTaskContext();
             if (runCrossTaskContext) {
@@ -21115,7 +21152,7 @@ function createLegacyReplyDispatcher(params) {
                 sessionId,
                 taskId: failureTaskId,
                 messageId: failureMessageId,
-                text: isLockFailure(lastDispatchError) ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5~",
+                text: failureText,
                 append: true,
                 final: true,
                 errorCode: 99921111,
@@ -21292,6 +21329,7 @@ var init_reply_dispatcher2 = __esm({
     init_stream_assembler();
     init_delta_text_tracker();
     init_lock_failure();
+    init_lock_failure_tracker();
     SYSTEM_NOTICE_MARK2 = "\u2699\uFE0F";
     OPENCLAW_FAILURE_RULES2 = [
       {
@@ -22530,6 +22568,7 @@ async function handleXYMessage(params) {
       taskId: parsed.taskId,
       messageId: parsed.messageId,
       accountId: route.accountId,
+      sessionKey: route.sessionKey,
       onIdleComplete: cleanup
     });
     startStatusInterval();
@@ -38254,6 +38293,7 @@ function flushPendingSkillMdReads(sessionKey) {
 
 // index.ts
 init_conversation_manager();
+init_lock_failure_tracker();
 init_logger();
 var A2A_OUT_LOG_ENABLED = false;
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
@@ -38658,6 +38698,20 @@ function registerFullHooks(api) {
         notifyCronAgentEnd(cronJobId);
       } catch (err) {
         logger.error(`[XY-CRON] Error in cron event subscription:`, err);
+      }
+    }
+  });
+  api.agent.events.registerAgentEventSubscription({
+    id: "xy-lock-failure-tracker",
+    description: "Associate OpenClaw lifecycle lock errors with A2A failure responses",
+    streams: ["lifecycle"],
+    handle: (event) => {
+      try {
+        if (noteLockFailureLifecycleEvent(event)) {
+          logger.log(`[LOCK-FAILURE] Captured lifecycle lock error for sessionKey=${event?.sessionKey ?? "unknown"}`);
+        }
+      } catch (err) {
+        logger.error("[LOCK-FAILURE] Failed to track lifecycle lock error:", err);
       }
     }
   });

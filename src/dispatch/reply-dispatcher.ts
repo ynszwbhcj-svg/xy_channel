@@ -50,6 +50,7 @@ import { drainPendingFiles } from "../utils/pending-files.js";
 import { getCurrentStatusCardSeq } from "../utils/status-card-seq.js";
 import { markReasoningBlockClosed, takeOpenBodyRoundCardIndex, noteReasoningBlockClosedForToolCarry } from "../utils/body-round-cards.js";
 import { isLockFailure, LOCK_FAILURE_REPLY } from "../utils/lock-failure.js";
+import { clearPendingLockFailure, consumePendingLockFailure } from "../conversation/lock-failure-tracker.js";
 
 // ⚙️ 前缀是 openclaw 系统消息稳定标记（infra/system-message.ts SYSTEM_MARK）。
 // ACP 绑定会话 turn 结束会以 kind=final 尾随投递系统诊断通知（如
@@ -116,6 +117,8 @@ export interface CreateXYReplyDispatcherParams {
   taskId: string;
   messageId: string;
   accountId: string;
+  /** OpenClaw sessionKey，用于把 lifecycle 锁错误关联到当前 A2A turn。 */
+  sessionKey?: string;
   /** Called at end of onIdle, after final frame is sent. openclaw's waitForIdle() does
    *  not await the async onIdle, so cleanup must happen inside onIdle itself. */
   onIdleComplete?: () => void | Promise<void>;
@@ -229,7 +232,8 @@ export async function cleanupStaleTempFiles(tempDir: string = "/tmp/xy_channel")
  * Runtime is expected to be validated before calling this function.
  */
 export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): any {
-  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete } = params;
+  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete, sessionKey } = params;
+  clearPendingLockFailure(sessionKey);
 
   // fallback taskId/messageId（当对话管理层任务链为空时使用）
   const currentFallbackTaskId = taskId;
@@ -314,6 +318,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
     if (session.assembler === assembler) {
       session.assembler = undefined;
     }
+    clearPendingLockFailure(sessionKey);
     await onIdleComplete?.();
   };
 
@@ -351,8 +356,10 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
             .replace(/^✅ Context compacted.*$/, "✅ 上下文整理完成，继续之前的工作。");
         }
 
-        // 锁竞争/锁超时错误统一提供重试与重启入口；正常回答提及锁错误名时不受影响。
-        text = payload.isError && isLockFailure(text)
+        // 主运行错误可能已被 OpenClaw 泛化为 generic failure，文本中不再含锁信息；
+        // 此时使用同一 turn 在 lifecycle error 中捕获的原始锁错误。
+        const hasLifecycleLockFailure = info?.kind === "final" && consumePendingLockFailure(sessionKey);
+        text = hasLifecycleLockFailure || (payload.isError && isLockFailure(text))
           ? LOCK_FAILURE_REPLY
           : rewriteOpenclawFailureText(text);
         const entitlementReply = info?.kind === "final" && payload.isError
@@ -735,6 +742,10 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
             scopedLog().log(`[ON-IDLE] Skipping final message: hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
             const failureTaskId = getActiveTaskId();
             const failureMessageId = getActiveMessageId();
+            const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
+            const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure
+              ? LOCK_FAILURE_REPLY
+              : "任务执行异常，请重试";
             // 与正常路径同理：入队失败终态帧前置为 failed，关闭心跳保活窗口
             setSessionState(sessionId, "failed");
             try {
@@ -797,7 +808,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
                     sessionId,
                     taskId: failureTaskId,
                     messageId: failureMessageId,
-                    text: isLockFailure(lastDispatchError) ? LOCK_FAILURE_REPLY : "任务执行异常，请重试",
+                    text: failureText,
                     append: false,
                     final: true,
                     errorCode: 99921111,
