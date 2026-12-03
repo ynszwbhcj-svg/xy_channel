@@ -34,6 +34,7 @@ import {
   markSubagentEnded,
   deliverSubagentFinalResult,
 } from "./src/conversation/conversation-manager.js";
+import { noteLockFailureLifecycleEvent } from "./src/conversation/lock-failure-tracker.js";
 import { captureCronAssistantText, notifyCronAgentEnd } from "./src/conversation/cron-buffer.js";
 import { logger, setA2AOutLogEnabled } from "./src/utils/logger.js";
 
@@ -647,6 +648,22 @@ function registerFullHooks(api: OpenClawPluginApi) {
         notifyCronAgentEnd(cronJobId);
       } catch (err) {
         logger.error(`[XY-CRON] Error in cron event subscription:`, err);
+      }
+    },
+  });
+
+  // 锁错误只记录到当前 A2A turn；正文仍由 onIdle 失败终帧统一发送。
+  api.agent.events.registerAgentEventSubscription({
+    id: "xy-lock-failure-tracker",
+    description: "Associate OpenClaw lifecycle lock errors with A2A failure responses",
+    streams: ["lifecycle"],
+    handle: (event) => {
+      try {
+        if (noteLockFailureLifecycleEvent(event)) {
+          logger.log(`[LOCK-FAILURE] Captured lifecycle lock error for sessionKey=${event?.sessionKey ?? "unknown"}`);
+        }
+      } catch (err) {
+        logger.error("[LOCK-FAILURE] Failed to track lifecycle lock error:", err);
       }
     },
   });

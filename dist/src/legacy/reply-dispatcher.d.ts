@@ -6,6 +6,8 @@ export interface CreateXYReplyDispatcherParams {
     taskId: string;
     messageId: string;
     accountId: string;
+    /** OpenClaw sessionKey，用于把 lifecycle 锁错误关联到当前 A2A turn。 */
+    sessionKey?: string;
     /** Called at end of onIdle, after final frame is sent. openclaw's waitForIdle() does
      *  not await the async onIdle, so cleanup must happen inside onIdle itself. */
     onIdleComplete?: () => void | Promise<void>;

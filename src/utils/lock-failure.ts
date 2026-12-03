@@ -11,11 +11,12 @@ export const LOCK_FAILURE_REPLY =
   "重启会中断正在执行的任务，请确认后再操作。";
 
 const LOCK_ERROR_NAME_RE =
-  /\b(?:SessionWriteLockTimeoutError|[A-Za-z]*LockTimeoutError|[A-Za-z]*LockError)\b/;
+  /\b(?:SessionWriteLockTimeoutError|SessionWriteLockStaleError|[A-Za-z]*LockTimeoutError|[A-Za-z]*LockError)\b/;
 const LOCK_ERROR_CODE_RE =
-  /\b(?:OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT|ELOCKED|SQLITE_BUSY|SQLITE_LOCKED)\b/;
+  /\b(?:OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT|OPENCLAW_SESSION_WRITE_LOCK_STALE|ELOCKED|SQLITE_BUSY|SQLITE_LOCKED|file_lock_timeout|file_lock_stale)\b/i;
 const LOCK_ERROR_MESSAGE_RES = [
   /\bsession file locked\b/i,
+  /\bsession file lock stale\b/i,
   /\block(?: acquisition)?(?: timed out| timeout)\b/i,
   /\block acquisition failed\b/i,
   /\b(?:failed|unable|could not|cannot) to acquire (?:the )?lock\b/i,
