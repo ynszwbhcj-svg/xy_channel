@@ -5,10 +5,8 @@
  * 避免正常回答中提及锁错误名称时被误替换。
  */
 export const LOCK_FAILURE_REPLY =
-  "当前环境暂时繁忙，本次请求未能完成。\n" +
-  "请等待片刻后重试；若多次重试仍失败，可点击" +
-  "[重启环境](superlink://vassistant?startmode=rebootClawEnv)。\n" +
-  "重启会中断正在执行的任务，请确认后再操作。";
+  "系统繁忙，请稍后重试。如多次重试仍失败，可尝试" +
+  "[重启云电脑](superlink://vassistant?startmode=rebootClawEnv)。";
 
 const LOCK_ERROR_NAME_RE =
   /\b(?:SessionWriteLockTimeoutError|SessionWriteLockStaleError|[A-Za-z]*LockTimeoutError|[A-Za-z]*LockError)\b/;

@@ -57,10 +57,13 @@ describe("isLockFailure", () => {
 
 describe("LOCK_FAILURE_REPLY", () => {
   it("contains retry guidance and the environment restart link", () => {
-    expect(LOCK_FAILURE_REPLY).toContain("请等待片刻后重试");
+    expect(LOCK_FAILURE_REPLY).toContain("系统繁忙，请稍后重试");
     expect(LOCK_FAILURE_REPLY).toContain(
-      "[重启环境](superlink://vassistant?startmode=rebootClawEnv)",
+      "[重启云电脑](superlink://vassistant?startmode=rebootClawEnv)",
     );
-    expect(LOCK_FAILURE_REPLY).toContain("重启会中断正在执行的任务");
+    expect(LOCK_FAILURE_REPLY).toBe(
+      "系统繁忙，请稍后重试。如多次重试仍失败，可尝试" +
+      "[重启云电脑](superlink://vassistant?startmode=rebootClawEnv)。",
+    );
   });
 });
