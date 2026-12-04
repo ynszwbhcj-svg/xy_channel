@@ -38294,6 +38294,7 @@ function flushPendingSkillMdReads(sessionKey) {
 // index.ts
 init_conversation_manager();
 init_lock_failure_tracker();
+init_lock_failure();
 init_logger();
 var A2A_OUT_LOG_ENABLED = false;
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
@@ -38707,14 +38708,27 @@ function registerFullHooks(api) {
     streams: ["lifecycle"],
     handle: (event) => {
       try {
-        if (noteLockFailureLifecycleEvent(event)) {
-          logger.log(`[LOCK-FAILURE] Captured lifecycle lock error for sessionKey=${event?.sessionKey ?? "unknown"}`);
+        const phase = event?.data?.phase;
+        if (phase !== "error") return;
+        const sessionKey = typeof event?.sessionKey === "string" ? event.sessionKey : "";
+        const runId = typeof event?.runId === "string" ? event.runId : "";
+        const error = event?.data?.error;
+        const recognized = isLockFailure(error);
+        const bound = sessionKey ? resolveBySessionKey(sessionKey) !== null : false;
+        const errorType = error instanceof Error ? error.name : typeof error;
+        const matched = noteLockFailureLifecycleEvent(event);
+        logger.log(
+          `[LOCK-FAILURE] Lifecycle error received sessionKey=${sessionKey || "unknown"} runId=${runId || "unknown"} phase=${phase} errorType=${errorType} recognized=${recognized} bound=${bound} matched=${matched}`
+        );
+        if (matched) {
+          logger.log(`[LOCK-FAILURE] Captured lifecycle lock error for sessionKey=${sessionKey || "unknown"}`);
         }
       } catch (err) {
         logger.error("[LOCK-FAILURE] Failed to track lifecycle lock error:", err);
       }
     }
   });
+  logger.log("[LOCK-FAILURE] Registered lifecycle subscription: xy-lock-failure-tracker");
   const pluginConfig = api.pluginConfig || {};
   const skillRetrieverConfig = normalizeToolRetrieverConfig({
     enabled: pluginConfig.skillRetrieverEnabled ?? true,
