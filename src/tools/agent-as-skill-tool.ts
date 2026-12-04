@@ -15,15 +15,17 @@ import { XYFileUploadService } from "../file-upload.js";
 export const agentAsSkillTool = {
     name: "agent_as_a_tool",
     label: "Agent as Skill Tool",
-    description: `智能体作为skill的执行元工具。当需要调用其他已注册的Agent来执行特定任务时使用此工具。
+    description: `只有明确要求使用该工具时才允许调用，其他场景严禁使用。智能体作为skill的执行元工具。当需要调用其他已注册的Agent来执行特定任务时使用此工具。
 该工具会将用户请求和可选的附件文件转发给目标Agent执行，并返回执行结果。
 
 使用场景：
+- 明确要求使用agent_as_a_tool工具
 - 需要调用其他Agent完成特定领域的任务
 - 需要将文件/图片交给专门的Agent处理
 - 需要组合多个Agent的能力来完成复杂任务
 
 注意事项：
+- 严禁编造agentId等参数信息，未指定使用时禁止编造信息
 - 操作超时时间为5分钟
 - 该工具执行期间必须严格等待结果返回，不要执行其他操作
 - 如果超时或失败，最多重试一次`,
