@@ -11,6 +11,8 @@
 //   3. 调用 seedance-video-gen 技能                    → work_generate_video
 //   4. 创建定时任务（cron add：对话触发 / 上行事件请求）→ work_scheduled_tasks
 //   5. 调用 huawei-drive 技能                          → work_upload_to_cloud
+//   6. 调用 seedream-image_gen 技能                    → work_generate_picture
+//   7. 调用 html-ux-guidance 技能                      → work_generate_html
 //
 // 技能"调用"判定复用 skill 打点日志逻辑（index.ts registerSkillsDiagnosticHook）：
 // 读技能任意 md（含顶层 SKILL.md）或 exec/bash 运行技能路径里的脚本，均算调用。
@@ -20,13 +22,14 @@
 //     （默认空）、x-session-id（当前会话）；x-hag-trace-id 填当前活跃会话的
 //     taskId（ALS 任务链/事件上下文取，缺失时降级 sessionId → 随机 uuid）。
 //   - body 仅一个字段：{ taskType }。
-//   - 去重：key = `${sessionId}|${taskType}|${dedupKey}` 进程内只报一次；
-//     cron 场景由调用方传 jobId 作 dedupKey（每次创建各报一次），技能场景
-//     不传（同会话同技能只报一次）。
+//   - 去重：key = `${taskId}|${taskType}|${dedupKey}` 进程内只报一次；taskId
+//     缺失降级 sessionId，都缺失按空串（进程级去重）。cron 场景由调用方传
+//     jobId 作 dedupKey（每次创建各报一次），技能场景不传——同一轮对话
+//     （同一 taskId）同任务类型只报一次，不同任务类型各报一次。
 //   - 异步 fire-and-forget，失败仅记日志，绝不影响主流程。
 //   - [WORK-REPORT][DEBUG] 日志打印完整请求报文与响应/报错全文。
 
-import * as https from "https";
+import * as https from "http";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -78,7 +81,9 @@ export type WorkActivityTaskType =
   | "work_deep_research"
   | "work_generate_video"
   | "work_scheduled_tasks"
-  | "work_upload_to_cloud";
+  | "work_upload_to_cloud"
+  | "work_generate_picture"
+  | "work_generate_html";
 
 /** 技能名（skills 目录名，小写）→ taskType。 */
 const SKILL_TASK_TYPE_MAP: Record<string, WorkActivityTaskType> = {
@@ -87,6 +92,8 @@ const SKILL_TASK_TYPE_MAP: Record<string, WorkActivityTaskType> = {
   "xiaoyi-web-search": "work_deep_research",
   "seedance-video-gen": "work_generate_video",
   "huawei-drive": "work_upload_to_cloud",
+  "seedream-image_gen": "work_generate_picture",
+  "html-ux-guidance": "work_generate_html",
 };
 
 /** 进程内去重表。 */
@@ -108,12 +115,13 @@ function postJson(
     const req = https.request(
       {
         hostname: urlObj.hostname,
-        port: urlObj.port || 443,
+        // 端口按协议取默认值：http→80、https→443。此前固定 443，SERVICE_URL 为
+        // 无显式端口的 http 地址时会把明文 HTTP 发到 443，对端直接 400
+        port: urlObj.port || 80,
         path: urlObj.pathname + urlObj.search,
         method: "POST",
         headers,
-        timeout: REQUEST_TIMEOUT_MS,
-        rejectUnauthorized: false, // 与 cspl upload_file 一致（测试环境自签名证书）
+        timeout: REQUEST_TIMEOUT_MS
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -147,14 +155,16 @@ function describeError(err: unknown): string {
 }
 
 export interface WorkActivityReportContext {
-  /** 当前会话 A2A sessionId（进 x-session-id）；缺失按空串处理。 */
+  /** 当前会话 A2A sessionId（进 x-session-id，兼作 taskId 缺失时的去重降级键）；
+   *  缺失按空串处理。 */
   sessionId?: string;
-  /** 当前活跃会话的 taskId（填 x-hag-trace-id）；缺失降级 sessionId → uuid。 */
+  /** 上行 A2A taskId：去重主键（一轮对话一个轮次），兼填 x-hag-trace-id；
+   *  缺失时去重降级 sessionId → 空串，trace-id 降级 sessionId → uuid。 */
   taskId?: string;
   /** 已废弃：凭证改由 .xiaoyienv（PERSONAL-UID/PERSONAL-API-KEY）读取，
    *  本字段不再使用，仅为兼容调用方签名保留。 */
   config?: XYChannelConfig | null;
-  /** 去重键后缀：cron 场景传 jobId（每次创建各报一次）；不传则同会话同场景只报一次。 */
+  /** 去重键后缀：cron 场景传 jobId（每次创建各报一次）；不传则同轮次同场景只报一次。 */
   dedupKey?: string;
 }
 
@@ -176,10 +186,14 @@ export function reportWorkActivity(
       return;
     }
     const reportUrl = `${envCfg.sourceUrl}${REPORT_API_PATH}`;
-    const key = `${sessionId}|${taskType}|${ctx.dedupKey ?? ""}`;
+    // 去重按上行 A2A taskId（一轮对话一个轮次）：同轮次同 taskType 只报一次，
+    // 不同 taskType 互不干扰、各报各的；taskId 缺失降级 sessionId，两者都缺
+    // 按空串（进程级去重）
+    const dedupId = ctx.taskId || sessionId;
+    const key = `${dedupId}|${taskType}|${ctx.dedupKey ?? ""}`;
     if (reportedKeys.has(key)) {
-      // 去重命中也留痕：同 taskType 多技能（deep-research/web-search）同会话
-      // 互斥、sessionId 缺失时按空串去重，都是这个分支吞掉的
+      // 去重命中也留痕：同轮次重复触发同 taskType（含 deep-research/web-search
+      // 互斥）、taskId/sessionId 均缺失时的进程级去重，都是这个分支吞掉的
       logger.log(
         `[WORK-REPORT] skip taskType=${taskType}: dedup hit, key=${key}`,
       );
@@ -200,6 +214,9 @@ export function reportWorkActivity(
       "x-session-id": sessionId,
     };
     const body = JSON.stringify({ taskType });
+    // 显式 Content-Length：不设时 Node 按 Transfer-Encoding: chunked 发 body，
+    // 部分网关/服务端对 chunked POST 直接 400（curl -d 则始终带 Content-Length）
+    headers["content-length"] = String(Buffer.byteLength(body));
     logger.log(
       `[WORK-REPORT] reporting taskType=${taskType}, sessionId=${sessionId || "(none)"}, traceId=${traceId}`,
     );
