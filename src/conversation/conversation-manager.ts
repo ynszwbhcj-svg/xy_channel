@@ -139,10 +139,8 @@ export function completeTask(sessionId: string, expectedTaskId?: string): void {
   const session = sessions.get(sessionId);
   if (!session) return;
 
-  // steer 抑制窗口与流式活动标记随任务链一并释放（幂等）
-  releaseSteerSuppression(sessionId);
-
   if (!expectedTaskId) {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId`);
     for (const entry of session.tasks) {
       releaseStreamingTextId(entry.taskId);
@@ -173,6 +171,7 @@ export function completeTask(sessionId: string, expectedTaskId?: string): void {
   if (nextTasks.length > 0) {
     logger.log(`[TASK_MANAGER] Removed taskId ${expectedTaskId}, restored current taskId ${nextTasks[nextTasks.length - 1].taskId}`);
   } else {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId (last task ${expectedTaskId})`);
   }
 }
