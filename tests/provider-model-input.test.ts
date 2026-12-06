@@ -184,6 +184,29 @@ describe("provider request modelInput", () => {
     });
     expect((underlying.mock.calls as any)[0][0].input).toEqual(["text"]);
   });
+
+  it("declares Auto-Model input for path-only messages without retaining the previous turn's hint", async () => {
+    const underlying = vi.fn((_model, _context) => doneStream());
+    const wrapped = xiaoyiProvider.wrapStreamFn!({ streamFn: underlying } as any)!;
+    const context = {
+      systemPrompt: "使用沙箱工具完成任务。",
+      messages: [{ role: "user", content: "查看 /tmp/photo.png" }],
+    };
+
+    for (const rawInput of [["text", "image"], ["text", "image"], undefined]) {
+      await runWithSessionContext(session(rawInput, "Auto-Model"), async () => {
+        await collect(await wrapped(model as any, context as any, {}));
+      });
+    }
+
+    const prompts = underlying.mock.calls.map(([, requestContext]) => requestContext.systemPrompt as string);
+    expect(prompts.map((prompt) => prompt.split("## 本轮模型输入能力\n").slice(1))).toEqual([
+      ["支持图片输入"],
+      ["支持图片输入"],
+      ["仅支持文本输入"],
+    ]);
+    expect(context.systemPrompt).not.toContain("本轮模型输入能力");
+  });
 });
 
 describe("Kimi fallback image safety", () => {
@@ -206,7 +229,7 @@ describe("Kimi fallback image safety", () => {
 
   it("preserves text-only fallback and does not inherit the primary model's image capability", async () => {
     vi.useFakeTimers();
-    const underlying = vi.fn((candidate) => candidate.id === "MiniMax-M3" ? doneStream() : errorStream());
+    const underlying = vi.fn((candidate, _context) => candidate.id === "MiniMax-M3" ? doneStream() : errorStream());
     const wrapped = xiaoyiProvider.wrapStreamFn!({ streamFn: underlying } as any)!;
     const pending = runWithSessionContext(session(["image"], "Kimi_K3"), async () =>
       collect(await wrapped({ ...model, id: "Kimi_K3" } as any, {
@@ -217,6 +240,8 @@ describe("Kimi fallback image safety", () => {
     const events = await pending;
     expect(underlying).toHaveBeenCalledTimes(6);
     expect(underlying.mock.calls[5][0]).toMatchObject({ id: "MiniMax-M3", input: ["text"] });
+    expect(underlying.mock.calls[0][1].systemPrompt).toContain("## 本轮模型输入能力\n支持图片输入");
+    expect(underlying.mock.calls[5][1].systemPrompt).toContain("## 本轮模型输入能力\n仅支持文本输入");
     expect(events.at(-1).type).toBe("done");
   });
 
