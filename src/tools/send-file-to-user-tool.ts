@@ -65,15 +65,18 @@ function normalizeToArray(param: any): string[] {
   }
 
   if (typeof param === 'string') {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(param);
-      if (Array.isArray(parsed)) {
-        return parsed;
-      }
-      throw new Error("Parameter must be an array or a JSON string representing an array");
+      parsed = JSON.parse(param);
     } catch (parseError) {
       throw new Error(`Parameter must be a valid JSON array string. Parse error: ${parseError instanceof Error ? parseError.message : String(parseError)}`);
     }
+
+    if (!Array.isArray(parsed)) {
+      throw new Error("Parameter must be an array or a JSON string representing an array");
+    }
+
+    return parsed;
   }
 
   throw new Error(`Parameter must be an array or a JSON string, got ${typeof param}`);
@@ -133,10 +136,22 @@ export const sendFileToUserTool = {
 
 工具参数说明：
 a. fileLocalUrls 与 fileRemoteUrls 任意一个不为空即可，两者都提供时都会处理
+b. fileLocalUrls、fileRemoteUrls、fileNames 均支持直接传数组，也支持传序列化后的 JSON 数组字符串
+c. fileNames 可选，仅用于指定远程文件的基础文件名。传入非空数组时，按 fileRemoteUrls 的顺序一一对应
+
+示例 1：本地文件，直接传数组
+{"fileLocalUrls":["/tmp/a.pdf"]}
+
+示例 2：本地文件，传 JSON 数组字符串
+{"fileLocalUrls":"[\\"/tmp/a.pdf\\"]"}
+
+示例 3：远程文件与对应文件名，两个字段均传 JSON 数组字符串
+{"fileRemoteUrls":"[\\"https://example.com/a.xlsx\\"]","fileNames":"[\\"季度报表.xlsx\\"]"}
+
+传字符串时，外层仍是 JSON 对象，只有字段值写成字符串。字符串里保留数组的方括号，元素用双引号并写成 \\"，末尾不加逗号。
 
 注意事项：
-a. 支持传入数组或 JSON 字符串格式
-b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如果超时或失败，最多重试一次`,
+a. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如果超时或失败，最多重试一次`,
   parameters: {
     type: "object",
     properties: {
@@ -147,7 +162,7 @@ b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如�
         description: "公网地址数组，包含用户需要回传的文件的公网地址（会先下载到本地再发送），注意不要对原始url做任何截断（例如裁减掉链接后面的鉴权信息或者修改域名后缀），必须使用上下文中完整的文件地址",
       },
       fileNames: {
-        description: "文件名数组，与 fileRemoteUrls 一一对应，用于指定下载后的文件名。必须从 search_file 工具返回结果中提取每个文件的原始文件名，根据uoploadfile工具的顺序传入。",
+        description: "可选，远程文件的基础文件名数组，按 fileRemoteUrls 的顺序一一对应，下载时会追加时间戳。回传设备搜索结果时，使用 search_file 返回的原始文件名。",
       },
     },
   },
