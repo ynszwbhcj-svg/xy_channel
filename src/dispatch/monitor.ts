@@ -4,11 +4,14 @@ import type { RuntimeEnv } from "openclaw/plugin-sdk";
 import { resolveXYConfig } from "../config.js";
 import { getXYWebSocketManager, diagnoseAllManagers, cleanupOrphanConnections, removeXYWebSocketManager } from "../transport/client.js";
 import { handleXYMessage } from "./bot.js";
-import { extractFileParts, extractModelInput, extractModelName, parseA2AMessage } from "../parser.js";
+import { extractFileParts, extractModelInput, extractModelName, extractAppVer, extractDeviceType, parseA2AMessage } from "../parser.js";
 import { inheritSelectedModelName, isImageAttachment, modelSelectionChanged, type ModelSelection } from "../model-input.js";
 import { createInboundAdmissionQueue } from "./inbound-admission.js";
 import { hasActiveTask, listActiveTaskBindings } from "../conversation/conversation-manager.js";
-import { sendA2AResponse } from "../formatter.js";
+import { sendA2AResponse, sendDisplayTaskCardData, sendTasksCancelResponse } from "../formatter.js";
+import { sendStatusUpdate as legacySendStatusUpdate } from "../legacy/formatter.js";
+import { markAppVersion, isLegacyAppVersion } from "../utils/app-version.js";
+import { getCurrentStatusCardSeq } from "../utils/status-card-seq.js";
 import { handleTriggerEvent } from "../trigger-handler.js";
 import { handleSelfEvolutionEvent, handleSelfEvolutionStateGetEvent } from "../self-evolution-handler.js";
 import { handleLoginTokenEvent } from "../login-token-handler.js";
@@ -76,6 +79,40 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
   // Create session queue for ordered message processing
   const admission = createInboundAdmissionQueue();
   const activeSelections = new Map<string, ModelSelection>();
+  const pendingTurns = new Map<string, {
+    taskId: string;
+    messageId: string;
+    evicted: boolean;
+    cancelReceived: boolean;
+  }>();
+
+  const evictPendingTurn = (sessionId: string): void => {
+    const pending = pendingTurns.get(sessionId);
+    if (!pending) return;
+    pendingTurns.delete(sessionId);
+    pending.evicted = true;
+    // 从排队登记中同步移除：已挤占（补空 final）的任务不再参与 30s 排队保活。
+    admission.removeQueuedMessage(sessionId, pending.taskId);
+    if (pending.cancelReceived) return;
+    // 与 steer 成功相同：被挤占且未取消的历史 task 补一个空 final。
+    void sendA2AResponse({
+      config: account,
+      sessionId,
+      taskId: pending.taskId,
+      messageId: pending.messageId,
+      text: "",
+      append: true,
+      final: true,
+    }).catch((err) => {
+      logger.error(`XY gateway: failed to send evicted inbound final: ${String(err)}`);
+    });
+  };
+
+  /** 排队保活帧周期：与 manager 30s 保活卡心跳同频。 */
+  const QUEUED_KEEPALIVE_INTERVAL_MS = 30 * 1000;
+  /** sessionId → 排队保活定时器。每个会话独立计时：存在排队消息时启动，
+   *  队列排空（所有排队任务开始执行）后在下一个 tick 自动停止。 */
+  const queuedKeepaliveTimers = new Map<string, ReturnType<typeof setInterval>>();
 
   // Global gate that serializes dispatch initialization across sessions.
   // When a new session starts dispatching, it acquires this gate and holds it
@@ -96,6 +133,70 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
   let stopped = false;
 
   return new Promise<void>((resolve, reject) => {
+    // 排队保活：每 30s 对仍在 inbound 排队的消息遍历发一轮保活帧。排队等待
+    // 期间端侧收不到任何响应，容易判超时无响应。帧类型与正常 A2A 消息同口径
+    // —— 高版本发 DisplayTaskCardData（与 steer 等待保活 / 30s 保活卡同构，
+    // index 取该任务当前状态卡序号，未推进过即为 1），低版本发 status-update。
+    // 每个会话独立定时器：消息入队且前面有积压（barrier）时启动；队列排空后
+    // 在下一个 tick 自动停止。任何保活失败（含同步异常）只记录日志，绝不
+    // 影响 admission 排队本身。
+    const sendQueuedKeepalives = (sessionId: string): void => {
+      try {
+        const queued = admission.queuedMessages(sessionId);
+        if (queued.length === 0) return;
+        const config = resolveXYConfig(cfg);
+        logger.withContext(sessionId, "").log(`[MONITOR] Sending keep-alives to ${queued.length} queued message(s)`);
+        for (const entry of queued) {
+          const logCtx = logger.withContext(sessionId, entry.taskId);
+          try {
+            const send = entry.isLegacy
+              ? legacySendStatusUpdate({
+                  config,
+                  sessionId,
+                  taskId: entry.taskId,
+                  messageId: entry.messageId,
+                  text: "任务正在处理中，请稍候~",
+                  state: "working" as const,
+                })
+              : sendDisplayTaskCardData({
+                  config,
+                  sessionId,
+                  taskId: entry.taskId,
+                  messageId: entry.messageId,
+                  index: getCurrentStatusCardSeq(entry.taskId),
+                  stepName: "任务正在处理中，请稍候",
+                  isFinal: false,
+                });
+            void send.catch((err) => {
+              logCtx.error(`[MONITOR] Queued keep-alive send failed (legacy=${entry.isLegacy}):`, err);
+            });
+          } catch (err) {
+            logCtx.error(`[MONITOR] Queued keep-alive send failed (legacy=${entry.isLegacy}):`, err);
+          }
+        }
+      } catch (err) {
+        logger.error(`[MONITOR] Queued keep-alive sweep failed:`, err);
+      }
+    };
+
+    /** 启动（幂等）该会话的排队保活定时器：每 30s 遍历排队消息发一轮。 */
+    const startQueuedKeepaliveTimer = (sessionId: string): void => {
+      if (queuedKeepaliveTimers.has(sessionId)) return;
+      const timer = setInterval(() => {
+        // 队列排空：所有排队任务已开始执行（保活移交给派发链路自身），停止计时
+        if (admission.queuedMessages(sessionId).length === 0) {
+          clearInterval(timer);
+          queuedKeepaliveTimers.delete(sessionId);
+          logger.withContext(sessionId, "").log(`[MONITOR] Queued keep-alive timer stopped (queue drained)`);
+          return;
+        }
+        sendQueuedKeepalives(sessionId);
+      }, QUEUED_KEEPALIVE_INTERVAL_MS);
+      timer.unref?.();
+      queuedKeepaliveTimers.set(sessionId, timer);
+      logger.withContext(sessionId, "").log(`[MONITOR] Queued keep-alive timer started (30s interval)`);
+    };
+
     // Event handlers (defined early so they can be referenced in cleanup)
     const messageHandler = (message: any, webSocketSessionId: string, serverId: string) => {
       // A wrapped transport session can carry multiple A2A conversations.
@@ -184,8 +285,28 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
           activeMessages.delete(messageKey);
         });
       } else if (messageMethod === "tasks/cancel" || messageMethod === "tasks_cancel") {
-        // tasks/cancel 仅发送一个简单的响应，不涉及复杂的任务状态变更，
-        // 因此无需排队等待，直接并发执行以确保客户端及时收到 canceled 响应。
+        const cancelTaskId = message.params?.id || message.id;
+        const queued = admission.queuedMessages(sessionId).some((entry) => entry.taskId === cancelTaskId);
+        const pending = pendingTurns.get(sessionId);
+        if (queued && pending?.taskId === cancelTaskId) {
+          // 排队任务尚未创建 run：按 taskId 精确取消，不能误 abort 当前活跃 run。
+          pending.evicted = true;
+          pending.cancelReceived = true;
+          // 与挤占同理：已应答 cancel 的排队任务不再参与 30s 排队保活。
+          admission.removeQueuedMessage(sessionId, cancelTaskId);
+          void sendTasksCancelResponse({
+            config: account,
+            sessionId,
+            taskId: cancelTaskId,
+            messageId: message.id,
+          }).catch((err) => {
+            logger.error(`XY gateway: queued cancel response failed: ${String(err)}`);
+          }).finally(() => {
+            activeMessages.delete(messageKey);
+          });
+          return;
+        }
+        // 非排队目标交给 bot 校验当前任务身份并按需 abort，保持并发响应。
         logger.log(`[MONITOR] CANCEL: executing concurrently, messageKey=${messageKey}`);
         void runTask().catch((err) => {
           logger.error(`XY gateway: concurrent cancel task failed for ${messageKey}: ${String(err)}`);
@@ -216,12 +337,39 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             // Later text messages must not jump ahead into the previous run.
             const barrier = forceNewTurn || admission.hasQueued(sessionId);
             forceNewTurn = barrier;
-            void admission.enqueue(sessionId, runTask, barrier).catch((err) => {
+            evictPendingTurn(sessionId);
+            const pending = {
+              taskId: parsed.taskId,
+              messageId: parsed.messageId,
+              evicted: false,
+              cancelReceived: false,
+            };
+            pendingTurns.set(sessionId, pending);
+            // 与 bot.ts 消息入口同一判定登记下发链路（仅高版本 phone 走新链路）：
+            // 排队保活帧据此选帧类型；dispatch 时 bot.ts 会再次标记同值（幂等）。
+            markAppVersion(parsed.taskId, extractAppVer(parsed.parts), extractDeviceType(parsed.parts));
+            void admission.enqueue(sessionId, async () => {
+              if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
+              if (!pending.evicted) await runTask();
+            }, barrier, {
+              taskId: pending.taskId,
+              messageId: pending.messageId,
+              isLegacy: isLegacyAppVersion(parsed.taskId),
+            }).catch((err) => {
               logger.error(`XY gateway: queue processing failed: ${String(err)}`);
+            }).finally(() => {
               activeMessages.delete(messageKey);
             });
+            // barrier 意味着前面已有在跑/在等的任务：启动本会话的排队保活
+            // 定时器（幂等），每 30s 对排队中的所有消息遍历发一轮保活帧，避免
+            // 端侧等待期间判超时。队空时本条立即开始执行，起始帧由正常派发
+            // 链路下发，无需保活。
+            if (barrier) {
+              startQueuedKeepaliveTimer(sessionId);
+            }
           }
         } catch {
+          evictPendingTurn(sessionId);
           void admission.enqueue(sessionId, runTask, true).catch((err) => {
             logger.error(`XY gateway: queue processing failed: ${String(err)}`);
             activeMessages.delete(messageKey);
@@ -350,7 +498,12 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
       activeMessages.clear();
       activeTurnTasks.clear();
       activeSelections.clear();
+      pendingTurns.clear();
       admission.clear();
+      for (const timer of queuedKeepaliveTimers.values()) {
+        clearInterval(timer);
+      }
+      queuedKeepaliveTimers.clear();
       logger.log(`[MONITOR-HANDLER] Cleanup complete, cleared active messages and sessions`);
 
       // 🔍 Diagnose after cleanup

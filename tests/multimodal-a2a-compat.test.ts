@@ -32,8 +32,8 @@ vi.mock("../src/utils/logger.js", () => {
   return { logger: { ...logger, withContext: () => logger }, isA2AOutLogEnabled: () => true };
 });
 
-// Deliberately use the real current formatter, legacy formatter, outbound
-// gateway and per-session queue; only the WebSocket transport is intercepted.
+// Use the real formatter and outbound queue to verify the protocol payload
+// sent to legacy and current apps.
 import { handleXYMessage } from "../src/dispatch/bot.js";
 import { bindSessionKey, deleteSession, getCurrentTaskId, getOrCreateSession, listSessions, registerTask } from "../src/conversation/conversation-manager.js";
 import { releaseAppVersion } from "../src/utils/app-version.js";
@@ -75,25 +75,14 @@ describe("native image failures through upstream A2A formatters", () => {
     expect(getCurrentTaskId(sessionId)).toBe("old-task");
     expect(getOrCreateSession(sessionId).state).toBe("waiting-subagent");
     const envelopes = mocks.sendMessage.mock.calls.map(([, envelope]) => envelope);
-    expect(envelopes.length).toBeGreaterThanOrEqual(3);
-    expect(envelopes.every((envelope) => envelope.taskId === taskId && envelope.sessionId === sessionId)).toBe(true);
-    const results = envelopes.map((envelope) => JSON.parse(envelope.msgDetail).result);
-    expect(results.filter((result) => result.final)).toHaveLength(1);
-    expect(results.at(-1).final).toBe(true);
-    expect(results.some((result) => result.kind === "status-update" && result.status?.state === "failed")).toBe(true);
-    const cards = results.flatMap((result) => result.artifact?.parts ?? [])
-      .flatMap((part: any) => part.data?.commands ?? [])
-      .filter((command: any) => command.header?.name === "DisplayTaskCardData");
-    if (modern) {
-      expect(results.every((result) => result.isNew === true)).toBe(true);
-      expect(cards.map((card: any) => card.payload.isFinal)).toEqual([false, true]);
-      const ids = results.filter((result) => result.kind === "artifact-update").map((result) => result.streamingTextId);
-      expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
-      expect(new Set(ids).size).toBe(1); // latest command/id alignment survives the new error path
-    } else {
-      expect(results.some((result) => result.isNew === true)).toBe(false);
-      expect(cards).toHaveLength(0);
-    }
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({ taskId, sessionId });
+    const response = JSON.parse(envelopes[0].msgDetail);
+    expect(response).not.toHaveProperty("error");
+    expect(response.result).toMatchObject({
+      kind: "artifact-update", final: true, append: false, lastChunk: true, isNew: modern,
+      artifact: { parts: [{ kind: "text", text: expect.stringContaining("图片下载失败") }] },
+    });
     releaseAppVersion(taskId);
   });
 });

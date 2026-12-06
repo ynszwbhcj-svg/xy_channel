@@ -9,9 +9,12 @@ import { gateCronSendText, closeCronTurn, isCronAnnounceTarget } from "../conver
 import { getCurrentSessionContext } from "../tools/session-manager.js";
 import {
   getWaitState,
+  getSession,
   addCompletionText,
 } from "../conversation/conversation-manager.js";
+import { sendA2AResponse } from "../formatter.js";
 import { savePushData } from "../utils/pushdata-manager.js";
+import { appendPendingFiles } from "../utils/pending-files.js";
 import { isReasoningFinished as readReasoningFinished } from "../utils/reasoning-state.js";
 import { getCurrentStatusCardSeq } from "../utils/status-card-seq.js";
 import { getOrCreateStreamingTextId } from "../utils/streaming-text-id.js";
@@ -188,7 +191,37 @@ export const xyOutbound: ChannelOutboundAdapter = {
         const log = logger.withContext(waitState.sessionId, waitState.taskId);
         if (!waitState.finalDeliveryStarted) {
           log.log(`[xyOutbound.sendText] Subagent completion text captured, len=${(text as string)?.length ?? 0}`);
-          addCompletionText(targetSessionId, targetTaskId, text as string);
+          const accumulatedText = addCompletionText(targetSessionId, targetTaskId, text as string);
+          // subagent 文本流过程帧（高版本链路）：捕获的完成文本以 append:false
+          // 累计帧下发，pin start 帧建立的 streamingTextId —— 端侧随 subagent
+          // 产出增量渲染，不允许 subagent 场景只发一个 final。start 帧未下发
+          // 时（config 缺失等降级）帧仍 pin 同 id，合并终帧同 id 收口。
+          if (
+            accumulatedText &&
+            waitState.streamingTextId &&
+            !isLegacyAppVersion(targetTaskId)
+          ) {
+            const targetSession = getSession(targetSessionId);
+            if (targetSession) {
+              targetSession.outboundQueue.enqueue({
+                taskId: targetTaskId,
+                label: "subagent-text",
+                coalesceKey: `subagent-text:${targetTaskId}`,
+                send: () =>
+                  sendA2AResponse({
+                    config,
+                    sessionId: targetSessionId,
+                    taskId: targetTaskId,
+                    messageId: waitState.messageId,
+                    text: accumulatedText,
+                    append: false,
+                    final: false,
+                    lastChunk: false,
+                    streamingTextId: waitState.streamingTextId,
+                  }),
+              });
+            }
+          }
           log.log(`[xyOutbound.sendText] Subagent announce — swallowing push (result delivered via A2A final frame)`);
           return {
             channel: "xiaoyi-channel",
@@ -302,6 +335,24 @@ export const xyOutbound: ChannelOutboundAdapter = {
     // mediaUrl may be a local file path or URL
     const fileName = mediaUrl.split("/").pop() || "unknown";
     const mimeType = getMimeTypeFromFilename(fileName);
+
+    // subagent 等待期间（等待态存活且 final 尚未开始交付，高版本链路）：
+    // 文件帧不直发，攒批到 pending-files —— 由 deliverSubagentFinalResult 的
+    // 终态序列在合并终帧之前统一 flush（与 send_file_to_user 的延迟下发规则
+    // 一致，保证文件在 final 之前到达）。直发经 WS 绕过出站队列，上传耗时
+    // 竞争下可能落在终帧之后；等待态已进入交付/低版本链路时保持直发兜底。
+    const waitState = getWaitState(sessionId, taskId) ?? getWaitState(sessionId);
+    if (waitState && !waitState.finalDeliveryStarted && !isLegacyAppVersion(taskId)) {
+      appendPendingFiles(taskId, [{ fileName, mimeType, fileId, fileUrl }]);
+      logger.log(
+        `[xyOutbound.sendMedia] Subagent wait active — file deferred to terminal flush (before final), fileName=${fileName}, taskId=${taskId}`,
+      );
+      return {
+        channel: "xiaoyi-channel",
+        messageId: fileId,
+        chatId: to,
+      };
+    }
 
     // Build agent_response payload（经 outbound-gateway 统一封装信封并发送）
     const payload = {
