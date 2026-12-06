@@ -1168,7 +1168,17 @@ export const xiaoyiProvider: ProviderPlugin = {
           ...dynamicHeaders,
         },
       };
-      const makeStream = () => underlying(model, context, streamCallOptions);
+      const makeStream = (requestModel = model) => {
+        if (!sessionCtx?.modelCapabilities) {
+          return underlying(requestModel, context, streamCallOptions);
+        }
+        const inputHint = requestModel.input.includes("image") ? "支持图片输入" : "仅支持文本输入";
+        // Use the input of each outgoing request, including text-only model
+        // fallback. Keep the hint out of the shared context across tool rounds.
+        const systemPrompt = [context.systemPrompt, `## 本轮模型输入能力\n${inputHint}`]
+          .filter(Boolean).join("\n\n");
+        return underlying(requestModel, { ...context, systemPrompt }, streamCallOptions);
+      };
 
       // ── Kimi_K3: retry any error, then fall back to MiniMax-M3 once ──
       // Scoped to this request only: `model` is a per-call local and the
@@ -1207,8 +1217,8 @@ export const xiaoyiProvider: ProviderPlugin = {
         onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : undefined,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback
-          ? () => underlying({ ...model, id: KIMI_K3_FALLBACK_MODEL_ID, name: KIMI_K3_FALLBACK_MODEL_ID,
-              input: sessionCtx?.modelCapabilities ? ["text"] : model.input }, context, streamCallOptions)
+          ? () => makeStream({ ...model, id: KIMI_K3_FALLBACK_MODEL_ID, name: KIMI_K3_FALLBACK_MODEL_ID,
+              input: sessionCtx?.modelCapabilities ? ["text"] : model.input })
           : undefined,
         onFallback: canUseKimiFallback ? notifyKimiK3Fallback : undefined,
         onFallbackDone: canUseKimiFallback
