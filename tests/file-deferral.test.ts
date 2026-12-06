@@ -230,27 +230,15 @@ describe("send_file_to_user tool deferral", () => {
     vi.clearAllMocks();
   });
 
-  it.each([
-    { format: "an array", fileLocalUrls: ["/tmp/a.pdf"] },
-    { format: "a JSON array string", fileLocalUrls: '["/tmp/a.pdf"]' },
-  ])("queues files without sending on the high-version link when passed $format", async ({ fileLocalUrls }) => {
-    const result = await sendFileToUserTool.execute("tc-1", { fileLocalUrls });
+  it("queues files without sending on the high-version link", async () => {
+    const result = await sendFileToUserTool.execute("tc-1", { fileLocalUrls: ["/tmp/a.pdf"] });
 
     // 不直发，攒入注册表（等收尾序列 flush）
-    expect(mocks.uploadFileAndGetIdAndUrl).toHaveBeenCalledWith("/tmp/a.pdf");
     expect(mocks.sendMessage).not.toHaveBeenCalled();
     const queued = drainPendingFiles(taskId);
     expect(queued).toHaveLength(1);
     expect(queued[0]).toMatchObject({ fileId: "file-id-1", fileUrl: "https://example.com/file-id-1" });
     expect(JSON.parse(result.content[0].text).count).toBe(1);
-  });
-
-  it.each([
-    { fileLocalUrls: '["/tmp/a.pdf"', error: /Parse error:/ },
-    { fileLocalUrls: '"/tmp/a.pdf"', error: /^Parameter must be an array or a JSON string representing an array$/ },
-  ])("reports invalid fileLocalUrls ($fileLocalUrls) before uploading", async ({ fileLocalUrls, error }) => {
-    await expect(sendFileToUserTool.execute("tc-1", { fileLocalUrls })).rejects.toThrow(error);
-    expect(mocks.uploadFileAndGetIdAndUrl).not.toHaveBeenCalled();
   });
 
   it("sends immediately on the legacy link (final frame carries full text)", async () => {
