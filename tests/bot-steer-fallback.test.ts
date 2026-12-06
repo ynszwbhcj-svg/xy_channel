@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  cancelAck: vi.fn(),
-  abortRun: vi.fn(),
-  extractAppVer: vi.fn(),
   tryDirectSteer: vi.fn(),
   createXYReplyDispatcher: vi.fn(),
+  createLegacyReplyDispatcher: vi.fn(),
   dispatchReplyFromConfig: vi.fn(),
   resolveActiveEmbeddedRunSessionId: vi.fn(),
+  abortAgentHarnessRun: vi.fn(),
   sendStatusUpdate: vi.fn(),
+  legacySendStatusUpdate: vi.fn(),
   sendA2AResponse: vi.fn(),
   sendDisplayTaskCardData: vi.fn(),
+  sendTasksCancelResponse: vi.fn(),
   extractModelInput: vi.fn(),
   extractModelName: vi.fn(),
+  extractDeviceType: vi.fn(),
+  extractAppVer: vi.fn(),
   extractFileParts: vi.fn(),
   downloadFilesFromParts: vi.fn(),
   loadNativeImages: vi.fn(),
@@ -26,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("openclaw/plugin-sdk/agent-harness-runtime", () => ({
   callGatewayTool: vi.fn(),
   resolveActiveEmbeddedRunSessionId: mocks.resolveActiveEmbeddedRunSessionId,
-  abortAgentHarnessRun: mocks.abortRun,
+  abortAgentHarnessRun: mocks.abortAgentHarnessRun,
 }));
 
 vi.mock("openclaw/plugin-sdk/conversation-runtime", () => ({
@@ -65,6 +68,17 @@ vi.mock("../src/dispatch/reply-dispatcher.js", () => ({
   createXYReplyDispatcher: mocks.createXYReplyDispatcher,
 }));
 
+vi.mock("../src/legacy/reply-dispatcher.js", () => ({
+  createLegacyReplyDispatcher: mocks.createLegacyReplyDispatcher,
+}));
+
+vi.mock("../src/legacy/formatter.js", () => ({
+  sendStatusUpdate: mocks.legacySendStatusUpdate,
+  sendA2AResponse: mocks.sendA2AResponse,
+  sendReasoningTextUpdate: vi.fn(),
+  sendCommand: vi.fn(),
+}));
+
 vi.mock("../src/parser.js", () => ({
   parseA2AMessage: (message) => ({
     sessionId: message.params.sessionId,
@@ -75,7 +89,7 @@ vi.mock("../src/parser.js", () => ({
   extractTextFromParts: () => "还有体育新闻",
   extractFileParts: mocks.extractFileParts,
   extractPushId: () => undefined,
-  extractDeviceType: () => "winpc",
+  extractDeviceType: mocks.extractDeviceType,
   extractAppVer: mocks.extractAppVer,
   extractSdkApiVersion: () => undefined,
   extractModelName: mocks.extractModelName,
@@ -103,26 +117,20 @@ vi.mock("../src/config.js", () => ({
 vi.mock("../src/formatter.js", () => ({
   sendStatusUpdate: mocks.sendStatusUpdate,
   sendClearContextResponse: vi.fn(),
-  sendTasksCancelResponse: mocks.cancelAck,
+  sendTasksCancelResponse: mocks.sendTasksCancelResponse,
   sendA2AResponse: mocks.sendA2AResponse,
   sendDisplayTaskCardData: mocks.sendDisplayTaskCardData,
   sendFileArtifacts: vi.fn(),
 }));
 
-vi.mock("../src/legacy/formatter.js", () => ({
-  sendA2AResponse: mocks.sendA2AResponse,
-  sendStatusUpdate: mocks.sendStatusUpdate,
-  sendReasoningTextUpdate: vi.fn(),
-  sendCommand: vi.fn(),
-}));
 vi.mock("../src/self-evolution-keyword.js", () => ({
   appendSelfEvolutionKeywordNudge: (text) => ({ text, appended: false }),
   shouldNudgeForSelfEvolutionKeyword: () => false,
 }));
 
 vi.mock("../src/tools/session-manager.js", () => ({
-  runWithSessionContext: mocks.runWithSessionContext,
   getCurrentSessionContext: () => undefined,
+  runWithSessionContext: mocks.runWithSessionContext,
 }));
 
 vi.mock("../src/utils/config-manager.js", () => ({
@@ -152,17 +160,20 @@ vi.mock("../src/utils/logger.js", () => ({
 }));
 
 import { handleXYMessage } from "../src/dispatch/bot.js";
+import { releaseAppVersion } from "../src/utils/app-version.js";
 import {
   bindSessionKey,
   deleteSession,
   getCurrentTaskId,
-  isTurnCanceled,
-  isTurnSuperseded,
-  markTurnInflight,
+  getOrCreateSession,
   listSessions,
   markTurnCanceled,
+  isTurnCanceled,
+  markTurnInflight,
+  isTurnSuperseded,
   registerTask,
 } from "../src/conversation/conversation-manager.js";
+import { isSteerSuppressed, markSteerSuppression } from "../src/utils/steer-suppression.js";
 
 const message = {
   method: "message/stream",
@@ -177,11 +188,12 @@ const message = {
 describe("bot steer fallback sequencing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.extractAppVer.mockReturnValue(undefined);
-    // 默认无上游活跃 run：P1 的就绪等待立即放行，既有顺序断言保持不变。
+    // 默认无上游活跃 run，模型与附件处理走普通文本路径。
     mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue(undefined);
     mocks.extractModelInput.mockReturnValue({ input: ["text"], supportsNativeImages: false, source: "missing" });
     mocks.extractModelName.mockReturnValue(undefined);
+    mocks.extractDeviceType.mockReturnValue("phone");
+    mocks.extractAppVer.mockReturnValue("11.7.10.212");
     mocks.extractFileParts.mockReturnValue([]);
     mocks.downloadFilesFromParts.mockResolvedValue([]);
     mocks.loadNativeImages.mockResolvedValue([]);
@@ -189,13 +201,18 @@ describe("bot steer fallback sequencing", () => {
     mocks.runWithSessionContext.mockImplementation((_ctx, fn) => fn());
     mocks.sendDisplayTaskCardData.mockResolvedValue(undefined);
     mocks.sendStatusUpdate.mockResolvedValue(undefined);
+    mocks.legacySendStatusUpdate.mockResolvedValue(undefined);
     mocks.sendA2AResponse.mockResolvedValue(undefined);
-    mocks.createXYReplyDispatcher.mockReturnValue({
+    mocks.sendTasksCancelResponse.mockResolvedValue(undefined);
+    mocks.abortAgentHarnessRun.mockReturnValue(true);
+    const dispatcher = {
       dispatcher: {},
       replyOptions: {},
       markDispatchIdle: vi.fn(),
       startStatusInterval: vi.fn(),
-    });
+    };
+    mocks.createXYReplyDispatcher.mockReturnValue(dispatcher);
+    mocks.createLegacyReplyDispatcher.mockReturnValue(dispatcher);
     mocks.dispatchReplyFromConfig.mockResolvedValue({ queuedFinal: true });
     registerTask("session-steer", "task-old", "message-old");
     bindSessionKey("agent:main:direct:session-steer", "session-steer", "task-old", "message-old");
@@ -205,6 +222,38 @@ describe("bot steer fallback sequencing", () => {
     for (const session of listSessions()) {
       deleteSession(session.sessionId);
     }
+    releaseAppVersion("task-new");
+    releaseAppVersion("task-old");
+  });
+
+  it.each([
+    { deviceType: "phone", appVer: "11.7.10.212", legacy: false },
+    { deviceType: "phone", appVer: "11.7.10.211", legacy: true },
+    { deviceType: "phone", appVer: undefined, legacy: true },
+    { deviceType: "smartWatch", appVer: "11.7.10.212", legacy: true },
+    { deviceType: "winpc", appVer: "11.7.10.212", legacy: true },
+    { deviceType: undefined, appVer: "11.7.10.212", legacy: true },
+  ])("selects the expected delivery link for $deviceType (appVer=$appVer)", async ({ deviceType, appVer, legacy }) => {
+    deleteSession("session-steer");
+    mocks.extractDeviceType.mockReturnValue(deviceType);
+    mocks.extractAppVer.mockReturnValue(appVer);
+
+    await handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message,
+      accountId: "default",
+    });
+    await getOrCreateSession("session-steer").outboundQueue.whenIdle();
+
+    expect(mocks.createLegacyReplyDispatcher).toHaveBeenCalledTimes(legacy ? 1 : 0);
+    expect(mocks.createXYReplyDispatcher).toHaveBeenCalledTimes(legacy ? 0 : 1);
+    expect(mocks.legacySendStatusUpdate).toHaveBeenCalledTimes(legacy ? 1 : 0);
+    expect(mocks.sendDisplayTaskCardData).toHaveBeenCalledTimes(legacy ? 0 : 1);
+    expect(mocks.runWithSessionContext).toHaveBeenCalledWith(
+      expect.objectContaining({ deviceType, appVer }),
+      expect.any(Function),
+    );
   });
 
   function cancelTask(taskId: string) {
@@ -221,23 +270,24 @@ describe("bot steer fallback sequencing", () => {
 
     await cancelTask("task-old");
 
-    expect(mocks.cancelAck).toHaveBeenCalledOnce();
-    expect(mocks.abortRun).not.toHaveBeenCalled();
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledOnce();
+    expect(mocks.abortAgentHarnessRun).not.toHaveBeenCalled();
     expect(isTurnCanceled("session-steer", "task-new")).toBe(false);
   });
 
   it("blocks a canceled legacy dispatcher's late error and delivers one replacement final", async () => {
     const sessionId = "session-steer";
-    const { createLegacyReplyDispatcher } = await import("../src/legacy/reply-dispatcher.js");
+    const { createLegacyReplyDispatcher } = await vi.importActual<typeof import("../src/legacy/reply-dispatcher.js")>("../src/legacy/reply-dispatcher.js");
+    mocks.createLegacyReplyDispatcher.mockImplementationOnce(createLegacyReplyDispatcher);
     const oldTurn = createLegacyReplyDispatcher({
       cfg: {}, runtime: {}, sessionId, taskId: "task-old", messageId: "message-old", accountId: "default",
     });
     markTurnInflight(sessionId, "task-old");
     mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("old-run");
-    mocks.abortRun.mockReturnValue(false);
+    mocks.abortAgentHarnessRun.mockReturnValue(false);
     await cancelTask("task-old");
-    expect(mocks.cancelAck).toHaveBeenCalledOnce();
-    expect(mocks.abortRun).toHaveBeenCalledWith("old-run");
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledOnce();
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledWith("old-run");
     expect(isTurnCanceled(sessionId, "task-old")).toBe(true);
 
     mocks.extractAppVer.mockReturnValue("11.7.9.300");
@@ -264,6 +314,47 @@ describe("bot steer fallback sequencing", () => {
       ["task-new", "message-new", "MateX7 正常回答", false],
       ["task-new", "message-new", "", true],
     ]);
+  });
+
+  it("cancel after direct steer targets the device task and aborts its original dispatcher", async () => {
+    const sessionId = "session-steer";
+    markTurnInflight(sessionId, "task-old");
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+    await handleXYMessage({ cfg: {}, runtime: {}, message, accountId: "default" });
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("shared-run");
+
+    await cancelTask("task-old");
+    expect(mocks.abortAgentHarnessRun).not.toHaveBeenCalled();
+    await cancelTask("task-new");
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledTimes(1);
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledWith("shared-run");
+    expect(isTurnCanceled(sessionId, "task-old")).toBe(true);
+  });
+
+  it("supersedes the old owner before asynchronous model setup after the 70s fallback", async () => {
+    vi.useFakeTimers();
+    try {
+      markTurnInflight("session-steer", "task-old");
+      mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
+      mocks.extractModelName.mockReturnValue("Auto-Model");
+      let ownerAtModelSetup: boolean | undefined;
+      mocks.updateSessionStoreEntry.mockImplementationOnce(async () => {
+        ownerAtModelSetup = isTurnSuperseded("session-steer", "task-old");
+        return {};
+      });
+      const pending = handleXYMessage({
+        cfg: {}, runtime: { error: mocks.error }, message, accountId: "default",
+        waitForPreviousTurn: () => new Promise<void>(() => {}),
+      });
+      await vi.advanceTimersByTimeAsync(70_000);
+      await pending;
+
+      expect(ownerAtModelSetup).toBe(true);
+      expect(getCurrentTaskId("session-steer")).toBe("task-new");
+      expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("queue rejection waits for the old turn before dispatching unmodified user text", async () => {
@@ -328,85 +419,6 @@ describe("bot steer fallback sequencing", () => {
     }
   });
 
-  it.each([true, false])("keeps native images safe after upstream's 70s wait (SDK active=%s)", async (sdkStillActive) => {
-    vi.useFakeTimers();
-    try {
-      const file = { name: "native.png", mimeType: "image/png", uri: "https://example.test/native.png" };
-      const images = [{ type: "image", data: "native-image", mimeType: "image/png" }];
-      mocks.extractModelInput.mockReturnValue({ input: ["text", "image"], supportsNativeImages: true, source: "request" });
-      mocks.extractModelName.mockReturnValue("Vision_Model");
-      mocks.extractFileParts.mockReturnValue([file]);
-      mocks.downloadFilesFromParts.mockResolvedValue([{ ...file, path: "/tmp/xy_channel/native.png" }]);
-      mocks.loadNativeImages.mockResolvedValue(images);
-      mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue(sdkStillActive ? "old-sdk-run" : undefined);
-      const onTurnAdmitted = vi.fn();
-      const pending = handleXYMessage({
-        cfg: { messages: { queue: { mode: "steer" } } }, runtime: { error: mocks.error },
-        message, accountId: "default", onTurnAdmitted,
-        waitForPreviousTurn: () => new Promise<void>(() => {}),
-      });
-
-      await vi.advanceTimersByTimeAsync(69_999);
-      expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
-      expect(mocks.updateSessionStoreEntry).not.toHaveBeenCalled();
-      expect(getCurrentTaskId("session-steer")).toBe("task-old");
-      await vi.advanceTimersByTimeAsync(1);
-      expect(mocks.error).toHaveBeenCalledWith(
-        "[BOT-STEER] Previous turn did not settle within 70000ms; proceeding with fallback dispatch",
-      );
-      expect(mocks.tryDirectSteer).not.toHaveBeenCalled();
-
-      if (sdkStillActive) {
-        await vi.advanceTimersByTimeAsync(29_999);
-        expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
-        expect(mocks.updateSessionStoreEntry).not.toHaveBeenCalled();
-        expect(onTurnAdmitted).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(1);
-        await pending;
-        expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
-          final: true, text: expect.stringContaining("暂未执行"),
-        }));
-        expect(getCurrentTaskId("session-steer")).toBe("task-old");
-      } else {
-        await pending;
-        expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
-        expect(mocks.dispatchReplyFromConfig.mock.calls[0][0].replyOptions.images).toEqual(images);
-        expect(mocks.dispatchReplyFromConfig.mock.calls[0][0].cfg.messages.queue.mode).toBe("followup");
-        expect(onTurnAdmitted).toHaveBeenCalledTimes(1);
-        expect(getCurrentTaskId("session-steer")).toBe("task-new");
-      }
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
-  });
-
-  it("supersedes the old owner before asynchronous model setup after the 70s fallback", async () => {
-    vi.useFakeTimers();
-    try {
-      markTurnInflight("session-steer", "task-old");
-      mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
-      mocks.extractModelName.mockReturnValue("Auto-Model");
-      let ownerAtModelSetup: boolean | undefined;
-      mocks.updateSessionStoreEntry.mockImplementationOnce(async () => {
-        ownerAtModelSetup = isTurnSuperseded("session-steer", "task-old");
-        return {};
-      });
-      const pending = handleXYMessage({
-        cfg: {}, runtime: { error: mocks.error }, message, accountId: "default",
-        waitForPreviousTurn: () => new Promise<void>(() => {}),
-      });
-      await vi.advanceTimersByTimeAsync(70_000);
-      await pending;
-
-      expect(ownerAtModelSetup).toBe(true);
-      expect(getCurrentTaskId("session-steer")).toBe("task-new");
-      expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("direct success closes the previous device task without a replacement dispatch", async () => {
     mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
     const waitForPreviousTurn = vi.fn();
@@ -435,6 +447,61 @@ describe("bot steer fallback sequencing", () => {
     expect(getCurrentTaskId("session-steer")).toBe("task-new");
   });
 
+  it("direct success sends the working task card as the first frame for the steered turn", async () => {
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+
+    await handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message,
+      accountId: "default",
+    });
+    await getOrCreateSession("session-steer").outboundQueue.whenIdle();
+
+    // 起始卡（任务正在处理中）以第 N+1 轮身份下发
+    expect(mocks.sendDisplayTaskCardData).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: "session-steer",
+      taskId: "task-new",
+      messageId: "message-new",
+      index: 1,
+      stepName: "任务正在处理中",
+      isFinal: false,
+    }));
+    // 顺序：第 N 轮 final 帧 → N+1 起始卡；且起始卡之前没有任何
+    // 挂 N+1 taskId 的 A2A 文本消息
+    const finalCallOrder = mocks.sendA2AResponse.mock.invocationCallOrder[0];
+    const cardCallOrder = mocks.sendDisplayTaskCardData.mock.invocationCallOrder[0];
+    expect(finalCallOrder).toBeLessThan(cardCallOrder);
+    expect(
+      mocks.sendA2AResponse.mock.calls.filter(([params]) => params.taskId === "task-new"),
+    ).toHaveLength(0);
+  });
+
+  it.each(["11.7.10.212", "11.7.9.300"])("orders the new start before streamed text while the previous close is pending (%s)", async (version) => {
+    mocks.extractAppVer.mockReturnValue(version);
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+    let finishClose!: () => void;
+    const closePending = new Promise<void>((resolve) => { finishClose = resolve; });
+    let notifyClosing!: () => void;
+    const closing = new Promise<void>((resolve) => { notifyClosing = resolve; });
+    mocks.sendA2AResponse.mockImplementationOnce(() => {
+      notifyClosing();
+      return closePending;
+    });
+    const pending = handleXYMessage({ cfg: {}, runtime: {}, message, accountId: "default" });
+    await closing;
+    const queue = getOrCreateSession("session-steer").outboundQueue;
+    const sendText = vi.fn().mockResolvedValue(undefined);
+    queue.enqueue({ taskId: "task-new", label: "partial", send: sendText });
+    finishClose();
+    await pending;
+    await queue.whenIdle();
+
+    const start = version === "11.7.10.212" ? mocks.sendDisplayTaskCardData : mocks.legacySendStatusUpdate;
+    expect(start).toHaveBeenCalledOnce();
+    expect(sendText).toHaveBeenCalledOnce();
+    expect(start.mock.invocationCallOrder[0]).toBeLessThan(sendText.mock.invocationCallOrder[0]);
+  });
 
   it("native image steer keeps real images and source metadata in a complete new turn", async () => {
     const capabilities = { input: ["text", "image"], supportsNativeImages: true, source: "request" };
@@ -502,14 +569,19 @@ describe("bot steer fallback sequencing", () => {
     mocks.downloadFilesFromParts.mockResolvedValue([]);
 
     const onTurnAdmitted = vi.fn();
+    markSteerSuppression("session-steer");
     await handleXYMessage({ cfg: {}, runtime: { error: mocks.error }, message, accountId: "default", onTurnAdmitted });
 
     expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
     expect(mocks.tryDirectSteer).not.toHaveBeenCalled();
-    expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
-      final: true, errorCode: 99921111, text: expect.stringContaining("图片下载失败"),
-    }));
+    expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
+    expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
+    expect(mocks.sendA2AResponse).toHaveBeenCalledWith({
+      config: expect.any(Object), sessionId: "session-steer", taskId: "task-new", messageId: "message-new",
+      append: false, final: true, text: expect.stringContaining("图片下载失败"),
+    });
     expect(getCurrentTaskId("session-steer")).toBe("task-old");
+    expect(isSteerSuppressed("session-steer")).toBe(true);
     expect(mocks.updateSessionStoreEntry).not.toHaveBeenCalled();
     expect(onTurnAdmitted).not.toHaveBeenCalled();
   });
@@ -564,31 +636,6 @@ describe("bot steer fallback sequencing", () => {
     }
   });
 
-  it("retains upstream's three-second text fallback for legacy requests carrying modelName", async () => {
-    vi.useFakeTimers();
-    try {
-      mocks.extractModelName.mockReturnValue("Legacy_Model");
-      mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
-      mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("old-sdk-run");
-      const originalCfg = { messages: { queue: { mode: "steer" } } } as any;
-      const pending = handleXYMessage({
-        cfg: originalCfg, runtime: { error: mocks.error }, message,
-        accountId: "default", waitForPreviousTurn: async () => {},
-      });
-      await vi.advanceTimersByTimeAsync(2_900);
-      expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(200);
-      await pending;
-      expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
-      expect(mocks.dispatchReplyFromConfig.mock.calls[0][0].cfg).toBe(originalCfg);
-      expect(mocks.updateSessionStoreEntry).toHaveBeenCalledTimes(1);
-      expect(mocks.sendA2AResponse).not.toHaveBeenCalled();
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
-  });
-
   it.each(["canceled-old-task", "cleared-task-chain"])("strict SDK timeout rejects a new turn with %s", async (state) => {
     vi.useFakeTimers();
     try {
@@ -610,9 +657,12 @@ describe("bot steer fallback sequencing", () => {
       expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
       expect(mocks.updateSessionStoreEntry).not.toHaveBeenCalled();
       expect(onTurnAdmitted).not.toHaveBeenCalled();
-      expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
-        final: true, errorCode: 99921111, text: expect.stringContaining("暂未执行"),
-      }));
+      expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
+      expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
+      expect(mocks.sendA2AResponse).toHaveBeenCalledWith({
+        config: expect.any(Object), sessionId: "session-steer", taskId: "task-new", messageId: "message-new",
+        append: false, final: true, text: "当前能力繁忙，请稍后重试",
+      });
       expect(getCurrentTaskId("session-steer")).toBe(state === "cleared-task-chain" ? null : "task-old");
     } finally {
       vi.clearAllTimers();
@@ -633,97 +683,55 @@ describe("bot steer fallback sequencing", () => {
     expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
     expect(mocks.updateSessionStoreEntry).not.toHaveBeenCalled();
     expect(onTurnAdmitted).not.toHaveBeenCalled();
-    expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
-      final: true, text: expect.stringContaining("无法确认会话状态"),
-    }));
+    expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
+    expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
+    expect(mocks.sendA2AResponse).toHaveBeenCalledWith({
+      config: expect.any(Object), sessionId: "session-steer", taskId: "task-new", messageId: "message-new",
+      append: false, final: true, text: "当前能力繁忙，请稍后重试",
+    });
     expect(getCurrentTaskId("session-steer")).toBe("task-old");
   });
 
-  // P1：steer 直注失败重分发前的就绪等待，避免新 turn 撞上活跃 run 被排成 followup。
-  it("holds the re-dispatch while the upstream run is still active, then proceeds", async () => {
-    mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
-    let active: string | undefined = "run-active";
-    mocks.resolveActiveEmbeddedRunSessionId.mockImplementation(() => active);
-    const order: string[] = [];
-    mocks.dispatchReplyFromConfig.mockImplementation(async () => {
-      order.push("dispatch");
-      return { queuedFinal: true };
-    });
-
-    const pending = handleXYMessage({
-      cfg: {},
-      runtime: { error: mocks.error },
-      message,
-      accountId: "default",
-      waitForPreviousTurn: async () => {
-        order.push("wait-old-turn");
-      },
-    });
-
-    // 超过两个 100ms 轮询窗口，上游仍活跃 → 不能提前重分发。
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(order).toEqual(["wait-old-turn"]);
-
-    active = undefined;
-    await pending;
-    expect(order).toEqual(["wait-old-turn", "dispatch"]);
-    expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
-  });
-
-  it("skips the readiness wait entirely for a canceled turn", async () => {
-    mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
-    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("run-active");
-    markTurnCanceled("session-steer", "task-old");
-    const order: string[] = [];
-    mocks.dispatchReplyFromConfig.mockImplementation(async () => {
-      order.push("dispatch");
-      return { queuedFinal: true };
-    });
+  it("aborts an active run only when the cancel taskId matches the current task", async () => {
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("run-old");
 
     await handleXYMessage({
       cfg: {},
       runtime: { error: mocks.error },
-      message,
+      message: {
+        method: "tasks/cancel",
+        id: "cancel-old",
+        params: { sessionId: "session-steer", id: "task-old" },
+      } as any,
       accountId: "default",
-      waitForPreviousTurn: async () => {
-        order.push("wait-old-turn");
-      },
     });
 
-    expect(order).toEqual(["wait-old-turn", "dispatch"]);
-    // cancel 守卫在查询上游之前就放行，不会卡到 3s 超时。
+    expect(mocks.resolveActiveEmbeddedRunSessionId).toHaveBeenCalledWith("agent:main:direct:session-steer");
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledWith("run-old");
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-old",
+      messageId: "cancel-old",
+    }));
+  });
+
+  it("does not abort the active run for a different taskId", async () => {
+    await handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message: {
+        method: "tasks/cancel",
+        id: "cancel-other",
+        params: { sessionId: "session-steer", id: "task-other" },
+      } as any,
+      accountId: "default",
+    });
+
     expect(mocks.resolveActiveEmbeddedRunSessionId).not.toHaveBeenCalled();
+    expect(mocks.abortAgentHarnessRun).not.toHaveBeenCalled();
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-other",
+      messageId: "cancel-other",
+    }));
   });
 
-  it("times out after 3s and dispatches exactly once, without retry", async () => {
-    vi.useFakeTimers();
-    try {
-      mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
-      mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("run-still-active");
-      const order: string[] = [];
-      mocks.dispatchReplyFromConfig.mockImplementation(async () => {
-        order.push("dispatch");
-        return { queuedFinal: true };
-      });
-
-      const pending = handleXYMessage({
-        cfg: {},
-        runtime: { error: mocks.error },
-        message,
-        accountId: "default",
-        waitForPreviousTurn: async () => {
-          order.push("wait-old-turn");
-        },
-      });
-
-      await vi.advanceTimersByTimeAsync(3_100);
-      await pending;
-
-      expect(order).toEqual(["wait-old-turn", "dispatch"]);
-      expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
-  });
 });

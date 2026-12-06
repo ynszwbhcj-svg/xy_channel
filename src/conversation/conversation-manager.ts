@@ -15,6 +15,7 @@ import { logger } from "../utils/logger.js";
 import { releaseStreamingTextId, releaseLastSentStreamingTextId, rotateStreamingTextId, peekStreamingTextId, getOrCreateStreamingTextId } from "../utils/streaming-text-id.js";
 import { releaseStatusCardSeq, getCurrentStatusCardSeq, nextStatusCardSeq, advanceStatusCardSeqForSegment, claimStatusCardSeqForBodyRound } from "../utils/status-card-seq.js";
 import { markReasoningBlockClosed, peekClosedReasoningSlots, openBodyRound, takeOpenBodyRoundCardIndex, releaseBodyRoundCards, noteReasoningBlockClosedForToolCarry } from "../utils/body-round-cards.js";
+import { isSteerSuppressed, releaseSteerSuppression } from "../utils/steer-suppression.js";
 import { releaseAppVersion, isLegacyAppVersion } from "../utils/app-version.js";
 import { clearBodyTextState, isBodyTextSent } from "../utils/body-text-state.js";
 import {
@@ -24,6 +25,9 @@ import {
   peekReasoningSegmentText,
   peekReasoningSegmentSeq,
   releaseReasoningSegment,
+  markCurrentIdThinkingSegment,
+  markCurrentIdBodySegment,
+  isCurrentIdThinkingSegment,
 } from "../utils/reasoning-segment.js";
 import { sendStatusUpdate, sendA2AResponse, sendDisplayTaskCardData, sendExecuteStatusCard, sendReasoningTextUpdate, sendReference, sendFileArtifacts } from "../formatter.js";
 import { drainPendingReferences, releasePendingReferences } from "../utils/pending-references.js";
@@ -139,6 +143,7 @@ export function completeTask(sessionId: string, expectedTaskId?: string): void {
   if (!session) return;
 
   if (!expectedTaskId) {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId`);
     for (const entry of session.tasks) {
       releaseStreamingTextId(entry.taskId);
@@ -169,6 +174,7 @@ export function completeTask(sessionId: string, expectedTaskId?: string): void {
   if (nextTasks.length > 0) {
     logger.log(`[TASK_MANAGER] Removed taskId ${expectedTaskId}, restored current taskId ${nextTasks[nextTasks.length - 1].taskId}`);
   } else {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId (last task ${expectedTaskId})`);
   }
 }
@@ -242,7 +248,7 @@ export async function rotateStreamingTextSegment(params: {
   // 显式 pin false —— 思考未结束、仅是分段边界（端侧按 lastChunk 闭合段，
   // 该字段无实际作用）。闭环依赖 whenIdle：收尾帧与在途思考帧的 drain 先
   // 于轮换，drain 时 lazy 读 id 的帧也仍以旧 id 发出。
-  if (session && isReasoningSegmentOpen(taskId)) {
+  if (session && isReasoningSegmentOpen(taskId) && !isSteerSuppressed(sessionId)) {
     // 攒入已闭合思考块的 taskUniqIndexId（与 onReasoningEnd 同理）——下一轮
     // 正文 open 卡（text=生成回复）的 thinkIndex 携带，端侧据此折叠思考块。
     // 同步标记（而非等收尾帧 drain），保证不受出站队列时序影响。
@@ -290,6 +296,10 @@ export async function rotateStreamingTextSegment(params: {
         }),
     });
     await session.outboundQueue.whenIdle();
+  } else if (session && isReasoningSegmentOpen(taskId)) {
+    // steer 抑制窗口：只闭合分段状态，收尾帧与 thinkIndex 记账跳过（端侧没有
+    // 该思考块在第 N+1 轮的在役帧，不应引用其槽位）
+    closeReasoningSegment(taskId);
   }
 
   // 思考段基线切分：无论本次是否发出思考收尾帧，id 即将轮换 —— 新 id 的
@@ -297,6 +307,9 @@ export async function rotateStreamingTextSegment(params: {
   cutReasoningSegment(taskId);
 
   const newId = rotateStreamingTextId(taskId);
+  // 段类型 latch：工具边界后的新段默认为正文段/未知段（后续思考帧 pin 时
+  // 会重新置位为思考段，见 reply-dispatcher.onReasoningStream）
+  markCurrentIdBodySegment(taskId);
   // taskUniqIndexId 与 streamingTextId 同步切换：分段轮换同时推进展示槽位
   // 序号到当前值 +1（旧段的收尾帧已在上方 drain 完毕、以旧序号发出），
   // 保证相邻文本段（尤其最后一轮思考与正文）序号不同（见 utils/status-card-seq）。
@@ -310,17 +323,21 @@ export async function rotateStreamingTextSegment(params: {
 
 /**
  * 思考→正文类型切换（高版本链路）：正文段首帧产生前调用（reply-dispatcher
- * 的 onPartialReply 流式路径 / deliver 非流式回退路径）。思考与正文不共用
- * streamingTextId —— 当前 id 段携带过思考内容时，正文首帧起轮换为新 id：
+ * 的 onPartialReply 流式路径 / deliver 非流式回退路径），以及正文→思考
+ * 切换之后正文恢复时再次调用（交错思考后回到正文 —— 由段类型 latch 判定
+ * 当前 id 段为思考段，不再依赖「装配器有内容/正文首帧已发出」的一次性
+ * 门控）。思考与正文不共用 streamingTextId —— 当前 id 段为思考段时，
+ * 正文首帧起轮换为新 id：
  *   1. 先等出站队列排空 —— 在途思考帧（id 入队时已 pin）与 lazy 读 id 的
  *      status-update 旁路帧均以旧 id 落定；
  *   2. 思考流块仍未闭合（SDK 未发 thinking_end 的防御路径）时，先补一帧
  *      status-update（"已完成深度思考"，pin 思考段 id），再以旧 id 补发
  *      该段完整文本（lastChunk=true）并再次等排空；
- *   3. 轮换 streamingTextId —— 正文帧自首帧起使用新 id。
- * 不轮换的情形（返回在役 id）：当前段无思考内容（纯正文段，id 已是新起点）、
- * 正文内容已出现（调用点应在新段首帧之前；重复调用幂等）、低版本链路
- * （无分段能力，整轮 turn 单 id）。
+ *   3. 轮换 streamingTextId —— 正文帧自首帧起使用新 id（段类型 latch 复位
+ *      为正文段）。
+ * 不轮换的情形（返回在役 id）：当前 id 段不是思考段（纯正文段，id 已是
+ * 新起点；重复调用幂等）、无思考内容、低版本链路（无分段能力，整轮 turn
+ * 单 id）。
  * 与 rotateStreamingTextSegment 的分工：工具边界无条件拆分文本段（每个
  * 独立思考文本段都是独立的 streamingTextId）；思考→正文的类型切换点在
  * 正文首帧产生处，由本函数收口。
@@ -335,8 +352,19 @@ export async function rotateStreamingTextForBodyStart(params: {
   const session = sessions.get(sessionId);
   const assembler = session?.assembler;
 
+  // 不轮换的情形（返回在役 id）：
+  // - 低版本链路（无分段能力，整轮 turn 单 id）；
+  // - 当前 id 段不是思考段（纯正文段/未知段 —— 含首次切换后正文续流；
+  //   此前以「装配器有内容/正文首帧已发出」做一次性门控，会挡住正文→
+  //   思考切换后恢复正文的再轮换，故改用段类型 latch 判定段归属）；
+  // - 正文已在当前（思考）id 段上开始（装配器有内容/正文首帧已发出）——
+  //   漏轮换的兜底：此时再轮换会让正文在新 id 下重复下发，保持原 id；
+  //   正常路径不会进入此状态（正文→思考切换已 cutSegment + 复位正文标记，
+  //   恢复正文时这两个条件为 false，切换照常进行）；
+  // - 无思考内容。
   if (
     isLegacyAppVersion(taskId) ||
+    !isCurrentIdThinkingSegment(taskId) ||
     assembler?.hasContent() ||
     isBodyTextSent(taskId) ||
     (!isReasoningSegmentOpen(taskId) && peekReasoningSegmentText(taskId).length === 0)
@@ -398,12 +426,103 @@ export async function rotateStreamingTextForBodyStart(params: {
   }
 
   const newId = rotateStreamingTextId(taskId);
+  // 段类型 latch：新 id 为正文段（思考→正文切换完成）
+  markCurrentIdBodySegment(taskId);
   // taskUniqIndexId 与 streamingTextId 同步切换：正文段使用新的展示槽位
   // 序号（当前值 +1），保证最后一轮思考与正文的 taskUniqIndexId 不同
   // （见 utils/status-card-seq）。
   advanceStatusCardSeqForSegment(taskId);
   logger.withContext(sessionId, taskId).log(
     `[SEGMENT] reasoning→body switch, rotated streamingTextId=${newId}`,
+  );
+  return newId;
+}
+
+/**
+ * 正文→思考类型切换（高版本链路）：reply-dispatcher.onReasoningStream 在
+ * 思考帧 pin 之前调用。思考与正文不共用 streamingTextId —— 正文开始之后
+ * 才到达的思考帧（SDK message_end 兜底全量补发 / provider 迟到的第二个
+ * 思考块）此前会 pin 到正文 id 上，导致思考与正文共用 streamingTextId；
+ * 当前 id 段为正文段（已发出/在队正文帧）时，新思考块首帧起轮换：
+ *   1. 正文旧段收尾：装配器有内容时，以当前（旧）id 经出站队列补发一帧
+ *      旧段完整全文本（lastChunk=true）并等排空 —— 旧正文段完整闭合；
+ *   2. 装配器带基线切分（cutSegment(true)）—— SDK 快照在同一模型调用内
+ *      跨切换续流仍含切换前文本，后续正文帧（正文恢复轮换之后）只携带
+ *      剥离基线后的增量，不与旧 id 段重复叠加；
+ *   3. 思考段基线切分（cutReasoningSegment）—— 新 id 的思考帧只携带
+ *      剥离基线后的增量段（如 message_end 兜底全量快照只下发新增部分）；
+ *   4. 轮换 streamingTextId（段类型 latch 置位为思考段，同步置位先于一切
+ *      await —— 并发的下一帧思考回调据此跳过重复切换）。
+ * 不切换的情形（返回 null）：当前 id 段已是思考段（思考续流/重复调用
+ * 幂等）、当前 id 尚无正文内容（正文未开始，思考帧直接 pin 当前 id 即
+ * 可）、低版本链路（无分段能力，整轮 turn 单 id）。
+ * 正文恢复由 rotateStreamingTextForBodyStart 收口（段类型 latch 为思考段
+ * 时再次轮换，正文段获得自己的新 id）。
+ */
+export async function rotateStreamingTextForReasoningStart(params: {
+  config: XYChannelConfig;
+  sessionId: string;
+  taskId: string;
+  messageId: string;
+}): Promise<string | null> {
+  const { config, sessionId, taskId, messageId } = params;
+  const session = sessions.get(sessionId);
+  const assembler = session?.assembler;
+
+  if (
+    isLegacyAppVersion(taskId) ||
+    isCurrentIdThinkingSegment(taskId) ||
+    (!isBodyTextSent(taskId) && !assembler?.hasContent())
+  ) {
+    return null;
+  }
+
+  // 同步置位（一切 await 之前）：SDK fire-and-forget 并发的下一帧思考回调
+  // 据此跳过重复切换，帧 pin 到轮换后的同一新 id
+  markCurrentIdThinkingSegment(taskId);
+
+  // 正文旧段收尾帧：lastChunk=true 标识旧 id 的正文流块已结束。协议关键
+  // 帧，不设 coalesceKey —— 若被后方同 key 全量帧合并丢弃，端侧将永远收
+  // 不到旧块的结束标记（与 rotateStreamingTextSegment 的正文收尾同理）。
+  // id 由 drain 时 lazy 读出在役 id 保证 pin 旧 id —— 轮换在 drain 之后。
+  if (session && assembler?.hasContent()) {
+    const bodySegmentText = assembler.getFullText();
+    session.outboundQueue.enqueue({
+      taskId,
+      label: "body-switch-flush",
+      send: () =>
+        sendA2AResponse({
+          config,
+          sessionId,
+          taskId,
+          messageId,
+          text: bodySegmentText,
+          append: false,
+          final: false,
+          lastChunk: true,
+        }),
+    });
+    await session.outboundQueue.whenIdle();
+  } else if (session) {
+    // 在途正文帧（正文首帧在队未发出）以旧 id 落定后再轮换
+    await session.outboundQueue.whenIdle();
+  }
+
+  // 装配器带基线切分：后续正文帧只携带增量（剥离切换前快照前缀）
+  assembler?.cutSegment(true);
+  // 思考段基线切分：新 id 的思考帧不得携带切换前文本（兜底全量快照
+  // 剥离后只剩新增部分）
+  cutReasoningSegment(taskId);
+
+  const newId = rotateStreamingTextId(taskId);
+  // taskUniqIndexId 与 streamingTextId 同步切换：新思考段使用新的展示
+  // 槽位序号（当前值 +1），保证相邻正文段与思考段序号不同
+  advanceStatusCardSeqForSegment(taskId);
+  // 新文本段 = 思考段：复位"正文首帧已发出"标记，正文恢复时重新允许
+  // 工具 command 先于正文下发（见 utils/body-text-state.ts）
+  clearBodyTextState(taskId);
+  logger.withContext(sessionId, taskId).log(
+    `[SEGMENT] body→reasoning switch, rotated streamingTextId=${newId}`,
   );
   return newId;
 }
@@ -735,6 +854,9 @@ export function markSubagentSpawned(sessionKey: string): number {
       parentSettled: false,
       finalizationClaimed: false,
       finalDeliveryStarted: false,
+      // subagent 文本流专用 id：start 帧/过程帧/合并终帧复用（高版本链路）
+      streamingTextId: randomUUID(),
+      startFrameSent: false,
     };
     states.push(state);
   }
@@ -742,10 +864,53 @@ export function markSubagentSpawned(sessionKey: string): number {
   state.expectedCompletions = Math.max(1, state.expectedCompletions + 1);
   session.subagentWaits = states;
 
+  // subagent 进程已启动：下发 start 帧建立文本流（高版本链路）—— 后续捕获
+  // 的完成文本帧与合并终帧复用同一 streamingTextId，不允许 subagent 场景
+  // 只发一个 final。fire-and-forget，失败仅记日志（过程帧/终帧仍 pin 同 id）。
+  maybeSendSubagentStartFrame(state);
+
   logger.withContext(sessionId, taskId).log(
     `[SUBAGENT-WAIT] Subagent spawned, expected=${state.expectedCompletions}`,
   );
   return state.expectedCompletions;
+}
+
+/**
+ * subagent 文本流 start 帧（高版本链路）：subagent 进程启动（spawn）时下发
+ * 一帧空文本 artifact-update，pin 等待态专用 streamingTextId —— 建立文本流，
+ * 后续捕获的完成文本帧与合并终帧复用同一 id。start 帧走会话出站队列保序；
+ * 低版本链路 / config 缺失 / 已下发过为 no-op。
+ */
+function maybeSendSubagentStartFrame(state: SubagentWaitState): void {
+  if (state.startFrameSent || !state.streamingTextId) return;
+  if (isLegacyAppVersion(state.taskId)) return;
+  const config = getCachedXYConfig() as XYChannelConfig | null;
+  if (!config) return;
+  const session = sessions.get(state.sessionId);
+  if (!session) return;
+  state.startFrameSent = true;
+  // 帧身份跟随任务链末尾（与 deliverSubagentFinalResult 的 effective 身份一致）
+  const effectiveTaskId = getCurrentTaskId(state.sessionId) ?? state.taskId;
+  const effectiveMessageId = getCurrentMessageId(state.sessionId) ?? state.messageId;
+  session.outboundQueue.enqueue({
+    taskId: effectiveTaskId,
+    label: "subagent-start",
+    send: () =>
+      sendA2AResponse({
+        config,
+        sessionId: state.sessionId,
+        taskId: effectiveTaskId,
+        messageId: effectiveMessageId,
+        text: "",
+        append: false,
+        final: false,
+        lastChunk: false,
+        streamingTextId: state.streamingTextId,
+      }),
+  });
+  logger.withContext(state.sessionId, state.taskId).log(
+    `[SUBAGENT-WAIT] Start frame enqueued, streamingTextId=${state.streamingTextId}`,
+  );
 }
 
 /**
@@ -803,12 +968,15 @@ export function markParentSettled(sessionId: string, taskId: string): SubagentWa
 
 /**
  * 存储从 xyOutbound.sendText 捕获的完成文本。不递增交付计数。
+ * 返回累计后的全文本（completionTexts.join("\n\n")）—— subagent 文本流
+ * 过程帧据此以 append:false 累计下发；无等待态或空文本返回 null。
  */
-export function addCompletionText(sessionId: string, taskId: string, text: string): void {
+export function addCompletionText(sessionId: string, taskId: string, text: string): string | null {
   const states = getStatesArray(sessionId);
   const state = states.find((s) => s.taskId === taskId);
-  if (!state || !text.trim()) return;
+  if (!state || !text.trim()) return null;
   state.completionTexts.push(text.trim());
+  return state.completionTexts.join("\n\n");
 }
 
 export function getWaitState(sessionId: string, taskId?: string): SubagentWaitState | null {
@@ -932,11 +1100,22 @@ export async function deliverSubagentFinalResult(params: {
       append: false,
       final: true,
       lastChunk: true,
+      // subagent 文本流 start 帧已下发时，合并终帧复用同一 streamingTextId
+      // 收尾（高版本链路，不允许只发一个 final）
+      streamingTextId: state.streamingTextId,
     });
   // 引用来源帧：工具攒批的引用在合并终帧之前下发；streamingTextId 由
   // sendReference 取 last-sent（与随后合并终帧同属一个正文段，id 一致）。
   // 与 reply-dispatcher 正常终态序列的落点一致。
-  const pendingReferences = drainPendingReferences(effectiveTaskId);
+  // drain 覆盖等待态/effective/任务链全部 taskId：subagent 工具经 ALS 富化
+  // 解析的 taskId 与交付时链尾可能不同（steer），避免攒批的文件/引用漏发
+  // 或残留到 completeTask 才被释放。
+  const drainTaskIds = Array.from(new Set<string>([
+    state.taskId,
+    effectiveTaskId,
+    ...(session?.tasks.map((entry) => entry.taskId) ?? []),
+  ]));
+  const pendingReferences = drainTaskIds.flatMap((id) => drainPendingReferences(id));
   const sendPendingReferences = () =>
     sendReference({
       config,
@@ -946,8 +1125,9 @@ export async function deliverSubagentFinalResult(params: {
       references: pendingReferences,
     });
   // 文件帧：工具攒批的文件统一在引用帧之前下发（协议时序要求），
-  // 与 reply-dispatcher 终态序列的落点一致。
-  const pendingFiles = drainPendingFiles(effectiveTaskId);
+  // 与 reply-dispatcher 终态序列的落点一致。drain 键同上覆盖全链 taskId
+  // （含 sendMedia 在 subagent 等待期间的延迟攒批，保证图片也在 final 之前）。
+  const pendingFiles = drainTaskIds.flatMap((id) => drainPendingFiles(id));
   const sendPendingFiles = () =>
     sendFileArtifacts({
       config,
