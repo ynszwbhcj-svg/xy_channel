@@ -1,7 +1,8 @@
 // 老下发链路判定注册表。
 //
-// 仅 phone 且 app_ver 不低于 LEGACY_APP_VERSION（11.7.10.212）时走新链路；
-// 非 phone（含缺少 device_type）及缺少 app_ver 的 phone 均走老链路，出站帧 isNew=false。
+// 仅 phone/pad 且 app_ver 不低于 LEGACY_APP_VERSION（11.7.10.212）时走新链路；
+// 非 phone/pad（含缺少 device_type）及缺少 app_ver 的 phone/pad 均走老链路，
+// 出站帧 isNew=false。
 //   - 按 taskId 记录：消息入口（bot.ts）抽取 app_ver/device_type 时标记；
 //   - turn 结束（final 帧发出）或会话销毁时释放。
 //
@@ -25,13 +26,13 @@ export function isBelowLegacyAppVersion(appVer: string): boolean {
   return false;
 }
 
-/** 消息入口标记本 taskId 的下发链路：仅高版本 phone 走新链路。 */
+/** 消息入口标记本 taskId 的下发链路：仅高版本 phone/pad 走新链路。 */
 export function markAppVersion(
   taskId: string,
   appVer: string | null | undefined,
   deviceType?: string,
 ): void {
-  if (deviceType !== "phone" || !appVer) {
+  if ((deviceType !== "phone" && deviceType !== "pad") || !appVer) {
     legacyAppVersionByTask.set(taskId, true);
     return;
   }
