@@ -52,6 +52,8 @@ vi.mock("../src/runtime.js", () => ({
         }),
       },
       reply: {
+        createReplyDispatcherWithTyping: (options) => ({ dispatcher: options, replyOptions: {}, markDispatchIdle: vi.fn() }),
+        resolveHumanDelayConfig: () => undefined,
         resolveEnvelopeFormatOptions: () => ({}),
         formatAgentEnvelope: ({ body }) => body,
         finalizeInboundContext: (ctx) => ctx,
@@ -72,6 +74,9 @@ vi.mock("../src/legacy/reply-dispatcher.js", () => ({
 
 vi.mock("../src/legacy/formatter.js", () => ({
   sendStatusUpdate: mocks.legacySendStatusUpdate,
+  sendA2AResponse: mocks.sendA2AResponse,
+  sendReasoningTextUpdate: vi.fn(),
+  sendCommand: vi.fn(),
 }));
 
 vi.mock("../src/parser.js", () => ({
@@ -124,6 +129,7 @@ vi.mock("../src/self-evolution-keyword.js", () => ({
 }));
 
 vi.mock("../src/tools/session-manager.js", () => ({
+  getCurrentSessionContext: () => undefined,
   runWithSessionContext: mocks.runWithSessionContext,
 }));
 
@@ -162,6 +168,9 @@ import {
   getOrCreateSession,
   listSessions,
   markTurnCanceled,
+  isTurnCanceled,
+  markTurnInflight,
+  isTurnSuperseded,
   registerTask,
 } from "../src/conversation/conversation-manager.js";
 import { isSteerSuppressed, markSteerSuppression } from "../src/utils/steer-suppression.js";
@@ -245,6 +254,107 @@ describe("bot steer fallback sequencing", () => {
       expect.objectContaining({ deviceType, appVer }),
       expect.any(Function),
     );
+  });
+
+  function cancelTask(taskId: string) {
+    return handleXYMessage({
+      cfg: {}, runtime: { error: mocks.error }, accountId: "default",
+      message: { method: "tasks/cancel", id: "cancel-request", params: { sessionId: "session-steer", id: taskId } } as any,
+    });
+  }
+
+  it("ignores a late cancel addressed to the previous device task", async () => {
+    markTurnInflight("session-steer", "task-new");
+    registerTask("session-steer", "task-new", "message-new");
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("new-run");
+
+    await cancelTask("task-old");
+
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledOnce();
+    expect(mocks.abortAgentHarnessRun).not.toHaveBeenCalled();
+    expect(isTurnCanceled("session-steer", "task-new")).toBe(false);
+  });
+
+  it("blocks a canceled legacy dispatcher's late error and delivers one replacement final", async () => {
+    const sessionId = "session-steer";
+    const { createLegacyReplyDispatcher } = await vi.importActual<typeof import("../src/legacy/reply-dispatcher.js")>("../src/legacy/reply-dispatcher.js");
+    mocks.createLegacyReplyDispatcher.mockImplementationOnce(createLegacyReplyDispatcher);
+    const oldTurn = createLegacyReplyDispatcher({
+      cfg: {}, runtime: {}, sessionId, taskId: "task-old", messageId: "message-old", accountId: "default",
+    });
+    markTurnInflight(sessionId, "task-old");
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("old-run");
+    mocks.abortAgentHarnessRun.mockReturnValue(false);
+    await cancelTask("task-old");
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledOnce();
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledWith("old-run");
+    expect(isTurnCanceled(sessionId, "task-old")).toBe(true);
+
+    mocks.extractAppVer.mockReturnValue("11.7.9.300");
+    mocks.extractModelName.mockReturnValue("Auto-Model");
+    mocks.updateSessionStoreEntry.mockImplementationOnce(async () => {
+      // The replacement identity has been published, but its dispatcher is still initializing.
+      await oldTurn.dispatcher.deliver({ text: "LLM request failed.", isError: true }, { kind: "final" });
+      await oldTurn.dispatcher.onIdle();
+      return {};
+    });
+    mocks.dispatchReplyFromConfig.mockImplementationOnce(async ({ dispatcher, cfg }) => {
+      expect(cfg.messages.queue.byChannel["xiaoyi-channel"]).toBe("followup");
+      await dispatcher.deliver({ text: "MateX7 正常回答" }, { kind: "final" });
+      await dispatcher.onIdle();
+      return { queuedFinal: true };
+    });
+    await handleXYMessage({
+      cfg: {}, runtime: { error: mocks.error }, accountId: "default", message,
+      waitForPreviousTurn: async () => {},
+    });
+
+    expect(mocks.tryDirectSteer).not.toHaveBeenCalled();
+    expect(mocks.sendA2AResponse.mock.calls.map(([p]) => [p.taskId, p.messageId, p.text, p.final])).toEqual([
+      ["task-new", "message-new", "MateX7 正常回答", false],
+      ["task-new", "message-new", "", true],
+    ]);
+  });
+
+  it("cancel after direct steer targets the device task and aborts its original dispatcher", async () => {
+    const sessionId = "session-steer";
+    markTurnInflight(sessionId, "task-old");
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+    await handleXYMessage({ cfg: {}, runtime: {}, message, accountId: "default" });
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("shared-run");
+
+    await cancelTask("task-old");
+    expect(mocks.abortAgentHarnessRun).not.toHaveBeenCalled();
+    await cancelTask("task-new");
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledTimes(1);
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledWith("shared-run");
+    expect(isTurnCanceled(sessionId, "task-old")).toBe(true);
+  });
+
+  it("supersedes the old owner before asynchronous model setup after the 70s fallback", async () => {
+    vi.useFakeTimers();
+    try {
+      markTurnInflight("session-steer", "task-old");
+      mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
+      mocks.extractModelName.mockReturnValue("Auto-Model");
+      let ownerAtModelSetup: boolean | undefined;
+      mocks.updateSessionStoreEntry.mockImplementationOnce(async () => {
+        ownerAtModelSetup = isTurnSuperseded("session-steer", "task-old");
+        return {};
+      });
+      const pending = handleXYMessage({
+        cfg: {}, runtime: { error: mocks.error }, message, accountId: "default",
+        waitForPreviousTurn: () => new Promise<void>(() => {}),
+      });
+      await vi.advanceTimersByTimeAsync(70_000);
+      await pending;
+
+      expect(ownerAtModelSetup).toBe(true);
+      expect(getCurrentTaskId("session-steer")).toBe("task-new");
+      expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("queue rejection waits for the old turn before dispatching unmodified user text", async () => {
@@ -365,6 +475,32 @@ describe("bot steer fallback sequencing", () => {
     expect(
       mocks.sendA2AResponse.mock.calls.filter(([params]) => params.taskId === "task-new"),
     ).toHaveLength(0);
+  });
+
+  it.each(["11.7.10.212", "11.7.9.300"])("orders the new start before streamed text while the previous close is pending (%s)", async (version) => {
+    mocks.extractAppVer.mockReturnValue(version);
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+    let finishClose!: () => void;
+    const closePending = new Promise<void>((resolve) => { finishClose = resolve; });
+    let notifyClosing!: () => void;
+    const closing = new Promise<void>((resolve) => { notifyClosing = resolve; });
+    mocks.sendA2AResponse.mockImplementationOnce(() => {
+      notifyClosing();
+      return closePending;
+    });
+    const pending = handleXYMessage({ cfg: {}, runtime: {}, message, accountId: "default" });
+    await closing;
+    const queue = getOrCreateSession("session-steer").outboundQueue;
+    const sendText = vi.fn().mockResolvedValue(undefined);
+    queue.enqueue({ taskId: "task-new", label: "partial", send: sendText });
+    finishClose();
+    await pending;
+    await queue.whenIdle();
+
+    const start = version === "11.7.10.212" ? mocks.sendDisplayTaskCardData : mocks.legacySendStatusUpdate;
+    expect(start).toHaveBeenCalledOnce();
+    expect(sendText).toHaveBeenCalledOnce();
+    expect(start.mock.invocationCallOrder[0]).toBeLessThan(sendText.mock.invocationCallOrder[0]);
   });
 
   it("native image steer keeps real images and source metadata in a complete new turn", async () => {

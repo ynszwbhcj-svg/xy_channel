@@ -18340,6 +18340,13 @@ var init_outbound_queue = __esm({
       /** 当前 drain 循环的 Promise；空闲时为已 resolve 的 Promise。 */
       drainPromise = Promise.resolve();
       destroyed = false;
+      /** Check the dispatcher owner after any queue delay, just before transport. */
+      forDispatcher(isStale) {
+        return {
+          enqueue: (frame) => this.enqueue({ ...frame, isStale }),
+          whenIdle: () => this.whenIdle()
+        };
+      }
       enqueue(frame) {
         if (this.destroyed) {
           logger.withContext(this.sessionId, frame.taskId).log(
@@ -18391,6 +18398,7 @@ var init_outbound_queue = __esm({
               await sleep2(frame.delayMs);
             }
             try {
+              if (this.destroyed || frame.isStale?.(frame.taskId)) continue;
               await frame.send();
             } catch (err) {
               logger.withContext(this.sessionId, frame.taskId).error(
@@ -18527,8 +18535,8 @@ function registerTask(sessionId, taskId, messageId) {
 function completeTask(sessionId, expectedTaskId) {
   const session = sessions.get(sessionId);
   if (!session) return;
-  releaseSteerSuppression(sessionId);
   if (!expectedTaskId) {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId`);
     for (const entry of session.tasks) {
       releaseStreamingTextId(entry.taskId);
@@ -18558,6 +18566,7 @@ function completeTask(sessionId, expectedTaskId) {
   if (nextTasks.length > 0) {
     logger.log(`[TASK_MANAGER] Removed taskId ${expectedTaskId}, restored current taskId ${nextTasks[nextTasks.length - 1].taskId}`);
   } else {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId (last task ${expectedTaskId})`);
   }
 }
@@ -19869,7 +19878,10 @@ function createXYReplyDispatcher(params) {
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler();
   session.assembler = assembler;
-  const outboundQueue = session.outboundQueue;
+  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
+  const outboundQueue = session.outboundQueue.forDispatcher(
+    (deliveryTaskId) => isOutputStale() || deliveryTaskId !== getActiveTaskId()
+  );
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   let streamChain = Promise.resolve();
   const initialRunCrossTaskContext = getCurrentSessionContext()?.runCrossTaskContext;
@@ -19882,7 +19894,6 @@ function createXYReplyDispatcher(params) {
   const stopStatusInterval = () => {
     stopStatusHeartbeat(sessionId);
   };
-  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
   const finishIdle = async (preserveHeartbeat) => {
     if (!preserveHeartbeat) {
       stopStatusInterval();
@@ -20004,7 +20015,6 @@ function createXYReplyDispatcher(params) {
     onIdle: async () => {
       scopedLog().log(`[ON-IDLE] Reply idle, hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
       clearTurnInflight(sessionId, taskId);
-      liftSteerSuppression(sessionId);
       if (isOutputStale()) {
         const superseded = isTurnSuperseded(sessionId, taskId);
         scopedLog().log(`[ON-IDLE] Suppressing terminal output for canceled/superseded turn`);
@@ -20014,6 +20024,7 @@ function createXYReplyDispatcher(params) {
         await finishIdle(superseded);
         return;
       }
+      liftSteerSuppression(sessionId);
       const waitState = getWaitState(sessionId, taskId) ?? getWaitState(sessionId);
       if (waitState && waitState.deliveredCompletions < waitState.expectedCompletions && !finalSent) {
         scopedLog().log(
@@ -20156,6 +20167,7 @@ function createXYReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             if (waitState) {
               clearWaitState(sessionId, "main-final-delivered", taskId);
@@ -20233,6 +20245,7 @@ function createXYReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             setSessionState(sessionId, "failed");
             scopedLog().log(`[ON-IDLE] Sent error response, code=99921111`);
@@ -20264,7 +20277,7 @@ function createXYReplyDispatcher(params) {
         scopedLog().log(`[TOOL-RESULT] Tool result, text.length: ${text.length}`);
       },
       onAssistantMessageStart: () => {
-        if (!isSteerSuppressed(sessionId)) return;
+        if (isOutputStale() || !isSteerSuppressed(sessionId)) return;
         const activeTaskId = getActiveTaskId();
         closeReasoningSegment(activeTaskId);
         cutReasoningSegment(activeTaskId);
@@ -20311,6 +20324,7 @@ function createXYReplyDispatcher(params) {
         }
       },
       onReasoningEnd: async () => {
+        if (isOutputStale()) return;
         const endTaskId = getActiveTaskId();
         markReasoningFinished(endTaskId);
         scopedLog().log(`[REASONING-END] Reasoning finished, taskId=${endTaskId}`);
@@ -20874,7 +20888,10 @@ function createLegacyReplyDispatcher(params) {
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler({ accumulateModelSegments: false });
   session.assembler = assembler;
-  const outboundQueue = session.outboundQueue;
+  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
+  const outboundQueue = session.outboundQueue.forDispatcher(
+    (deliveryTaskId) => isOutputStale() || deliveryTaskId !== getActiveTaskId()
+  );
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   let streamChain = Promise.resolve();
   const initialRunCrossTaskContext = getCurrentSessionContext()?.runCrossTaskContext;
@@ -20887,7 +20904,6 @@ function createLegacyReplyDispatcher(params) {
   const stopStatusInterval = () => {
     stopLegacyStatusHeartbeat(sessionId);
   };
-  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
   const finishIdle = async (preserveHeartbeat) => {
     if (!preserveHeartbeat) {
       stopStatusInterval();
@@ -21096,6 +21112,7 @@ function createLegacyReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             releaseDeltaTextTracker(sessionId);
             if (waitState) {
@@ -21160,6 +21177,7 @@ function createLegacyReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             releaseDeltaTextTracker(sessionId);
             setSessionState(sessionId, "failed");
@@ -22084,31 +22102,26 @@ async function handleXYMessage(params) {
       }
       const log2 = logger.withContext(sessionId, taskId);
       log2.log(`[BOT] Tasks cancel request`);
-      const dispatchTaskId = getCurrentDispatchTaskId(sessionId);
+      const session = getSession(sessionId);
       const currentTaskId = getCurrentTaskId(sessionId);
-      if (taskId !== dispatchTaskId && taskId !== currentTaskId) {
-        log2.log(`[TASKS_CANCEL] taskId does not match the active task, nothing to abort`);
-      } else {
-        const sessionKey = getSession(sessionId)?.sessionKey;
-        if (!sessionKey) {
-          log2.warn(`[TASKS_CANCEL] No sessionKey bound for sessionId, cannot abort active run`);
-        } else {
-          const activeRun = resolveActiveEmbeddedRunSessionId2(sessionKey);
+      if (session && currentTaskId === taskId) {
+        const ownerTaskId = getCurrentDispatchTaskId(sessionId) ?? taskId;
+        markTurnCanceled(sessionId, ownerTaskId);
+        session.outboundQueue.purge(taskId);
+        if (ownerTaskId !== taskId) session.outboundQueue.purge(ownerTaskId);
+        try {
+          const activeRun = session.sessionKey && resolveActiveEmbeddedRunSessionId2(session.sessionKey);
           if (activeRun) {
-            const ownerTaskId = dispatchTaskId ?? currentTaskId ?? taskId;
             const aborted = abortAgentHarnessRun(activeRun);
             log2.log(`[TASKS_CANCEL] aborted active run=${activeRun} result=${aborted}`);
-            if (aborted) {
-              markTurnCanceled(sessionId, ownerTaskId);
-              const session = getSession(sessionId);
-              for (const entry of session?.tasks ?? []) {
-                session?.outboundQueue.purge(entry.taskId);
-              }
-            }
           } else {
-            log2.log(`[TASKS_CANCEL] No active embedded run for sessionKey, nothing to abort`);
+            log2.log(`[TASKS_CANCEL] No active embedded run found; canceled turn output is suppressed`);
           }
+        } catch (err) {
+          log2.warn(`[TASKS_CANCEL] SDK abort failed for canceled turn: ${String(err)}`);
         }
+      } else {
+        log2.log(`[TASKS_CANCEL] Ignoring stale cancel for output ownership, currentTaskId=${currentTaskId}`);
       }
       const config2 = resolveXYConfig(cfg);
       await sendTasksCancelResponse({
@@ -22289,7 +22302,9 @@ async function handleXYMessage(params) {
     if (isUpdate && route.sessionKey) {
       const previousTaskId = getCurrentTaskId(parsed.sessionId);
       const previousMessageId = getCurrentMessageId(parsed.sessionId);
-      const steerResult = requiresNewTurn ? { ok: false, reason: "new-turn-required" } : tryDirectSteer({
+      const previousOwner = getCurrentDispatchTaskId(parsed.sessionId) ?? previousTaskId;
+      const ownerCanceled = previousOwner !== null && isTurnCanceled(parsed.sessionId, previousOwner);
+      const steerResult = requiresNewTurn || ownerCanceled ? { ok: false, reason: "new-turn-required" } : tryDirectSteer({
         sessionId: parsed.sessionId,
         sessionKey: route.sessionKey,
         text: textForAgent,
@@ -22301,56 +22316,39 @@ async function handleXYMessage(params) {
           steerSession?.outboundQueue.purge(previousTaskId);
         }
         steerSession?.assembler?.cutSegment();
-        if (previousTaskId && previousMessageId) {
-          try {
-            await sendA2AResponse({
-              config,
-              sessionId: parsed.sessionId,
-              taskId: previousTaskId,
-              messageId: previousMessageId,
-              text: "",
-              append: true,
-              final: true
-            });
-          } catch (err) {
-            log.error(`[BOT-STEER] Failed to close previous device task:`, err);
-          }
-        }
         registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
-        log.log(`[BOT-STEER] Direct steer succeeded \u2014 message injected into active run`);
-        if (isLegacyAppVersion(parsed.taskId)) {
-          void sendStatusUpdate2({
-            config,
-            sessionId: parsed.sessionId,
-            taskId: parsed.taskId,
-            messageId: parsed.messageId,
-            text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~",
-            state: "working"
-          }).catch((err) => {
-            log.error(`Failed to send steer start status update (legacy):`, err);
-          });
-        } else {
-          getOrCreateSession(parsed.sessionId).outboundQueue.enqueue({
-            taskId: parsed.taskId,
-            label: "task-card-start",
-            send: () => sendDisplayTaskCardData({
-              config,
-              sessionId: parsed.sessionId,
-              taskId: parsed.taskId,
-              messageId: parsed.messageId,
-              index: 1,
-              stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D",
-              isFinal: false
-            })
-          });
-        }
         if (hasStreamActivity(parsed.sessionId)) {
           markSteerSuppression(parsed.sessionId);
           log.log(`[BOT-STEER] Suppression window armed \u2014 in-flight stream output dropped until next assistant message_start`);
         }
+        const previousClosed = previousTaskId && previousMessageId ? sendA2AResponse({
+          config,
+          sessionId: parsed.sessionId,
+          taskId: previousTaskId,
+          messageId: previousMessageId,
+          text: "",
+          append: true,
+          final: true
+        }).catch((err) => log.error(`[BOT-STEER] Failed to close previous device task:`, err)) : Promise.resolve();
+        getOrCreateSession(parsed.sessionId).outboundQueue.enqueue({
+          taskId: parsed.taskId,
+          label: "task-card-start",
+          send: async () => {
+            await previousClosed;
+            if (getCurrentTaskId(parsed.sessionId) !== parsed.taskId || previousOwner && isTurnCanceled(parsed.sessionId, previousOwner)) return;
+            const target = { config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId };
+            if (isLegacyAppVersion(parsed.taskId)) {
+              await sendStatusUpdate2({ ...target, text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~", state: "working" });
+            } else {
+              await sendDisplayTaskCardData({ ...target, index: 1, stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D", isFinal: false });
+            }
+          }
+        });
+        await previousClosed;
+        log.log(`[BOT-STEER] Direct steer succeeded \u2014 message injected into active run`);
         return;
       }
-      steerFailReason = steerResult.reason;
+      steerFailReason = ownerCanceled ? "owner-canceled" : steerResult.reason;
       log.log(`[BOT-STEER] Direct steer failed (${steerFailReason}), waiting for previous turn before re-dispatch`);
       const sendSteerWaitKeepAlive = async () => {
         try {
@@ -22403,6 +22401,7 @@ async function handleXYMessage(params) {
       }
     }
     clearInterval(steerWaitKeepAliveTimer);
+    markTurnInflight(parsed.sessionId, parsed.taskId);
     registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
     if (!isUpdate || (steerFailReason === "no-active-run" || strictFullTurn) && !hasWaitState(parsed.sessionId)) {
       bindSessionKey(route.sessionKey, parsed.sessionId, parsed.taskId, parsed.messageId);
@@ -22477,6 +22476,12 @@ async function handleXYMessage(params) {
         log.error(`[BOT] Failed to patch session model override:`, patchErr);
       }
     }
+    const lostOutputOwnership = () => isTurnCanceled(parsed.sessionId, parsed.taskId) || isTurnSuperseded(parsed.sessionId, parsed.taskId);
+    if (lostOutputOwnership()) {
+      clearTurnInflight(parsed.sessionId, parsed.taskId);
+      completeTask(parsed.sessionId, isTurnSuperseded(parsed.sessionId, parsed.taskId) ? parsed.taskId : void 0);
+      return;
+    }
     let dispatchCfg = cfg;
     if (modelCapabilities.supportsNativeImages) {
       dispatchCfg = {
@@ -22490,7 +22495,7 @@ async function handleXYMessage(params) {
         }
       };
     }
-    if (requiresNewTurn) {
+    if (requiresNewTurn || steerFailReason === "owner-canceled") {
       const byChannel = { ...dispatchCfg.messages?.queue?.byChannel };
       byChannel["xiaoyi-channel"] = "followup";
       dispatchCfg = {
@@ -22587,7 +22592,6 @@ async function handleXYMessage(params) {
       runCrossTaskContext: runCrossTaskContext ?? void 0
     };
     log.log(`[BOT-DISPATCH] withReplyDispatcher starting, sessionKey=${route.sessionKey}`);
-    markTurnInflight(parsed.sessionId, parsed.taskId);
     await core.channel.reply.withReplyDispatcher({
       dispatcher,
       onSettled: async () => {
@@ -22632,6 +22636,7 @@ async function handleXYMessage(params) {
         const releaseDispatchInitGate = params.acquireDispatchInitGate ? await params.acquireDispatchInitGate() : () => {
         };
         try {
+          if (lostOutputOwnership()) return;
           const dispatchPromise = runWithSessionContext(sessionContext, async () => {
             log.log(`[ALS-PROOF] bot entered dispatch scope sessionId=${sessionContext.sessionId} taskId=${sessionContext.taskId} isSteer=${isUpdate}`);
             log.log(`[BOT-DISPATCH] dispatchReplyFromConfig starting, body.length=${ctxPayload.Body?.length ?? 0}`);

@@ -206,35 +206,27 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       const log = logger.withContext(sessionId, taskId);
       log.log(`[BOT] Tasks cancel request`);
 
-      // 排队任务已由 monitor 按 taskId 取消；这里仅允许取消当前活跃任务。
-      // steer 下当前 taskId 与 dispatcher taskId 可能不同，两者均指向同一活跃 run。
-      const dispatchTaskId = getCurrentDispatchTaskId(sessionId);
+      const session = getSession(sessionId);
       const currentTaskId = getCurrentTaskId(sessionId);
-      if (taskId !== dispatchTaskId && taskId !== currentTaskId) {
-        log.log(`[TASKS_CANCEL] taskId does not match the active task, nothing to abort`);
-      } else {
-        const sessionKey = getSession(sessionId)?.sessionKey;
-        if (!sessionKey) {
-          log.warn(`[TASKS_CANCEL] No sessionKey bound for sessionId, cannot abort active run`);
-        } else {
-          const activeRun = resolveActiveEmbeddedRunSessionId(sessionKey);
+      if (session && currentTaskId === taskId) {
+        // A successful direct steer changes the device task but keeps the dispatcher owner.
+        const ownerTaskId = getCurrentDispatchTaskId(sessionId) ?? taskId;
+        markTurnCanceled(sessionId, ownerTaskId);
+        session.outboundQueue.purge(taskId);
+        if (ownerTaskId !== taskId) session.outboundQueue.purge(ownerTaskId);
+        try {
+          const activeRun = session.sessionKey && resolveActiveEmbeddedRunSessionId(session.sessionKey);
           if (activeRun) {
-            const ownerTaskId = dispatchTaskId ?? currentTaskId ?? taskId;
             const aborted = abortAgentHarnessRun(activeRun);
             log.log(`[TASKS_CANCEL] aborted active run=${activeRun} result=${aborted}`);
-            if (aborted) {
-              // tasks/cancel 已有 canceled 终态响应；旧 turn 后续不得再发失败/正文帧。
-              // 该标记只控制输出生命周期，绝不修改下一条消息的上下文。
-              markTurnCanceled(sessionId, ownerTaskId);
-              const session = getSession(sessionId);
-              for (const entry of session?.tasks ?? []) {
-                session?.outboundQueue.purge(entry.taskId);
-              }
-            }
           } else {
-            log.log(`[TASKS_CANCEL] No active embedded run for sessionKey, nothing to abort`);
+            log.log(`[TASKS_CANCEL] No active embedded run found; canceled turn output is suppressed`);
           }
+        } catch (err) {
+          log.warn(`[TASKS_CANCEL] SDK abort failed for canceled turn: ${String(err)}`);
         }
+      } else {
+        log.log(`[TASKS_CANCEL] Ignoring stale cancel for output ownership, currentTaskId=${currentTaskId}`);
       }
 
       const config = resolveXYConfig(cfg);
@@ -478,7 +470,9 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
     if (isUpdate && route.sessionKey) {
       const previousTaskId = getCurrentTaskId(parsed.sessionId);
       const previousMessageId = getCurrentMessageId(parsed.sessionId);
-      const steerResult = requiresNewTurn
+      const previousOwner = getCurrentDispatchTaskId(parsed.sessionId) ?? previousTaskId;
+      const ownerCanceled = previousOwner !== null && isTurnCanceled(parsed.sessionId, previousOwner);
+      const steerResult = requiresNewTurn || ownerCanceled
         ? { ok: false as const, reason: "new-turn-required" }
         : tryDirectSteer({
             sessionId: parsed.sessionId,
@@ -499,56 +493,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           steerSession?.outboundQueue.purge(previousTaskId);
         }
         steerSession?.assembler?.cutSegment();
-        if (previousTaskId && previousMessageId) {
-          // Preserve upstream #81: close the previous device task without
-          // canceling the embedded run receiving this text steer.
-          try {
-            await sendA2AResponse({
-              config,
-              sessionId: parsed.sessionId,
-              taskId: previousTaskId,
-              messageId: previousMessageId,
-              text: "",
-              append: true,
-              final: true,
-            });
-          } catch (err) {
-            log.error(`[BOT-STEER] Failed to close previous device task:`, err);
-          }
-        }
         registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
-        log.log(`[BOT-STEER] Direct steer succeeded — message injected into active run`);
-        // 第 N+1 轮起始卡补发：steer 成功路径不经过正常派发的入站发卡点，
-        // 必须在这里显式补上 —— 出站队列刚被 purge、N+1 内容要等 run 继续才
-        // 产出，本卡入队即首帧，保证"任务正在处理中"排在 steer 后任何 A2A
-        // 文本消息之前（与正常派发 bot.ts task-card-start 同构）。
-        if (isLegacyAppVersion(parsed.taskId)) {
-          void legacySendStatusUpdate({
-            config,
-            sessionId: parsed.sessionId,
-            taskId: parsed.taskId,
-            messageId: parsed.messageId,
-            text: "任务正在处理中，请稍候~",
-            state: "working",
-          }).catch((err) => {
-            log.error(`Failed to send steer start status update (legacy):`, err);
-          });
-        } else {
-          getOrCreateSession(parsed.sessionId).outboundQueue.enqueue({
-            taskId: parsed.taskId,
-            label: "task-card-start",
-            send: () =>
-              sendDisplayTaskCardData({
-                config,
-                sessionId: parsed.sessionId,
-                taskId: parsed.taskId,
-                messageId: parsed.messageId,
-                index: 1,
-                stepName: "任务正在处理中",
-                isFinal: false,
-              }),
-          });
-        }
         // 在途调用正在流式产出（思考/正文流活跃）：置抑制窗口——窗口内第 N 轮
         // 剩余流式内容只丢帧不记账，下一个 assistant message_start 处解除（见
         // utils/steer-suppression）。无在途产出（调用间隙）不置窗口，下一个
@@ -557,13 +502,42 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           markSteerSuppression(parsed.sessionId);
           log.log(`[BOT-STEER] Suppression window armed — in-flight stream output dropped until next assistant message_start`);
         }
+        // 旧端侧任务的空终帧保留 #81 的收口行为；等待它时先给新任务起始卡占好队列位置。
+        const previousClosed = previousTaskId && previousMessageId
+          ? sendA2AResponse({
+              config,
+              sessionId: parsed.sessionId,
+              taskId: previousTaskId,
+              messageId: previousMessageId,
+              text: "",
+              append: true,
+              final: true,
+            }).catch((err) => log.error(`[BOT-STEER] Failed to close previous device task:`, err))
+          : Promise.resolve();
+        getOrCreateSession(parsed.sessionId).outboundQueue.enqueue({
+          taskId: parsed.taskId,
+          label: "task-card-start",
+          send: async () => {
+            await previousClosed;
+            if (getCurrentTaskId(parsed.sessionId) !== parsed.taskId ||
+                (previousOwner && isTurnCanceled(parsed.sessionId, previousOwner))) return;
+            const target = { config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId };
+            if (isLegacyAppVersion(parsed.taskId)) {
+              await legacySendStatusUpdate({ ...target, text: "任务正在处理中，请稍候~", state: "working" });
+            } else {
+              await sendDisplayTaskCardData({ ...target, index: 1, stepName: "任务正在处理中", isFinal: false });
+            }
+          },
+        });
+        await previousClosed;
+        log.log(`[BOT-STEER] Direct steer succeeded — message injected into active run`);
         // Steer message taskId stays in the binding so getActiveTaskId()
         // resolves to the latest taskId for onPartialReply replies.
         // Cleanup happens via the original dispatcher's onIdleComplete →
         // completeTask(sessionId) which removes the entire binding.
         return;
       }
-      steerFailReason = (steerResult as { reason: string }).reason;
+      steerFailReason = ownerCanceled ? "owner-canceled" : (steerResult as { reason: string }).reason;
       log.log(`[BOT-STEER] Direct steer failed (${steerFailReason}), waiting for previous turn before re-dispatch`);
       // 保活：等待第 N 轮发送完成期间，以第 N+1 轮 id 周期性下发 A2A command，
       // 防止端侧对第 N+1 条 query 判超时无响应（起始卡在入站时已下发，此处补
@@ -626,6 +600,8 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
 
     // steer 回退等待结束：停保活心跳，正式注册第 N+1 轮任务（接管后续输出）。
     clearInterval(steerWaitKeepAliveTimer);
+    // 独立派发同步接管输出与设备身份，再进入异步初始化。
+    markTurnInflight(parsed.sessionId, parsed.taskId);
     registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
     if (!isUpdate || ((steerFailReason === "no-active-run" || strictFullTurn) &&
         !hasWaitState(parsed.sessionId))) {
@@ -719,6 +695,14 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       }
     }
 
+    const lostOutputOwnership = () =>
+      isTurnCanceled(parsed.sessionId, parsed.taskId) || isTurnSuperseded(parsed.sessionId, parsed.taskId);
+    if (lostOutputOwnership()) {
+      clearTurnInflight(parsed.sessionId, parsed.taskId);
+      completeTask(parsed.sessionId, isTurnSuperseded(parsed.sessionId, parsed.taskId) ? parsed.taskId : undefined);
+      return;
+    }
+
     let dispatchCfg = cfg;
     if (modelCapabilities.supportsNativeImages) {
       dispatchCfg = {
@@ -732,7 +716,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
         },
       };
     }
-    if (requiresNewTurn) {
+    if (requiresNewTurn || steerFailReason === "owner-canceled") {
       // Runtime queue resolution accepts plugin channel ids as overrides.
       const byChannel = { ...dispatchCfg.messages?.queue?.byChannel };
       byChannel["xiaoyi-channel"] = "followup";
@@ -855,11 +839,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
 
     log.log(`[BOT-DISPATCH] withReplyDispatcher starting, sessionKey=${route.sessionKey}`);
 
-    // 🔑 登记本 turn 在途（onIdle 入口 / onSettled 兜底清除）：subagent 终态
-    // 帧的时机门控据此判断"session 内仍有 turn 在流式输出"，防止 final:true
-    // 提前截断在途回复。steer 直接注入成功的路径在上方已 return，不会登记。
-    markTurnInflight(parsed.sessionId, parsed.taskId);
-
     await core.channel.reply.withReplyDispatcher({
       dispatcher,
       onSettled: async () => {
@@ -927,6 +906,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           ? await params.acquireDispatchInitGate()
           : () => {};
         try {
+          if (lostOutputOwnership()) return;
           // 仅在 dispatch 初始化期间持有全局门；长任务执行与 steer 回退等待不占门。
           const dispatchPromise = runWithSessionContext(sessionContext, async () => {
             log.log(`[ALS-PROOF] bot entered dispatch scope sessionId=${(sessionContext as any).sessionId} taskId=${(sessionContext as any).taskId} isSteer=${isUpdate}`);
