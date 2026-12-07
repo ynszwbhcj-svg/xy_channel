@@ -345,7 +345,7 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
               cancelReceived: false,
             };
             pendingTurns.set(sessionId, pending);
-            // 与 bot.ts 消息入口同一判定登记下发链路（仅高版本 phone 走新链路）：
+            // 与 bot.ts 消息入口同一判定登记下发链路（仅高版本 phone/pad 走新链路）：
             // 排队保活帧据此选帧类型；dispatch 时 bot.ts 会再次标记同值（幂等）。
             markAppVersion(parsed.taskId, extractAppVer(parsed.parts), extractDeviceType(parsed.parts));
             void admission.enqueue(sessionId, async () => {
