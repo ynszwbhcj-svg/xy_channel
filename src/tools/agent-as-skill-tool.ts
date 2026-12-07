@@ -1,7 +1,6 @@
 // Agent-as-skill tool implementation - invokes another agent as a skill
 import { getCachedXYWebSocketManager } from "../transport/client.js";
 import { sendCommand } from "../formatter.js";
-import { getAgentDeviceToolName, getDeviceToolRejection } from "./device-tool-map.js";
 import type { SessionContext } from "./session-manager.js";
 import { getCurrentSessionContext } from './session-manager.js';
 
@@ -76,8 +75,6 @@ export const agentAsSkillTool = {
       if (!params.agentId || typeof params.agentId !== "string") {
         throw new Error("Missing or invalid required parameter: agentId must be a non-empty string");
       }
-      const rejection = getDeviceToolRejection(_c, "agent_as_a_tool", getAgentDeviceToolName(params.agentId));
-      if (rejection) throw new Error(rejection);
       if (!params.query || typeof params.query !== "string") {
         throw new Error("Missing or invalid required parameter: query must be a non-empty string");
       }
