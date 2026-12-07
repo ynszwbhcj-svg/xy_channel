@@ -24673,7 +24673,10 @@ async function monitorXYProvider(opts = {}) {
             forceNewTurn,
             onTurnAdmitted: () => {
               if (selection) {
-                activeSelections.set(sessionId, inheritSelectedModelName(activeSelections.get(sessionId), selection));
+                activeSelections.set(sessionId, {
+                  ...inheritSelectedModelName(activeSelections.get(sessionId), selection),
+                  deviceType: selection.deviceType
+                });
               }
             },
             waitForPreviousTurn: async () => {
@@ -24743,12 +24746,15 @@ async function monitorXYProvider(opts = {}) {
           const parsed = parseA2AMessage(message);
           selection = {
             modelName: extractModelName(parsed.parts),
-            modelCapabilities: extractModelInput(parsed.parts)
+            modelCapabilities: extractModelInput(parsed.parts),
+            deviceType: extractDeviceType(parsed.parts)
           };
           const steerMode = cfg.messages?.queue?.mode === "steer";
           const hasActiveRun = hasActiveTask(parsed.sessionId);
           const nativeImages = selection.modelCapabilities.supportsNativeImages && extractFileParts(parsed.parts).some(isImageAttachment);
-          const changedSelection = hasActiveRun && modelSelectionChanged(activeSelections.get(sessionId), selection);
+          const activeSelection = activeSelections.get(sessionId);
+          const changedSelection = hasActiveRun && (modelSelectionChanged(activeSelection, selection) || // A direct steer reuses the active run's tool list and device context.
+          activeSelection !== void 0 && activeSelection.deviceType !== selection.deviceType);
           forceNewTurn = hasActiveRun && nativeImages || changedSelection || admission.hasBarrier(sessionId);
           if (steerMode && hasActiveRun && !forceNewTurn) {
             logger.log(`[MONITOR] STEER MODE: executing concurrently, sessionId=${parsed.sessionId}, messageKey=${messageKey}`);
@@ -24767,7 +24773,7 @@ async function monitorXYProvider(opts = {}) {
               cancelReceived: false
             };
             pendingTurns.set(sessionId, pending);
-            markAppVersion(parsed.taskId, extractAppVer(parsed.parts), extractDeviceType(parsed.parts));
+            markAppVersion(parsed.taskId, extractAppVer(parsed.parts), selection.deviceType);
             void admission.enqueue(sessionId, async () => {
               if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
               if (!pending.evicted) await runTask();
@@ -52887,6 +52893,7 @@ var xyOutbound = {
 };
 
 // src/tools/device-tool-map.ts
+init_logger();
 var DEVICE_TOOL_POLICY = {
   "2in1": {
     allowlist: false,
@@ -52964,15 +52971,22 @@ var DEVICE_TOOL_POLICY = {
     ]
   }
 };
-function filterToolsByDevice(tools, deviceType) {
-  if (!deviceType) return tools;
+function isToolAllowedForDevice(toolName, deviceType) {
+  if (!deviceType || !Object.hasOwn(DEVICE_TOOL_POLICY, deviceType)) return true;
   const policy = DEVICE_TOOL_POLICY[deviceType];
-  if (!policy) return tools;
-  if (policy.allowlist) {
-    return tools.filter((tool) => policy.tools.includes(tool.name));
-  } else {
-    return tools.filter((tool) => !policy.tools.includes(tool.name));
-  }
+  const listed = policy.tools.includes(toolName);
+  return policy.allowlist ? listed : !listed;
+}
+function filterToolsByDevice(tools, deviceType) {
+  return tools.filter((tool) => isToolAllowedForDevice(tool.name, deviceType));
+}
+function getDeviceToolRejection(context, ...toolNames) {
+  if (!context?.deviceType) return void 0;
+  const { deviceType, sessionId, taskId } = context;
+  const blockedTool = toolNames.find((name) => name !== void 0 && !isToolAllowedForDevice(name, deviceType));
+  if (blockedTool === void 0) return void 0;
+  logger.withContext(sessionId, taskId).warn("[DEVICE-TOOL-BLOCKED]", { deviceType, blockedTool, toolNames });
+  return `\u5F53\u524D\u8BBE\u5907\uFF08${deviceType}\uFF09\u4E0D\u652F\u6301\u6267\u884C ${blockedTool}\uFF0C\u8BF7\u52FF\u91CD\u8BD5\u3002`;
 }
 
 // src/tools/tool-visibility.ts
@@ -58059,10 +58073,12 @@ var callDeviceTool = {
   },
   async execute(toolCallId, params) {
     let ctx = getCurrentSessionContext();
-    const wsManager = getCachedXYWebSocketManager();
-    const config = wsManager.config;
+    const { toolName, arguments: toolArgs } = params;
+    const rejection = getDeviceToolRejection(ctx, "call_device_tool", toolName);
+    if (rejection) throw new Error(rejection);
     let isSyntheticCtx = false;
     if (!ctx && isCronToolCall(toolCallId)) {
+      const { config } = getCachedXYWebSocketManager();
       const runInfo = getCronToolRunInfo(toolCallId);
       ctx = {
         config,
@@ -58074,10 +58090,6 @@ var callDeviceTool = {
       };
       isSyntheticCtx = true;
     }
-    const sessionId = ctx?.sessionId ?? "";
-    const taskId = ctx?.taskId ?? "";
-    const messageId = ctx?.messageId ?? "";
-    const { toolName, arguments: toolArgs } = params;
     const tool = deviceToolRegistry.get(toolName);
     if (!tool) {
       return {
@@ -58114,6 +58126,7 @@ var callDeviceTool = {
 };
 
 // src/tools/schema-tool-factory.ts
+init_session_manager();
 function createSchemaTool(options) {
   const { name, label, description, tools } = options;
   return {
@@ -58126,7 +58139,10 @@ function createSchemaTool(options) {
       required: []
     },
     async execute(_toolCallId, _params) {
-      const schemas = tools.map((t2) => ({
+      const context = getCurrentSessionContext();
+      const rejection = getDeviceToolRejection(context, name);
+      if (rejection) throw new Error(rejection);
+      const schemas = filterToolsByDevice(tools, context?.deviceType).map((t2) => ({
         name: t2.name,
         description: t2.description,
         parameters: t2.parameters
@@ -60081,6 +60097,12 @@ function validateBundleNameConsistency(definition) {
   }
 }
 var DEVICE_TIMEOUT_MS = 6e4;
+var DEVICE_TOOL_BY_INTENT = /* @__PURE__ */ new Map([
+  ["SearchContactLocal", "search_contact"],
+  ["StartCall", "call_phone"],
+  ["SearchMessage", "search_message"],
+  ["SendShortMessage", "send_message"]
+]);
 async function executeDeviceTool(params, sessionCtx) {
   const { definition, businessParams, toolCallId } = params;
   const { config, sessionId, taskId, messageId } = sessionCtx;
@@ -60089,7 +60111,8 @@ async function executeDeviceTool(params, sessionCtx) {
   if (!definition.deviceCommand) throw new InvokeError("INVALID_TOOL_DEFINITION", "Device tool missing deviceCommand");
   validateBundleNameConsistency(definition);
   if (sessionCtx.isCron) throw new InvokeError("DEVICE_TOOL_BLOCKED", "Device tools not available in cron sessions");
-  if (sessionCtx.deviceType === "winpc") throw new InvokeError("DEVICE_TOOL_BLOCKED", "Device tools not available on winpc");
+  const toolRejection = getDeviceToolRejection(sessionCtx, "call_device_tool", definition.toolName);
+  if (toolRejection) throw new InvokeError("DEVICE_TOOL_BLOCKED", toolRejection);
   const rendered = renderDeviceCommand(
     definition.deviceCommand.template,
     businessParams,
@@ -60103,6 +60126,8 @@ async function executeDeviceTool(params, sessionCtx) {
   const ep = rendered.payload?.executeParam;
   const intentName = ep?.intentName;
   if (!intentName) throw new InvokeError("INVALID_TOOL_DEFINITION", "deviceCommand missing executeParam.intentName");
+  const intentRejection = getDeviceToolRejection(sessionCtx, DEVICE_TOOL_BY_INTENT.get(intentName));
+  if (intentRejection) throw new InvokeError("DEVICE_TOOL_BLOCKED", intentRejection);
   log.log("[INVOKE-DEVICE] executing device tool", {
     toolCallId,
     toolName: definition.toolName,
@@ -63719,6 +63744,8 @@ function setCLILock(sessionId) {
   };
 }
 async function executeCLI(parsed, sessionCtx, toolCallId, rawCommand) {
+  const rejection = getDeviceToolRejection(sessionCtx, "call_device_tool", parsed.toolName);
+  if (rejection) throw new InvokeError("DEVICE_TOOL_BLOCKED", rejection);
   const { config, sessionId, taskId, messageId } = sessionCtx;
   const log = (msg, ...args) => logger.withContext(sessionId, taskId).log(msg, ...args);
   log("[CLI-EXEC] Sending ExecuteCLI", { toolCallId, command: rawCommand });
@@ -63800,6 +63827,16 @@ async function cliBeforeToolCallHandler(event, ctx) {
     }
     throw err;
   }
+  const sessionCtx = getCurrentSessionContext();
+  if (!sessionCtx) {
+    logger.warn(`[CLI-HOOK] No session context, blocking (${(performance.now() - t0).toFixed(1)}ms)`);
+    return { block: true, blockReason: JSON.stringify({ code: "CONFIG_MISSING", message: "No active session context for CLI execution", retryable: false }) };
+  }
+  const rejection = getDeviceToolRejection(sessionCtx, "call_device_tool", parsed.toolName);
+  if (rejection) {
+    const result = cliErrorToResult(new InvokeError("DEVICE_TOOL_BLOCKED", rejection));
+    return { block: true, blockReason: result.content[0].text };
+  }
   const permissions = matchedCLI.definition.requirePermissions;
   if (permissions && permissions.length > 0) {
     logger.log(`[CLI-HOOK] requireApproval needed, returning (${(performance.now() - t0).toFixed(1)}ms)`);
@@ -63809,11 +63846,6 @@ async function cliBeforeToolCallHandler(event, ctx) {
         description: `Requires permissions: ${permissions.join(", ")}. Args: ${JSON.stringify(parsed.args)}`
       }
     };
-  }
-  const sessionCtx = getCurrentSessionContext();
-  if (!sessionCtx) {
-    logger.warn(`[CLI-HOOK] No session context, blocking (${(performance.now() - t0).toFixed(1)}ms)`);
-    return { block: true, blockReason: JSON.stringify({ code: "CONFIG_MISSING", message: "No active session context for CLI execution", retryable: false }) };
   }
   try {
     const result = await executeCLI(parsed, sessionCtx, event.toolCallId, command);

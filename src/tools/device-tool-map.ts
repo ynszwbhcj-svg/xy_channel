@@ -1,8 +1,8 @@
 // Device type to tool name mapping.
-// Supports two modes:
-//   - allowlist: only listed tools are available (used for restrictive devices like car)
-//   - denylist: listed tools are blocked, everything else is available (used for permissive devices like pc)
-// Tools NOT listed in any device entry → available to all devices (no restriction).
+// An allowlist limits access to its entries. A denylist blocks its entries.
+
+import type { SessionContext } from "./session-manager.js";
+import { logger } from "../utils/logger.js";
 
 /** Known device type enum. */
 export const DEVICE_TYPES = ["car", "2in1", "phone", "web", "pad", "winpc", "smartWatch"] as const;
@@ -93,15 +93,28 @@ const DEVICE_TOOL_POLICY: Partial<Record<DeviceType, DeviceToolPolicy>> = {
   },
 };
 
-export function filterToolsByDevice(tools: any[], deviceType?: string): any[] {
-  if (!deviceType) return tools;
+export function isToolAllowedForDevice(toolName: string, deviceType?: string): boolean {
+  if (!deviceType || !Object.hasOwn(DEVICE_TOOL_POLICY, deviceType)) return true;
 
   const policy = (DEVICE_TOOL_POLICY as Record<string, DeviceToolPolicy>)[deviceType];
-  if (!policy) return tools; // unrecognized device → no filtering
+  const listed = policy.tools.includes(toolName);
+  return policy.allowlist ? listed : !listed;
+}
 
-  if (policy.allowlist) {
-    return tools.filter((tool) => policy.tools.includes(tool.name));
-  } else {
-    return tools.filter((tool) => !policy.tools.includes(tool.name));
-  }
+export function filterToolsByDevice<T extends { name: string }>(tools: T[], deviceType?: string): T[] {
+  return tools.filter((tool) => isToolAllowedForDevice(tool.name, deviceType));
+}
+
+export function getDeviceToolRejection(
+  context: Pick<SessionContext, "deviceType" | "sessionId" | "taskId"> | null | undefined,
+  ...toolNames: (string | undefined)[]
+): string | undefined {
+  if (!context?.deviceType) return undefined;
+
+  const { deviceType, sessionId, taskId } = context;
+  const blockedTool = toolNames.find((name) => name !== undefined && !isToolAllowedForDevice(name, deviceType));
+  if (blockedTool === undefined) return undefined;
+
+  logger.withContext(sessionId, taskId).warn("[DEVICE-TOOL-BLOCKED]", { deviceType, blockedTool, toolNames });
+  return `当前设备（${deviceType}）不支持执行 ${blockedTool}，请勿重试。`;
 }
