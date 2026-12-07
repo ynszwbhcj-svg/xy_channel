@@ -78,7 +78,8 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
 
   // Create session queue for ordered message processing
   const admission = createInboundAdmissionQueue();
-  const activeSelections = new Map<string, ModelSelection>();
+  type TurnSelection = ModelSelection & { deviceType: string | null };
+  const activeSelections = new Map<string, TurnSelection>();
   const pendingTurns = new Map<string, {
     taskId: string;
     messageId: string;
@@ -221,7 +222,7 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
       activeMessages.add(messageKey);
       const previousTurnTasks = Array.from(activeTurnTasks.get(sessionId) ?? []);
       let forceNewTurn = false;
-      let selection: ModelSelection | undefined;
+      let selection: TurnSelection | undefined;
 
       const task = async () => {
         try {
@@ -236,7 +237,10 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             forceNewTurn,
             onTurnAdmitted: () => {
               if (selection) {
-                activeSelections.set(sessionId, inheritSelectedModelName(activeSelections.get(sessionId), selection));
+                activeSelections.set(sessionId, {
+                  ...inheritSelectedModelName(activeSelections.get(sessionId), selection),
+                  deviceType: selection.deviceType,
+                });
               }
             },
             waitForPreviousTurn: async () => {
@@ -318,12 +322,18 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
           selection = {
             modelName: extractModelName(parsed.parts),
             modelCapabilities: extractModelInput(parsed.parts),
+            deviceType: extractDeviceType(parsed.parts),
           };
           const steerMode = cfg.messages?.queue?.mode === "steer";
           const hasActiveRun = hasActiveTask(parsed.sessionId);
           const nativeImages = selection.modelCapabilities.supportsNativeImages &&
             extractFileParts(parsed.parts).some(isImageAttachment);
-          const changedSelection = hasActiveRun && modelSelectionChanged(activeSelections.get(sessionId), selection);
+          const activeSelection = activeSelections.get(sessionId);
+          const changedSelection = hasActiveRun && (
+            modelSelectionChanged(activeSelection, selection) ||
+            // A direct steer reuses the active run's tool list and device context.
+            (activeSelection !== undefined && activeSelection.deviceType !== selection.deviceType)
+          );
           forceNewTurn = (hasActiveRun && nativeImages) || changedSelection || admission.hasBarrier(sessionId);
 
           if (steerMode && hasActiveRun && !forceNewTurn) {
@@ -347,7 +357,7 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             pendingTurns.set(sessionId, pending);
             // 与 bot.ts 消息入口同一判定登记下发链路（仅高版本 phone 走新链路）：
             // 排队保活帧据此选帧类型；dispatch 时 bot.ts 会再次标记同值（幂等）。
-            markAppVersion(parsed.taskId, extractAppVer(parsed.parts), extractDeviceType(parsed.parts));
+            markAppVersion(parsed.taskId, extractAppVer(parsed.parts), selection.deviceType);
             void admission.enqueue(sessionId, async () => {
               if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
               if (!pending.evicted) await runTask();

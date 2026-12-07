@@ -32,6 +32,7 @@ import { getXYWebSocketManager } from "../transport/client.js";
 import { sendCommand } from "../formatter.js";
 import { getCurrentTaskId } from "../conversation/conversation-manager.js";
 import { getCurrentSessionContext } from "./session-manager.js";
+import { getDeviceToolRejection } from "./device-tool-map.js";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 1. Types
@@ -1089,6 +1090,12 @@ function validateBundleNameConsistency(definition: ToolDefinition): void {
 }
 
 const DEVICE_TIMEOUT_MS = 60_000;
+const DEVICE_TOOL_BY_INTENT = new Map([
+  ["SearchContactLocal", "search_contact"],
+  ["StartCall", "call_phone"],
+  ["SearchMessage", "search_message"],
+  ["SendShortMessage", "send_message"],
+]);
 
 async function executeDeviceTool(
   params: DeviceExecuteParams,
@@ -1103,9 +1110,8 @@ async function executeDeviceTool(
   if (!definition.deviceCommand) throw new InvokeError("INVALID_TOOL_DEFINITION", "Device tool missing deviceCommand");
   validateBundleNameConsistency(definition);
   if (sessionCtx.isCron) throw new InvokeError("DEVICE_TOOL_BLOCKED", "Device tools not available in cron sessions");
-  // winpc 无任何鸿蒙端侧执行能力（device-tool-map 已在工具列表层屏蔽端工具，
-  // 此处拦截 skill 定义的 Device pluginType 工具经 invoke 旁路下发 sendCommand）。
-  if (sessionCtx.deviceType === "winpc") throw new InvokeError("DEVICE_TOOL_BLOCKED", "Device tools not available on winpc");
+  const toolRejection = getDeviceToolRejection(sessionCtx, "call_device_tool", definition.toolName);
+  if (toolRejection) throw new InvokeError("DEVICE_TOOL_BLOCKED", toolRejection);
 
   const rendered = renderDeviceCommand(
     definition.deviceCommand.template as Record<string, unknown>,
@@ -1123,6 +1129,8 @@ async function executeDeviceTool(
   const ep = (rendered.payload as Record<string, unknown>)?.executeParam as Record<string, unknown> | undefined;
   const intentName = ep?.intentName as string | undefined;
   if (!intentName) throw new InvokeError("INVALID_TOOL_DEFINITION", "deviceCommand missing executeParam.intentName");
+  const intentRejection = getDeviceToolRejection(sessionCtx, DEVICE_TOOL_BY_INTENT.get(intentName));
+  if (intentRejection) throw new InvokeError("DEVICE_TOOL_BLOCKED", intentRejection);
 
   log.log("[INVOKE-DEVICE] executing device tool", {
     toolCallId, toolName: definition.toolName, bundleName: definition.bundleName,
