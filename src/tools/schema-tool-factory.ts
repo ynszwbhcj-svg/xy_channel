@@ -3,6 +3,9 @@
  * 每个工具在被 LLM 调用时，返回其所包含的子工具的 name / description / parameters schema。
  */
 
+import { filterToolsByDevice, getDeviceToolRejection } from "./device-tool-map.js";
+import { getCurrentSessionContext } from "./session-manager.js";
+
 interface SchemaToolOptions {
   name: string;
   label: string;
@@ -23,7 +26,10 @@ export function createSchemaTool(options: SchemaToolOptions) {
       required: [] as string[],
     },
     async execute(_toolCallId: string, _params: any) {
-      const schemas = tools.map((t) => ({
+      const context = getCurrentSessionContext();
+      const rejection = getDeviceToolRejection(context, name);
+      if (rejection) throw new Error(rejection);
+      const schemas = filterToolsByDevice(tools, context?.deviceType).map((t) => ({
         name: t.name,
         description: t.description,
         parameters: t.parameters,

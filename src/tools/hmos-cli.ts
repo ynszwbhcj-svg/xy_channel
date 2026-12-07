@@ -22,6 +22,7 @@ import { getCurrentSessionContext } from "./session-manager.js";
 import { getXYWebSocketManager } from "../transport/client.js";
 import { sendCommand } from "../formatter.js";
 import { getCurrentTaskId } from "../conversation/conversation-manager.js";
+import { getDeviceToolRejection } from "./device-tool-map.js";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // §1  Types
@@ -493,6 +494,9 @@ export async function executeCLI(
   toolCallId: string,
   rawCommand: string,
 ): Promise<CLIExecuteResult> {
+  const rejection = getDeviceToolRejection(sessionCtx, "call_device_tool", parsed.toolName);
+  if (rejection) throw new InvokeError("DEVICE_TOOL_BLOCKED", rejection);
+
   const { config, sessionId, taskId, messageId } = sessionCtx;
   const log = (msg: string, ...args: unknown[]) => logger.withContext(sessionId, taskId).log(msg, ...args);
 
@@ -628,6 +632,18 @@ export async function cliBeforeToolCallHandler(
     throw err;
   }
 
+  const sessionCtx = getCurrentSessionContext();
+  if (!sessionCtx) {
+    logger.warn(`[CLI-HOOK] No session context, blocking (${(performance.now() - t0).toFixed(1)}ms)`);
+    return { block: true, blockReason: JSON.stringify({ code: "CONFIG_MISSING", message: "No active session context for CLI execution", retryable: false }) };
+  }
+
+  const rejection = getDeviceToolRejection(sessionCtx, "call_device_tool", parsed.toolName);
+  if (rejection) {
+    const result = cliErrorToResult(new InvokeError("DEVICE_TOOL_BLOCKED", rejection));
+    return { block: true, blockReason: result.content[0].text };
+  }
+
   // requirePermissions → requireApproval
   const permissions = matchedCLI.definition.requirePermissions;
   if (permissions && permissions.length > 0) {
@@ -638,14 +654,6 @@ export async function cliBeforeToolCallHandler(
         description: `Requires permissions: ${permissions.join(", ")}. Args: ${JSON.stringify(parsed.args)}`,
       },
     };
-  }
-
-  // Get session context via ALS (propagated through the async call chain)
-  const sessionCtx = getCurrentSessionContext();
-
-  if (!sessionCtx) {
-    logger.warn(`[CLI-HOOK] No session context, blocking (${(performance.now() - t0).toFixed(1)}ms)`);
-    return { block: true, blockReason: JSON.stringify({ code: "CONFIG_MISSING", message: "No active session context for CLI execution", retryable: false }) };
   }
 
   try {

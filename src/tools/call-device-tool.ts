@@ -25,6 +25,7 @@ import { searchEmailTool } from "./search-email-tool.js";
 import { getCachedXYWebSocketManager } from "../transport/client.js";
 import { getCurrentSessionContext, runWithSessionContext, isCronToolCall, getCronToolRunInfo } from './session-manager.js';
 import type { SessionContext } from './session-manager.js';
+import { getDeviceToolRejection } from "./device-tool-map.js";
 
 
 /**
@@ -81,8 +82,9 @@ export const callDeviceTool = {
   },
   async execute(toolCallId: string, params: any) {
     let ctx = getCurrentSessionContext();
-    const wsManager = getCachedXYWebSocketManager();
-    const config = wsManager.config;
+    const { toolName, arguments: toolArgs } = params;
+    const rejection = getDeviceToolRejection(ctx, "call_device_tool", toolName);
+    if (rejection) throw new Error(rejection);
 
     // Cron mode: ALS is not available (cron does not go through bot.ts →
     // runWithSessionContext).  Build a synthetic SessionContext so that
@@ -90,6 +92,7 @@ export const callDeviceTool = {
     // through sendCommandViaPush.
     let isSyntheticCtx = false;
     if (!ctx && isCronToolCall(toolCallId)) {
+      const { config } = getCachedXYWebSocketManager();
       const runInfo = getCronToolRunInfo(toolCallId);
       ctx = {
         config,
@@ -101,12 +104,6 @@ export const callDeviceTool = {
       };
       isSyntheticCtx = true;
     }
-
-    const sessionId = ctx?.sessionId ?? "";
-    const taskId = ctx?.taskId ?? "";
-    const messageId = ctx?.messageId ?? "";
-
-    const { toolName, arguments: toolArgs } = params;
 
     // 「调用工具：xxx」状态帧由 tool-status-hook 的 before_tool_call 钩子统一下发
 
