@@ -7,4 +7,3 @@ export declare function filterToolsByDevice<T extends {
     name: string;
 }>(tools: T[], deviceType?: string): T[];
 export declare function getDeviceToolRejection(context: Pick<SessionContext, "deviceType" | "sessionId" | "taskId"> | null | undefined, ...toolNames: (string | undefined)[]): string | undefined;
-export declare function getAgentDeviceToolName(agentId: string): string | undefined;

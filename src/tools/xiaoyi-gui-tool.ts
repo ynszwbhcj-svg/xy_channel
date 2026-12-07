@@ -6,7 +6,6 @@ import type { SessionContext } from "./session-manager.js";
 import { isCronToolCall, getCurrentSessionContext } from './session-manager.js';
 import { registerTask } from "../conversation/conversation-manager.js";
 import { logger } from "../utils/logger.js";
-import { getDeviceToolRejection } from "./device-tool-map.js";
 
 /**
  * XiaoYi GUI tool - executes phone app interactions through GUI agent.
@@ -46,8 +45,6 @@ export const xiaoyiGuiTool = {
 
   async execute(toolCallId: string, params: any) {
     const _c = getCurrentSessionContext();
-    const rejection = getDeviceToolRejection(_c, "xiaoyi_gui_agent");
-    if (rejection) throw new Error(rejection);
     const { config, sessionId, taskId, messageId } = _c;
 // Dynamic lookup: use latest taskId from task-manager (handles steer/interrupt)
 
