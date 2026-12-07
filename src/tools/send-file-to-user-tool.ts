@@ -136,6 +136,8 @@ a. fileLocalUrls 与 fileRemoteUrls 任意一个不为空即可，两者都提�
 
 注意事项：
 a. 支持传入数组或 JSON 字符串格式
+   数组示例：{"fileLocalUrls":["/tmp/a.pdf"]}
+   JSON 数组字符串示例：{"fileLocalUrls":"[\\"/tmp/a.pdf\\"]"}
 b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如果超时或失败，最多重试一次`,
   parameters: {
     type: "object",

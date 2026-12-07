@@ -280,7 +280,11 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler();
   session.assembler = assembler;
-  const outboundQueue = session.outboundQueue;
+  const isOutputStale = (): boolean =>
+    isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
+  const outboundQueue = session.outboundQueue.forDispatcher(
+    (deliveryTaskId) => isOutputStale() || deliveryTaskId !== getActiveTaskId(),
+  );
   // 终态帧延迟：正文 artifact 与终态帧几乎同一毫秒发出，下游服务端对长正文
   // 走慢速管道会把正文延迟到最后投递，导致微服务先收到终态帧（0 关闭）。
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
@@ -307,9 +311,6 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
   const stopStatusInterval = () => {
     stopStatusHeartbeat(sessionId);
   };
-
-  const isOutputStale = (): boolean =>
-    isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
 
   const finishIdle = async (preserveHeartbeat: boolean): Promise<void> => {
     if (!preserveHeartbeat) {
@@ -490,10 +491,6 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
         // 时机门控（见 conversation-manager.deliverSubagentFinalResult）。
         clearTurnInflight(sessionId, taskId);
 
-        // steer 抑制窗口兜底解除：turn 进入收尾，终态序列（合并终帧）必须
-        // 正常下发（正常路径窗口已在首个 deliver 处解除，此处仅兜底）
-        liftSteerSuppression(sessionId);
-
         // 取消的 turn 已由 tasks/cancel 回复 canceled；被新 dispatcher 接替的
         // 旧 turn 也不得发送失败/成功终帧，尤其不能动态挂到新 taskId。
         if (isOutputStale()) {
@@ -505,6 +502,10 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
           await finishIdle(superseded);
           return;
         }
+
+        // steer 抑制窗口兜底解除：turn 进入收尾，终态序列（合并终帧）必须
+        // 正常下发（正常路径窗口已在首个 deliver 处解除，此处仅兜底）
+        liftSteerSuppression(sessionId);
 
         // ── Subagent wait state check ─────────────────────────────
         // If this session has pending subagent completions, suppress final:true
@@ -743,6 +744,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
               });
 
               await outboundQueue.whenIdle();
+              if (isOutputStale()) return;
               finalSent = true;
               if (waitState) {
                 clearWaitState(sessionId, "main-final-delivered", taskId);
@@ -834,6 +836,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
               });
 
               await outboundQueue.whenIdle();
+              if (isOutputStale()) return;
               finalSent = true;
               setSessionState(sessionId, "failed");
               scopedLog().log(`[ON-IDLE] Sent error response, code=99921111`);
@@ -876,7 +879,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
         // 的模型调用已能看到 steer 注入的内容，产出归属第 N+1 轮，恢复下发。
         // （deliver 只在 run 收尾触发、onIdle 仅兜底，都不能作解除点；窗口
         // 内各流式回调只丢帧不记账，此处无需清理装配器/快照。）
-        if (!isSteerSuppressed(sessionId)) return;
+        if (isOutputStale() || !isSteerSuppressed(sessionId)) return;
         // 思考段遗留状态复位（与 deliver 兜底路径同理），并复位流式活动标记：
         // 此刻起至新消息首帧之间到来的 steer 不应误判"有在途产出"而再置窗口
         // —— 新调用已能看到 steer，其产出本应直接放行。
@@ -958,6 +961,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
       },
 
       onReasoningEnd: async () => {
+        if (isOutputStale()) return;
         // SDK thinking_end：标记本 turn reasoning 结束。帧序列：先补一帧
         // status-update（"已完成深度思考"，pin 思考段 streamingTextId），再发
         // 思考块结束标记帧 —— 端侧先落定状态文案，再由 lastChunk=true 收起

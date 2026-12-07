@@ -54,6 +54,7 @@ vi.mock("../src/utils/logger.js", () => ({
 
 import { createXYReplyDispatcher } from "../src/dispatch/reply-dispatcher.js";
 import {
+  completeTask,
   deleteSession,
   getOrCreateSession,
   listSessions,
@@ -66,6 +67,8 @@ import {
   noteStreamActivity,
   releaseSteerSuppression,
 } from "../src/utils/steer-suppression.js";
+
+import { isReasoningFinished } from "../src/utils/reasoning-state.js";
 
 function mockDispatcherFactory() {
   mocks.createDispatcher.mockImplementation((options) => ({
@@ -105,6 +108,25 @@ describe("steer suppression window", () => {
       deleteSession(session.sessionId);
     }
     vi.clearAllMocks();
+  });
+
+  it("late callbacks and cleanup preserve the replacement dispatcher's steer window", async () => {
+    const sessionId = "replacement-steer";
+    registerTask(sessionId, "old", "old-message");
+    const old = createDispatcher(sessionId, "old", "old-message");
+    registerTask(sessionId, "new", "new-message");
+    const current = createDispatcher(sessionId, "new", "new-message");
+    registerTask(sessionId, "steered", "steered-message");
+    markSteerSuppression(sessionId);
+
+    old.replyOptions.onAssistantMessageStart();
+    await old.replyOptions.onReasoningEnd();
+    expect(isReasoningFinished("steered")).toBe(false);
+    await old.dispatcher.onIdle();
+    completeTask(sessionId, "old");
+    expect(isSteerSuppressed(sessionId)).toBe(true);
+    current.replyOptions.onAssistantMessageStart();
+    expect(isSteerSuppressed(sessionId)).toBe(false);
   });
 
   it("lifts at assistant message_start: N+1 turn reasoning/text flows, in-flight frames dropped", async () => {
