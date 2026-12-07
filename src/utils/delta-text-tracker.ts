@@ -11,6 +11,11 @@
 //     → 判定为新一轮模型回复，基线复位后整段作为增量叠加下发；
 //   - 思考（reasoning）：SDK 推送思考块级全量快照，快照延伸部分即增量；
 //     新思考块（快照不再延伸已下发内容）整段作为增量叠加；
+//   - 终帧增量（computeFinalBodyDelta）单独按"端侧已展示累计正文"对齐
+//     canonical：SDK 按 content 块给正文快照时（text/thinking/text 交错，
+//     后块从 0 重新累计），流式增量拼接已等于 canonical，但 bodySent 只
+//     记最后一块——若用普通延伸判定会把 canonical 整段二次下发（端侧
+//     append 叠加显示重复）。
 // turn 结束（final 帧发出）/ 任务链清理 / 会话销毁时释放。
 //
 // 叶子模块：不依赖 conversation/dispatch 层。
@@ -18,6 +23,8 @@
 interface DeltaTextState {
   /** 正文：本模型轮已下发的累计文本（跨轮边界复位）。 */
   bodySent: string;
+  /** 正文：端侧已展示累计文本（本 turn 内所有下发增量的拼接，跨轮不复位）。 */
+  bodyAccumulated: string;
   /** 思考：已下发的累计快照（同 turn 内跨思考块叠加）。 */
   reasoningSent: string;
 }
@@ -28,7 +35,7 @@ const stateBySession = new Map<string, DeltaTextState>();
 function getOrCreateState(sessionId: string): DeltaTextState {
   let state = stateBySession.get(sessionId);
   if (!state) {
-    state = { bodySent: "", reasoningSent: "" };
+    state = { bodySent: "", bodyAccumulated: "", reasoningSent: "" };
     stateBySession.set(sessionId, state);
   }
   return state;
@@ -38,16 +45,53 @@ function getOrCreateState(sessionId: string): DeltaTextState {
  * 计算正文增量：fullText 相对已下发内容的新增部分。
  * fullText 延伸已下发内容时增量为延伸段；不再延伸（跨模型轮重置 /
  * canonical 权威改写）时判定新一轮，已下发基线复位，整段作为增量叠加。
+ * 下发的增量同时累加进 bodyAccumulated（端侧展示内容，供终帧对齐）。
  */
 export function computeBodyDelta(sessionId: string, fullText: string): string {
   const state = getOrCreateState(sessionId);
   if (state.bodySent && fullText.startsWith(state.bodySent)) {
     const delta = fullText.slice(state.bodySent.length);
     state.bodySent = fullText;
+    state.bodyAccumulated += delta;
     return delta;
   }
   state.bodySent = fullText;
+  state.bodyAccumulated += fullText;
   return fullText;
+}
+
+/**
+ * 计算终帧正文增量（合并终帧专用）：canonical 对齐端侧已展示内容。
+ * SDK 按 content 块给正文快照时（text/thinking/text 交错，后块从 0 重新
+ * 累计），流式增量序列拼接 = canonical，但 bodySent 只记最后一块——普通
+ * computeBodyDelta 判定不延伸会把 canonical 整段二次下发（端侧 append
+ * 叠加显示重复）。本函数按四档对齐：
+ *   1. canonical 延伸上一块快照（patched-tail 缺尾补齐）→ 只发尾段；
+ *   2. 已展示累计覆盖 canonical（含相等、canonical 截断更短）→ 空载；
+ *   3. canonical 延伸已展示累计 → 只发尾段；
+ *   4. 均不命中 → 整段（跨轮叠加兜底语义，同 computeBodyDelta 复位分支）。
+ */
+export function computeFinalBodyDelta(sessionId: string, canonical: string): string {
+  const state = getOrCreateState(sessionId);
+  if (!canonical) return "";
+  if (state.bodySent && canonical.startsWith(state.bodySent)) {
+    const delta = canonical.slice(state.bodySent.length);
+    state.bodySent = canonical;
+    state.bodyAccumulated += delta;
+    return delta;
+  }
+  if (state.bodyAccumulated) {
+    if (state.bodyAccumulated.startsWith(canonical)) return "";
+    if (canonical.startsWith(state.bodyAccumulated)) {
+      const delta = canonical.slice(state.bodyAccumulated.length);
+      state.bodyAccumulated = canonical;
+      state.bodySent = canonical;
+      return delta;
+    }
+  }
+  state.bodyAccumulated += canonical;
+  state.bodySent = canonical;
+  return canonical;
 }
 
 /**
