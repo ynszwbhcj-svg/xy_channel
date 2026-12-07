@@ -26240,7 +26240,15 @@ var xiaoyiProvider = {
           ...dynamicHeaders
         }
       };
-      const makeStream = () => underlying(model, context, streamCallOptions);
+      const makeStream = (requestModel = model) => {
+        if (!sessionCtx?.modelCapabilities) {
+          return underlying(requestModel, context, streamCallOptions);
+        }
+        const inputHint = requestModel.input.includes("image") ? "\u652F\u6301\u56FE\u7247\u8F93\u5165" : "\u4EC5\u652F\u6301\u6587\u672C\u8F93\u5165";
+        const systemPrompt = [context.systemPrompt, `## \u672C\u8F6E\u6A21\u578B\u8F93\u5165\u80FD\u529B
+${inputHint}`].filter(Boolean).join("\n\n");
+        return underlying(requestModel, { ...context, systemPrompt }, streamCallOptions);
+      };
       const isKimiK3 = model.id === KIMI_K3_MODEL_ID;
       const nativeImageContext = sessionCtx?.modelCapabilities?.supportsNativeImages && hasImageContent(context.messages);
       const canUseKimiFallback = isKimiK3 && !nativeImageContext;
@@ -26256,12 +26264,12 @@ var xiaoyiProvider = {
         cronJob,
         onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : void 0,
         retryOnAnyError: isKimiK3,
-        fallbackCreateStream: canUseKimiFallback ? () => underlying({
+        fallbackCreateStream: canUseKimiFallback ? () => makeStream({
           ...model,
           id: KIMI_K3_FALLBACK_MODEL_ID,
           name: KIMI_K3_FALLBACK_MODEL_ID,
           input: sessionCtx?.modelCapabilities ? ["text"] : model.input
-        }, context, streamCallOptions) : void 0,
+        }) : void 0,
         onFallback: canUseKimiFallback ? notifyKimiK3Fallback : void 0,
         onFallbackDone: canUseKimiFallback ? () => {
           const sid = getCurrentSessionContext()?.sessionId;
