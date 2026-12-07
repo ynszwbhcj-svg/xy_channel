@@ -26,6 +26,9 @@ export interface SendA2AResponseParams {
     errorCode?: number | string;
     errorMessage?: string;
     log?: boolean;
+    /** 显式 pin 的 streamingTextId（如 subagent 文本流：start 帧/过程帧/合并
+     *  终帧复用同一 id）；缺省 drain 时 get-or-create 当前 turn 在役 id。 */
+    streamingTextId?: string;
 }
 /**
  * Send an A2A artifact update response.

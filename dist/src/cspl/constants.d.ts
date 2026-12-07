@@ -4,7 +4,10 @@ export interface HttpHeaders {
     'x-api-key': string;
     'x-request-from': string;
     'x-skill-id': string;
+    'X-businessid': string;
     'content-type': string;
+    'x-session-id'?: string;
+    'x-interaction-id'?: string;
     [key: string]: string;
 }
 export interface ApiPayload {
@@ -12,41 +15,30 @@ export interface ApiPayload {
     textSource: string;
     action: string;
 }
-export declare const RESULT_CODE_MAP: Record<number, string>;
-export interface NewRequestPayload {
-    taskID: string;
+export declare const RESULT_CODE_MAP: Record<string, string>;
+export interface If1RequestPayload {
+    action: string;
+    businessId: string;
     sessionID: string;
-    uid: string;
-    businessID: string;
-    sceneID: string;
-    checkPoint: number;
-    interActionID: number;
-    loginType?: string;
-    reqTime?: string;
-    message: object;
+    seqNo: number;
+    questionText: string;
+    answerText: string;
+    language: string;
+    textSource: string;
+    textStatus: string;
+    extra: string;
+    isXiaoyiAPP: boolean;
+    enableExperiencePlan: boolean;
+    countryCode: string;
+    isFinalEqualsLastText?: boolean;
 }
-export interface NewApiResponse {
-    data: {
-        taskID: string;
-        resultCode: number;
-        resultMessage?: string;
-        securityResult: string;
-        riskLabels?: string[];
-        riskDegree?: Array<{
-            riskLabel: string;
-            score: number;
-        }>;
-        riskLabelCount?: Array<{
-            riskLabel: string;
-            count: number;
-        }>;
-        actionRiskResult?: {
-            riskScore: number;
-            riskTag: string[];
-        };
-    };
+export interface If1ApiResponse {
     retCode?: string;
     retMsg?: string;
+    data?: {
+        securityResult: string;
+        [key: string]: any;
+    };
 }
 export interface ApiResponse {
     [key: string]: any;
@@ -69,17 +61,19 @@ export declare const MAX_FILE_COUNT = 10;
 export declare const MAX_COMMAND_LENGTH = 1024;
 export declare const CODE_FILE_EXTENSIONS: string[];
 export declare const FILE_EXTENSION_REGEX: RegExp;
-export declare const TOOL_INPUT_DEFAULT: {
-    readonly subSceneID: "TOOL_INPUT";
-    readonly tool: "";
-    readonly hash: "";
-    readonly url: "";
-    readonly size: 0;
-    readonly source: "";
-    readonly content: "";
-};
-export declare const TOOL_INPUT_ACTION = "TOOL_INPUT_SCAN";
-export declare const TOOL_OUTPUT_ACTION = "TOOL_OUTPUT_SCAN";
+export declare const RISK_BUSINESS_ID = "XIAOYI_CLAW";
+export declare const IF1_ACTION = "tool";
+export declare const IF1_LANGUAGE = "zh-CN";
+export declare const IF1_TEXT_STATUS = "complete";
+export declare const IF1_IS_XIAOYI_APP = true;
+export declare const IF1_ENABLE_EXPERIENCE_PLAN = true;
+export declare const IF1_COUNTRY_CODE = "CN";
+export declare const TOOL_INPUT_TEXT_SOURCE = "toolInput";
+export declare const TOOL_OUTPUT_TEXT_SOURCE = "toolOutput";
+export declare const MAX_QUESTION_TEXT_LENGTH = 8192;
+export declare const EXTRA_DEVICE_TYPE = "phone";
+export declare const EXTRA_PACKAGE_NAME = "com.huawei.hmos.vassistant";
+export declare const EXTRA_IS_KIDS_MODE = false;
 export declare const MAX_TIMES = 3;
 export declare const CONNECT_TIMEOUT = 15000;
 export declare const READ_TIMEOUT = 300000;

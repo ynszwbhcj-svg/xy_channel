@@ -51,17 +51,21 @@ export declare function rotateStreamingTextSegment(params: {
 }): Promise<string>;
 /**
  * 思考→正文类型切换（高版本链路）：正文段首帧产生前调用（reply-dispatcher
- * 的 onPartialReply 流式路径 / deliver 非流式回退路径）。思考与正文不共用
- * streamingTextId —— 当前 id 段携带过思考内容时，正文首帧起轮换为新 id：
+ * 的 onPartialReply 流式路径 / deliver 非流式回退路径），以及正文→思考
+ * 切换之后正文恢复时再次调用（交错思考后回到正文 —— 由段类型 latch 判定
+ * 当前 id 段为思考段，不再依赖「装配器有内容/正文首帧已发出」的一次性
+ * 门控）。思考与正文不共用 streamingTextId —— 当前 id 段为思考段时，
+ * 正文首帧起轮换为新 id：
  *   1. 先等出站队列排空 —— 在途思考帧（id 入队时已 pin）与 lazy 读 id 的
  *      status-update 旁路帧均以旧 id 落定；
  *   2. 思考流块仍未闭合（SDK 未发 thinking_end 的防御路径）时，先补一帧
  *      status-update（"已完成深度思考"，pin 思考段 id），再以旧 id 补发
  *      该段完整文本（lastChunk=true）并再次等排空；
- *   3. 轮换 streamingTextId —— 正文帧自首帧起使用新 id。
- * 不轮换的情形（返回在役 id）：当前段无思考内容（纯正文段，id 已是新起点）、
- * 正文内容已出现（调用点应在新段首帧之前；重复调用幂等）、低版本链路
- * （无分段能力，整轮 turn 单 id）。
+ *   3. 轮换 streamingTextId —— 正文帧自首帧起使用新 id（段类型 latch 复位
+ *      为正文段）。
+ * 不轮换的情形（返回在役 id）：当前 id 段不是思考段（纯正文段，id 已是
+ * 新起点；重复调用幂等）、无思考内容、低版本链路（无分段能力，整轮 turn
+ * 单 id）。
  * 与 rotateStreamingTextSegment 的分工：工具边界无条件拆分文本段（每个
  * 独立思考文本段都是独立的 streamingTextId）；思考→正文的类型切换点在
  * 正文首帧产生处，由本函数收口。
@@ -72,6 +76,33 @@ export declare function rotateStreamingTextForBodyStart(params: {
     taskId: string;
     messageId: string;
 }): Promise<string>;
+/**
+ * 正文→思考类型切换（高版本链路）：reply-dispatcher.onReasoningStream 在
+ * 思考帧 pin 之前调用。思考与正文不共用 streamingTextId —— 正文开始之后
+ * 才到达的思考帧（SDK message_end 兜底全量补发 / provider 迟到的第二个
+ * 思考块）此前会 pin 到正文 id 上，导致思考与正文共用 streamingTextId；
+ * 当前 id 段为正文段（已发出/在队正文帧）时，新思考块首帧起轮换：
+ *   1. 正文旧段收尾：装配器有内容时，以当前（旧）id 经出站队列补发一帧
+ *      旧段完整全文本（lastChunk=true）并等排空 —— 旧正文段完整闭合；
+ *   2. 装配器带基线切分（cutSegment(true)）—— SDK 快照在同一模型调用内
+ *      跨切换续流仍含切换前文本，后续正文帧（正文恢复轮换之后）只携带
+ *      剥离基线后的增量，不与旧 id 段重复叠加；
+ *   3. 思考段基线切分（cutReasoningSegment）—— 新 id 的思考帧只携带
+ *      剥离基线后的增量段（如 message_end 兜底全量快照只下发新增部分）；
+ *   4. 轮换 streamingTextId（段类型 latch 置位为思考段，同步置位先于一切
+ *      await —— 并发的下一帧思考回调据此跳过重复切换）。
+ * 不切换的情形（返回 null）：当前 id 段已是思考段（思考续流/重复调用
+ * 幂等）、当前 id 尚无正文内容（正文未开始，思考帧直接 pin 当前 id 即
+ * 可）、低版本链路（无分段能力，整轮 turn 单 id）。
+ * 正文恢复由 rotateStreamingTextForBodyStart 收口（段类型 latch 为思考段
+ * 时再次轮换，正文段获得自己的新 id）。
+ */
+export declare function rotateStreamingTextForReasoningStart(params: {
+    config: XYChannelConfig;
+    sessionId: string;
+    taskId: string;
+    messageId: string;
+}): Promise<string | null>;
 /**
  * 正文轮次开始（高版本链路）：在正文段首帧入队之前调用（reply-dispatcher
  * 的 onPartialReply 流式路径 / deliver 非流式回退路径 / 子任务终态正文帧
@@ -173,8 +204,10 @@ export declare function markSubagentEnded(sessionKey: string): SubagentWaitTrans
 export declare function markParentSettled(sessionId: string, taskId: string): SubagentWaitTransition | null;
 /**
  * 存储从 xyOutbound.sendText 捕获的完成文本。不递增交付计数。
+ * 返回累计后的全文本（completionTexts.join("\n\n")）—— subagent 文本流
+ * 过程帧据此以 append:false 累计下发；无等待态或空文本返回 null。
  */
-export declare function addCompletionText(sessionId: string, taskId: string, text: string): void;
+export declare function addCompletionText(sessionId: string, taskId: string, text: string): string | null;
 export declare function getWaitState(sessionId: string, taskId?: string): SubagentWaitState | null;
 export declare function hasWaitState(sessionId: string, taskId?: string): boolean;
 export declare function clearWaitState(sessionId: string, reason: string, taskId?: string): SubagentWaitState | null;

@@ -25,9 +25,24 @@ export declare class StreamAssembler {
     private currentModelText;
     /** deliver(kind=final) 捕获的权威最终文本（最后一次模型调用的 canonical 文本）。 */
     private canonicalFinalText;
+    /**
+     * 带基线切分的基线前缀：正文段中途切换（正文→思考切换，见
+     * conversation-manager.rotateStreamingTextForReasoningStart）时锁存为
+     * 切换前的全文本。SDK 全量快照跨切换续流仍含切换前文本，getFullText()
+     * 剥离该前缀 —— 新 id 的正文帧只携带增量，不与旧 id 段内容重复叠加。
+     * 工具边界切分（cutSegment() 不带参数）不锁存基线：新模型调用的快照
+     * 天然不含旧段文本（前缀不匹配时剥离逻辑自动失效）。
+     */
+    private cutBaseText;
     /** 跨模型调用边界是否累加历史轮文本（低版本链路置 false，见 StreamAssemblerOptions）。 */
     private readonly accumulateModelSegments;
     constructor(options?: StreamAssemblerOptions);
+    /**
+     * 剥离带基线切分的基线前缀：已锁存段在入库时已剥离（段内文本始终为
+     * 增量段语义）；canonical 入库/当前模型文本读出时同样剥离。前缀不匹配
+     * （工具边界后新模型调用的新快照）原样返回。
+     */
+    private stripCutBase;
     /**
      * onPartialReply 喂入。text 是当前模型调用的累计清洗文本（非增量）。
      * 同一调用内 text 递增；跨调用时 text 刷新（!startsWith），此时把上一个
@@ -58,7 +73,7 @@ export declare class StreamAssembler {
      * fullText 就是 canonical 本身。
      */
     finalize(): FinalizeResult;
-    /** 全文本：已锁存段以 "\n" 连接，再接当前模型文本。 */
+    /** 全文本：已锁存段以 "\n" 连接，再接当前模型文本（读出时剥离基线）。 */
     getFullText(): string;
     /** 是否有任何已装配内容（已锁存段或当前模型文本非空）。 */
     hasContent(): boolean;
@@ -67,10 +82,15 @@ export declare class StreamAssembler {
      * 已装配内容（含当前模型文本）全部移出全文本 —— 之后的
      * getFullText()/finalize() 只返回边界之后新段的文本，新 streamingTextId
      * 的文本帧不再叠加携带旧 id 段的内容。
+     * withBaseline=true（正文段中途切换：正文→思考切换）时把切分前全文本
+     * 锁存为基线前缀：SDK 快照在同一模型调用内跨切换续流仍含切换前文本，
+     * 后续读出（getFullText/锁存段入库）剥离该前缀，只保留增量。
+     * withBaseline=false（工具边界）：新模型调用的快照不含旧段文本，无需
+     * 基线（直接清空，前缀剥离随之失效）。
      * canonical 权威文本只在 turn 末尾 deliver(kind=final) 时捕获（晚于任何
      * 切分），不在此处清除。无内容时为 no-op。
      */
-    cutSegment(): void;
+    cutSegment(withBaseline?: boolean): void;
     /** 新 turn 清空（dispatcher 创建时调用；终帧发出后也应复位）。 */
     reset(): void;
 }

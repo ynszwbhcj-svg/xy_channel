@@ -4,12 +4,13 @@ export declare function buildSkillScanPayload(targetHash: string, downloadUrl: s
     apiKey: string;
     uid: string;
     serviceUrl: string;
-}, sessionID: string): {
+}, sessionID: string, callName?: string): {
     taskID: string;
     sessionID: string;
     interActionID: number;
     uid: string;
     businessID: string;
+    sceneID: string;
     reqTime: string;
     action: string;
     checkPoint: number;
