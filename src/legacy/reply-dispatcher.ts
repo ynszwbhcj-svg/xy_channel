@@ -23,7 +23,7 @@ import {
 } from "../conversation/conversation-manager.js";
 import { startLegacyStatusHeartbeat, stopLegacyStatusHeartbeat, deliverLegacySubagentFinalResult } from "./keepalive.js";
 import { StreamAssembler } from "../conversation/stream-assembler.js";
-import { computeBodyDelta, computeReasoningDelta, releaseDeltaTextTracker } from "../utils/delta-text-tracker.js";
+import { computeBodyDelta, computeFinalBodyDelta, computeReasoningDelta, releaseDeltaTextTracker } from "../utils/delta-text-tracker.js";
 
 // ⚙️ 前缀是 openclaw 系统消息稳定标记（infra/system-message.ts SYSTEM_MARK）。
 // ACP 绑定会话 turn 结束会以 kind=final 尾随投递系统诊断通知（如
@@ -564,12 +564,12 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
               });
 
               // 🔑 合并终帧（append:true, final:true）：增量下发语义 —— 帧
-              // 只携带相对已下发内容的尾段（流式缺尾在此补齐，思考和正文同
-              // turn 叠加展示，见 utils/delta-text-tracker）；已发完时为空载
-              // 终帧（仅标记流结束）。异常空文本同样落为空增量。
-              const finalDelta = fullFinalText
-                ? computeBodyDelta(sessionId, fullFinalText)
-                : "";
+              // 只携带相对端侧已展示内容的尾段（流式缺尾在此补齐，思考和正文
+              // 同 turn 叠加展示，见 utils/delta-text-tracker）；已发完时为空
+              // 载终帧（仅标记流结束）。SDK 按块给正文快照（text/thinking/text
+              // 交错）时 finalize 的 canonical 与流式增量拼接等价，必须按已展
+              // 示累计对齐（computeFinalBodyDelta），否则整段二次下发显示重复。
+              const finalDelta = computeFinalBodyDelta(sessionId, fullFinalText);
               outboundQueue.enqueue({
                 taskId: terminalTaskId,
                 label: "terminal-final",
