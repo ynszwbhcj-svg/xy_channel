@@ -42,13 +42,16 @@ function deferred() {
   return { promise, resolve };
 }
 async function drain() { for (let i = 0; i < 25; i++) await Promise.resolve(); }
-function message(id: string, input: unknown = ["text", "image"], options: { session?: string; image?: boolean; model?: string } = {}) {
+function message(id: string, input: unknown = ["text", "image"], options: { session?: string; image?: boolean; model?: string; deviceType?: string } = {}) {
   const sessionId = options.session ?? "a";
   return {
     jsonrpc: "2.0", method: "tasks/send", id,
     params: { sessionId, id: `task-${id}`, message: { parts: [
       { kind: "text", text: id },
-      { kind: "data", data: { variables: { clientVariables: { modelName: options.model ?? "Vision", modelInput: input } } } },
+      { kind: "data", data: { variables: {
+        clientVariables: { modelName: options.model ?? "Vision", modelInput: input },
+        systemVariables: { device_type: options.deviceType },
+      } } },
       ...(options.image ? [{ kind: "file", file: { name: "picture.png", mimeType: "image/png", uri: "https://image.invalid/picture.png" } }] : []),
     ] } },
   };
@@ -137,6 +140,20 @@ describe("monitor multimodal admission", () => {
     gates.get("first")!.resolve();
     await drain();
     expect(ids()).toEqual(["first", "changed"]);
+    expect(mocks.handle.mock.calls[1][0].forceNewTurn).toBe(true);
+  });
+
+  it("starts a fresh run when a request switches from phone to 2in1", async () => {
+    gates.set("phone", deferred());
+    emit(message("phone", ["text"], { deviceType: "phone" }));
+    await drain();
+    emit(message("pc", ["text"], { deviceType: "2in1" }));
+    await drain();
+    expect(ids()).toEqual(["phone"]);
+
+    gates.get("phone")!.resolve();
+    await drain();
+    expect(ids()).toEqual(["phone", "pc"]);
     expect(mocks.handle.mock.calls[1][0].forceNewTurn).toBe(true);
   });
 
