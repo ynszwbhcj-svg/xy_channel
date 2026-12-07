@@ -118,9 +118,3 @@ export function getDeviceToolRejection(
   logger.withContext(sessionId, taskId).warn("[DEVICE-TOOL-BLOCKED]", { deviceType, blockedTool, toolNames });
   return `当前设备（${deviceType}）不支持执行 ${blockedTool}，请勿重试。`;
 }
-
-export function getAgentDeviceToolName(agentId: string): string | undefined {
-  const id = agentId.trim().toLowerCase();
-  if (id === "xiaoyi-gui-agent" || id === "xiaoyi_gui_agent") return "xiaoyi_gui_agent";
-  return undefined;
-}

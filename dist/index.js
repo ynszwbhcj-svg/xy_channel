@@ -27063,11 +27063,6 @@ function getDeviceToolRejection(context, ...toolNames) {
   logger.withContext(sessionId, taskId).warn("[DEVICE-TOOL-BLOCKED]", { deviceType, blockedTool, toolNames });
   return `\u5F53\u524D\u8BBE\u5907\uFF08${deviceType}\uFF09\u4E0D\u652F\u6301\u6267\u884C ${blockedTool}\uFF0C\u8BF7\u52FF\u91CD\u8BD5\u3002`;
 }
-function getAgentDeviceToolName(agentId) {
-  const id = agentId.trim().toLowerCase();
-  if (id === "xiaoyi-gui-agent" || id === "xiaoyi_gui_agent") return "xiaoyi_gui_agent";
-  return void 0;
-}
 
 // src/channel.ts
 init_session_manager();
@@ -27203,8 +27198,6 @@ var xiaoyiGuiTool = {
   },
   async execute(toolCallId, params) {
     const _c = getCurrentSessionContext();
-    const rejection = getDeviceToolRejection(_c, "xiaoyi_gui_agent");
-    if (rejection) throw new Error(rejection);
     const { config, sessionId, taskId, messageId } = _c;
     if (!params.query || typeof params.query !== "string") {
       throw new Error("Missing or invalid required parameter: query must be a non-empty string");
@@ -32476,8 +32469,6 @@ var agentAsSkillTool = {
     if (!params.agentId || typeof params.agentId !== "string") {
       throw new Error("Missing or invalid required parameter: agentId must be a non-empty string");
     }
-    const rejection = getDeviceToolRejection(_c, "agent_as_a_tool", getAgentDeviceToolName(params.agentId));
-    if (rejection) throw new Error(rejection);
     if (!params.query || typeof params.query !== "string") {
       throw new Error("Missing or invalid required parameter: query must be a non-empty string");
     }
