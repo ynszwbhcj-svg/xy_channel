@@ -7,6 +7,7 @@ dist/
 
 # Documentation
 *.md
+!CLAUDE.md
 
 # IDE
 .claude/
