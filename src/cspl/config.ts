@@ -27,12 +27,13 @@ const DEFAULT_CONFIG = {
         timeout: 5000,
     },
     headers: {} as HttpHeaders,
-    // skillId 沿用 0730 侧 a2f07e7 的 IF1 风控接口取值（内联自被删除的 configs.json）
-    skillId: 'moderation-text',
+    // skillId 恢复 IF1 切换前取值（a2f07e7 全量回退，DTS2026121033996），
+    // 回退后的 buildHeadersForCelia 将其作为 x-skill-id 请求头发送
+    skillId: 'ai-security',
     requestFrom: 'openclaw',
     textSource: 'question',
-    // 0730 侧 a2f07e7 已切换风控 IF1 接口：action 由 utils.ts 的 body 构建函数
-    // 以 IF1_ACTION 直接组装，config 不再携带该字段
+    // 回退后 action 常量由 constants.ts 的 TOOL_INPUT_ACTION / TOOL_OUTPUT_ACTION 提供，
+    // config 不携带该字段（与 IF1 切换前一致）
 };
 
 let cachedConfig: Config | null = null;
