@@ -15,7 +15,7 @@ import type { A2ADataEvent } from "../types.js";
 export const searchContactTool = {
   name: "search_contact",
   label: "Search Contact",
-  description: "搜索用户设备上的联系人信息。根据姓名在通讯录中检索联系人详细信息（包括姓名、电话号码、邮箱、组织、职位等）。注意:操作超时时间为60秒,请勿重复调用此工具,如果超时或失败,最多重试一次。",
+  description: "搜索用户设备上的联系人信息。根据姓名在通讯录中检索联系人详细信息（包括姓名、电话号码、邮箱、组织、职位等）。仅当当前用户设备为手机时才调用此工具，否则告知用户当前设备不支持该操作。注意:操作超时时间为60秒,请勿重复调用此工具,如果超时或失败,最多重试一次。",
   parameters: {
     type: "object",
     properties: {
