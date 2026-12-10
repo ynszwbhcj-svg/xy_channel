@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   existsSync: vi.fn(),
   readFileSync: vi.fn(),
   request: vi.fn(),
+  httpsRequest: vi.fn(),
 }));
 
 vi.mock("fs", async (importOriginal) => {
@@ -18,6 +19,11 @@ vi.mock("fs", async (importOriginal) => {
 vi.mock("http", async (importOriginal) => {
   const actual = await importOriginal<typeof import("http")>();
   return { ...actual, request: mocks.request };
+});
+
+vi.mock("https", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("https")>();
+  return { ...actual, request: mocks.httpsRequest };
 });
 
 import { readReportEnvConfig, postJson, REPORT_ENV_FILE_PATH } from "../src/utils/report-env.js";
@@ -84,6 +90,7 @@ describe("readReportEnvConfig", () => {
 describe("postJson", () => {
   beforeEach(() => {
     mocks.request.mockReset();
+    mocks.httpsRequest.mockReset();
   });
 
   function fakeRequestImpl(statusCode: number, responseBody: string) {
@@ -108,22 +115,50 @@ describe("postJson", () => {
   }
 
   it("resolves with status and full response body", async () => {
-    mocks.request.mockImplementation(fakeRequestImpl(200, `{"ok":true}`));
+    mocks.httpsRequest.mockImplementation(fakeRequestImpl(200, `{"ok":true}`));
     const result = await postJson("https://example.test:8443/path", { "content-type": "application/json" }, "{}");
     expect(result).toEqual({ status: 200, body: `{"ok":true}` });
-    const opts = mocks.request.mock.calls[0][0] as Record<string, unknown>;
+    const opts = mocks.httpsRequest.mock.calls[0][0] as Record<string, unknown>;
     expect(opts.method).toBe("POST");
     expect(opts.path).toBe("/path");
   });
 
   it("rejects on request error", async () => {
     const listeners: Record<string, (...args: unknown[]) => void> = {};
-    mocks.request.mockImplementation(() => ({
+    mocks.httpsRequest.mockImplementation(() => ({
       on: (ev: string, fn: (...args: unknown[]) => void) => { listeners[ev] = fn; },
       write: vi.fn(),
       end: vi.fn(() => listeners["error"]?.(new Error("ECONNREFUSED"))),
       destroy: vi.fn(),
     }));
     await expect(postJson("https://example.test/x", {}, "{}")).rejects.toThrow("ECONNREFUSED");
+  });
+
+  it("https 地址走 https.request，无显式端口默认 443", async () => {
+    mocks.httpsRequest.mockImplementation(fakeRequestImpl(200, ""));
+    await postJson("https://example.test/x", {}, "{}");
+    expect(mocks.httpsRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.request).not.toHaveBeenCalled();
+    const opts = mocks.httpsRequest.mock.calls[0][0] as Record<string, unknown>;
+    expect(opts.hostname).toBe("example.test");
+    expect(opts.port).toBe(443);
+  });
+
+  it("https 显式端口透传", async () => {
+    mocks.httpsRequest.mockImplementation(fakeRequestImpl(200, ""));
+    await postJson("https://example.test:8443/x", {}, "{}");
+    expect(mocks.httpsRequest).toHaveBeenCalledTimes(1);
+    const opts = mocks.httpsRequest.mock.calls[0][0] as Record<string, unknown>;
+    expect(opts.port).toBe("8443");
+  });
+
+  it("http 地址走 http.request，无显式端口默认 80", async () => {
+    mocks.request.mockImplementation(fakeRequestImpl(200, ""));
+    await postJson("http://example.test/x", {}, "{}");
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    expect(mocks.httpsRequest).not.toHaveBeenCalled();
+    const opts = mocks.request.mock.calls[0][0] as Record<string, unknown>;
+    expect(opts.hostname).toBe("example.test");
+    expect(opts.port).toBe(80);
   });
 });

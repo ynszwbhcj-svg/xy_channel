@@ -4,7 +4,8 @@
 // 同款键名）——SERVICE_URL + 各模块固定路径；PERSONAL-UID / PERSONAL-API-KEY
 // 作 x-uid / x-api-key。
 
-import * as https from "http";
+import * as http from "http";
+import * as https from "https";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -62,12 +63,15 @@ export function postJson(
 ): Promise<PostJsonResult> {
   return new Promise((resolve, reject) => {
     const urlObj = new URL(url);
-    const req = https.request(
+    // 按协议选传输与默认端口：http→80、https→443。此前把 http 模块别名成
+    // https 导入且默认端口写死 80——https 地址实际发出的是明文 HTTP：
+    // 无显式端口时打到 80（拒绝/400），显式 443 时 TLS 端口收到明文直接重置。
+    const isHttps = urlObj.protocol === "https:";
+    const transport = isHttps ? https : http;
+    const req = transport.request(
       {
         hostname: urlObj.hostname,
-        // 端口按协议取默认值：http→80、https→443。此前固定 443，SERVICE_URL 为
-        // 无显式端口的 http 地址时会把明文 HTTP 发到 443，对端直接 400
-        port: urlObj.port || 80,
+        port: urlObj.port || (isHttps ? 443 : 80),
         path: urlObj.pathname + urlObj.search,
         method: "POST",
         headers,
