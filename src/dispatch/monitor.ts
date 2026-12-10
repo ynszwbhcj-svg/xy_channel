@@ -11,7 +11,6 @@ import { hasActiveTask, listActiveTaskBindings } from "../conversation/conversat
 import { sendA2AResponse, sendDisplayTaskCardData, sendTasksCancelResponse } from "../formatter.js";
 import { sendStatusUpdate as legacySendStatusUpdate } from "../legacy/formatter.js";
 import { markAppVersion, isLegacyAppVersion } from "../utils/app-version.js";
-import { reportSessionTerminal } from "../utils/session-status-reporter.js";
 import { getCurrentStatusCardSeq } from "../utils/status-card-seq.js";
 import { handleTriggerEvent } from "../trigger-handler.js";
 import { handleSelfEvolutionEvent, handleSelfEvolutionStateGetEvent } from "../self-evolution-handler.js";
@@ -299,14 +298,6 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
           pending.cancelReceived = true;
           // 与挤占同理：已应答 cancel 的排队任务不再参与 30s 排队保活。
           admission.removeQueuedMessage(sessionId, cancelTaskId);
-          // 会话状态上报：排队中尚未开始（未报 start）即被取消，直接报 cancel 终态
-          reportSessionTerminal({
-            sessionType: "QUERY",
-            sessionId,
-            turnId: cancelTaskId,
-            status: "cancel",
-            interactionId: typeof cancelTaskId === "string" ? (cancelTaskId.split("&")[1] ?? "") : "",
-          });
           void sendTasksCancelResponse({
             config: account,
             sessionId,

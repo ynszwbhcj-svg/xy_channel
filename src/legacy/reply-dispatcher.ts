@@ -8,7 +8,6 @@ import { clearRunCrossTaskSentFiles, getCurrentSessionContext } from "../tools/s
 import fs from "fs/promises";
 import path from "path";
 import { logger } from "../utils/logger.js";
-import { reportSessionTerminal, isTimeoutLikeError } from "../utils/session-status-reporter.js";
 import { getSelectedEntitlementFailureReply, selectEntitlementFailureReply } from "../utils/entitlement-failure.js";
 import {
   getWaitState,
@@ -433,14 +432,6 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
           scopedLog().log(`[ON-IDLE] Suppressing terminal output for canceled/superseded turn`);
           if (!superseded) {
             setSessionState(sessionId, "canceled");
-            // 会话状态上报：低版本链路 turn 被 tasks/cancel 取消（终态桶去重）
-            reportSessionTerminal({
-              sessionType: "QUERY",
-              sessionId,
-              turnId: taskId,
-              status: "cancel",
-              interactionId: taskId.split("&")[1] ?? "",
-            });
           }
           await finishIdle(superseded);
           return;
@@ -616,14 +607,6 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
                 clearWaitState(sessionId, "main-final-delivered", taskId);
               }
               setSessionState(sessionId, "completed");
-              // 会话状态上报：低版本链路终帧已 flush，turn 成功结束（终态桶去重）
-              reportSessionTerminal({
-                sessionType: "QUERY",
-                sessionId,
-                turnId: taskId,
-                status: "final",
-                interactionId: taskId.split("&")[1] ?? "",
-              });
               scopedLog().log(
                 `[ON-IDLE] Sent final response (append=true, finalDelta.length=${finalDelta.length})`,
               );
@@ -639,14 +622,6 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
             const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure
               ? LOCK_FAILURE_REPLY
               : "任务执行异常，请重试~";
-            // 会话状态上报：失败分支入口即报（在途超时按错误文本分类；终态桶去重）
-            reportSessionTerminal({
-              sessionType: "QUERY",
-              sessionId,
-              turnId: failureTaskId,
-              status: isTimeoutLikeError(lastDispatchError) ? "timeout" : "error",
-              interactionId: failureTaskId.split("&")[1] ?? "",
-            });
             try {
               const runCrossTaskContext = getRunCrossTaskContext();
               if (runCrossTaskContext) {

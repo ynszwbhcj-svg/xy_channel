@@ -1,5 +1,5 @@
 // 上报类模块的公共基础设施：.xiaoyienv 凭证读取 + POST JSON。
-// 从 work-activity-reporter.ts 抽出（session-status-reporter 复用同款约定）：
+// 从 work-activity-reporter.ts 抽出：
 // 接口地址与凭证全部取自 ~/.openclaw/.xiaoyienv（invoke 同款读取方式、
 // 同款键名）——SERVICE_URL + 各模块固定路径；PERSONAL-UID / PERSONAL-API-KEY
 // 作 x-uid / x-api-key。
