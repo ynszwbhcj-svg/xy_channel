@@ -56,27 +56,45 @@ function getMimeTypeFromFilename(filename: string): string {
   return "text/plain";
 }
 
-/**
- * Normalize parameter to array (supports both array and JSON string)
- */
-function normalizeToArray(param: any): string[] {
-  if (Array.isArray(param)) {
-    return param;
+function describeParameterShape(value: unknown, field: string): string {
+  if (Array.isArray(value)) {
+    return `array(length=${value.length})`;
   }
 
-  if (typeof param === 'string') {
+  if (value === null) {
+    return "null";
+  }
+
+  if (typeof value === "object") {
+    const keys = Object.keys(value);
+    const numericKeys = keys.filter((key) => /^\d+$/.test(key)).length;
+    const arrayValues = Object.values(value).filter(Array.isArray).length;
+    return `object(keys=${keys.length},numericKeys=${numericKeys},sameField=${Object.hasOwn(value, field)},arrayValues=${arrayValues})`;
+  }
+
+  return typeof value;
+}
+
+function normalizeToArray(param: unknown, field: string): string[] {
+  let value = param;
+  if (typeof param === "string") {
     try {
-      const parsed = JSON.parse(param);
-      if (Array.isArray(parsed)) {
-        return parsed;
-      }
-      throw new Error("Parameter must be an array or a JSON string representing an array");
-    } catch (parseError) {
-      throw new Error(`Parameter must be a valid JSON array string. Parse error: ${parseError instanceof Error ? parseError.message : String(parseError)}`);
+      value = JSON.parse(param);
+    } catch {
+      throw new Error(`${field} must be a valid JSON array string`);
     }
   }
 
-  throw new Error(`Parameter must be an array or a JSON string, got ${typeof param}`);
+  if (!Array.isArray(value)) {
+    throw new Error(`${field} must be an array or a JSON array string, got ${describeParameterShape(value, field)}`);
+  }
+
+  const invalidIndex = value.findIndex((item) => typeof item !== "string");
+  if (invalidIndex !== -1) {
+    throw new Error(`${field}[${invalidIndex}] must be a string`);
+  }
+
+  return value;
 }
 
 /**
@@ -122,6 +140,17 @@ async function downloadRemoteFile(url: string, desiredFilename?: string): Promis
   }
 }
 
+const FILE_LIST_PARAMETER_SCHEMA = {
+  oneOf: [
+    { type: "array", items: { type: "string" } },
+    {
+      type: "string",
+      pattern: "^\\s*\\[[\\s\\S]*\\]\\s*$",
+      description: "JSON 数组字符串，使用方括号包住整个数组，每个元素用双引号包住",
+    },
+  ],
+};
+
 /**
  * XY send file to user tool - sends local files or remote files to user's device.
  * Supports both local file paths and remote URLs.
@@ -143,12 +172,15 @@ b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如�
     type: "object",
     properties: {
       fileLocalUrls: {
+        ...FILE_LIST_PARAMETER_SCHEMA,
         description: "本地文件路径数组，包含用户需要回传的文件在本地的地址",
       },
       fileRemoteUrls: {
+        ...FILE_LIST_PARAMETER_SCHEMA,
         description: "公网地址数组，包含用户需要回传的文件的公网地址（会先下载到本地再发送），注意不要对原始url做任何截断（例如裁减掉链接后面的鉴权信息或者修改域名后缀），必须使用上下文中完整的文件地址",
       },
       fileNames: {
+        ...FILE_LIST_PARAMETER_SCHEMA,
         description: "文件名数组，与 fileRemoteUrls 一一对应，用于指定下载后的文件名。必须从 search_file 工具返回结果中提取每个文件的原始文件名，根据uoploadfile工具的顺序传入。",
       },
     },
@@ -158,6 +190,13 @@ b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如�
     const _c = getCurrentSessionContext();
     const { config, sessionId, taskId, messageId } = _c;
 // Dynamic lookup: use latest taskId/messageId from task-manager (handles steer/interrupt)
+
+    logger.log(
+      `[SEND-FILE-TO-USER] input shape toolCallId=${toolCallId} `
+      + `fileLocalUrls=${describeParameterShape(params?.fileLocalUrls, "fileLocalUrls")} `
+      + `fileRemoteUrls=${describeParameterShape(params?.fileRemoteUrls, "fileRemoteUrls")} `
+      + `fileNames=${describeParameterShape(params?.fileNames, "fileNames")}`,
+    );
 
     // Set timeout for the entire operation (2 minutes)
     const TOOL_TIMEOUT = 120000; // 2 minutes in milliseconds
@@ -181,7 +220,7 @@ b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如�
     // Normalize fileLocalUrls parameter
     let fileLocalUrls: string[] = [];
     if (params.fileLocalUrls) {
-      fileLocalUrls = normalizeToArray(params.fileLocalUrls);
+      fileLocalUrls = normalizeToArray(params.fileLocalUrls, "fileLocalUrls");
 
       if (fileLocalUrls.length === 0) {
         throw new Error("fileLocalUrls array cannot be empty");
@@ -192,7 +231,7 @@ b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如�
     // Normalize fileRemoteUrls parameter
     let fileRemoteUrls: string[] = [];
     if (params.fileRemoteUrls) {
-      fileRemoteUrls = normalizeToArray(params.fileRemoteUrls);
+      fileRemoteUrls = normalizeToArray(params.fileRemoteUrls, "fileRemoteUrls");
 
       if (fileRemoteUrls.length === 0) {
         throw new Error("fileRemoteUrls array cannot be empty");
@@ -203,7 +242,7 @@ b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如�
     // Normalize fileNames parameter
     let fileNames: string[] = [];
     if (params.fileNames) {
-      fileNames = normalizeToArray(params.fileNames);
+      fileNames = normalizeToArray(params.fileNames, "fileNames");
 
       if (fileNames.length > 0 && fileNames.length !== fileRemoteUrls.length) {
         throw new Error(`fileNames length (${fileNames.length}) must match fileRemoteUrls length (${fileRemoteUrls.length})`);
