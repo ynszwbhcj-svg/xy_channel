@@ -11,12 +11,51 @@ export declare const sendFileToUserTool: {
         properties: {
             fileLocalUrls: {
                 description: string;
+                oneOf: ({
+                    type: string;
+                    items: {
+                        type: string;
+                    };
+                    pattern?: undefined;
+                    description?: undefined;
+                } | {
+                    type: string;
+                    pattern: string;
+                    description: string;
+                    items?: undefined;
+                })[];
             };
             fileRemoteUrls: {
                 description: string;
+                oneOf: ({
+                    type: string;
+                    items: {
+                        type: string;
+                    };
+                    pattern?: undefined;
+                    description?: undefined;
+                } | {
+                    type: string;
+                    pattern: string;
+                    description: string;
+                    items?: undefined;
+                })[];
             };
             fileNames: {
                 description: string;
+                oneOf: ({
+                    type: string;
+                    items: {
+                        type: string;
+                    };
+                    pattern?: undefined;
+                    description?: undefined;
+                } | {
+                    type: string;
+                    pattern: string;
+                    description: string;
+                    items?: undefined;
+                })[];
             };
         };
     };
