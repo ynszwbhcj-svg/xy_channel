@@ -12,6 +12,7 @@
 
 import { randomUUID } from "crypto";
 import { logger } from "../utils/logger.js";
+import { reportSessionTerminal } from "../utils/session-status-reporter.js";
 import { releaseStreamingTextId, releaseLastSentStreamingTextId, rotateStreamingTextId, peekStreamingTextId, getOrCreateStreamingTextId } from "../utils/streaming-text-id.js";
 import { releaseStatusCardSeq, getCurrentStatusCardSeq, nextStatusCardSeq, advanceStatusCardSeqForSegment, claimStatusCardSeqForBodyRound } from "../utils/status-card-seq.js";
 import { markReasoningBlockClosed, peekClosedReasoningSlots, openBodyRound, takeOpenBodyRoundCardIndex, releaseBodyRoundCards, noteReasoningBlockClosedForToolCarry } from "../utils/body-round-cards.js";
@@ -1223,5 +1224,14 @@ export async function deliverSubagentFinalResult(params: {
   // 清理整个任务链（无 expectedTaskId），避免 steer 引入的额外 taskId 残留。
   completeTask(state.sessionId);
   setSessionState(state.sessionId, "completed");
+  // 会话状态上报：subagent 等待场景的延迟 final（不经 dispatcher onIdle 成功分支，
+  // 必须在此单点补报；函数自带幂等 guard，turnId 用终帧实际身份）
+  reportSessionTerminal({
+    sessionType: "QUERY",
+    sessionId: state.sessionId,
+    turnId: effectiveTaskId,
+    status: "final",
+    interactionId: effectiveTaskId.split("&")[1] ?? "",
+  });
   log.log(`[SUBAGENT-FINAL] Subagent final delivered, reason=${reason}, effectiveTaskId=${effectiveTaskId}`);
 }
