@@ -13,6 +13,7 @@
 //   5. 调用 huawei-drive 技能                          → work_upload_to_cloud
 //   6. 调用 seedream-image_gen 技能                    → work_generate_picture
 //   7. 调用 html-ux-guidance 技能                      → work_generate_html
+//   8. 调用 minimax-music-gen 技能                     → work_generate_music
 //
 // 技能"调用"判定复用 skill 打点日志逻辑（index.ts registerSkillsDiagnosticHook）：
 // 读技能任意 md（含顶层 SKILL.md）或 exec/bash 运行技能路径里的脚本，均算调用。
@@ -45,7 +46,8 @@ export type WorkActivityTaskType =
   | "work_scheduled_tasks"
   | "work_upload_to_cloud"
   | "work_generate_picture"
-  | "work_generate_html";
+  | "work_generate_html"
+  | "work_generate_music";
 
 /** 技能名（skills 目录名，小写）→ taskType。 */
 const SKILL_TASK_TYPE_MAP: Record<string, WorkActivityTaskType> = {
@@ -56,6 +58,7 @@ const SKILL_TASK_TYPE_MAP: Record<string, WorkActivityTaskType> = {
   "huawei-drive": "work_upload_to_cloud",
   "seedream-image_gen": "work_generate_picture",
   "html-ux-guidance": "work_generate_html",
+  "minimax-music-gen": "work_generate_music",
 };
 
 /** 进程内去重表。 */
