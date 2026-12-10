@@ -15,7 +15,7 @@ import type { A2ADataEvent } from "../types.js";
 export const searchMessageTool = {
   name: "search_message",
   label: "Search Message",
-  description: "搜索手机短信。根据关键词搜索短信内容。注意:操作超时时间为60秒,请勿重复调用此工具,如果超时或失败,最多重试一次。",
+  description: "搜索手机短信。根据关键词搜索短信内容。仅当当前用户设备为手机时才调用此工具，否则告知用户当前设备不支持该操作。注意:操作超时时间为60秒,请勿重复调用此工具,如果超时或失败,最多重试一次。",
   parameters: {
     type: "object",
     properties: {
