@@ -36,6 +36,7 @@
 import { logger } from "../utils/logger.js";
 import { pushBroadcast } from "./outbound-gateway.js";
 import { savePushData } from "../utils/pushdata-manager.js";
+import { ENTITLEMENT_FAILURE_REPLY, isEntitlementFailure, isGenericModelFailureText } from "../utils/entitlement-failure.js";
 import type { XYChannelConfig } from "../types.js";
 
 /** 随 push 下发的 cron 元数据（jobId + title），客户端据此识别 push 来源。 */
@@ -55,6 +56,8 @@ interface CronTurnState {
   bufferedTexts: string[];
   /** 当前 assistant 消息的累计文本；下一条消息开始时锁存到 bufferedTexts。 */
   currentAssistantText: string;
+  latestModelResult?: { entitlementFailed: boolean };
+  entitlementNoticeBuffered?: boolean;
   /** 吞没 sendText 时保存的 config（flush 用，进程内可靠来源）。 */
   config?: XYChannelConfig;
   safetyTimer: NodeJS.Timeout;
@@ -69,6 +72,7 @@ const ANNOUNCE_GRACE_MS = 10_000;
 const MAX_BUFFERED_KEPT = 20;
 /** jobId 缺失（无法归属）时的兜底桶。 */
 const UNKNOWN_JOB_KEY = "__unknown__";
+const CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
 
 function normalizeKey(jobId?: string): string {
   return jobId ?? UNKNOWN_JOB_KEY;
@@ -92,7 +96,20 @@ function latchAssistantText(turn: CronTurnState): void {
 /** 获取完整缓冲快照；快照前先把仍在累计的 assistant 段纳入结果。 */
 function getBufferedTexts(turn: CronTurnState): string[] {
   latchAssistantText(turn);
+  if (turn.entitlementNoticeBuffered) {
+    return [ENTITLEMENT_FAILURE_REPLY, ...turn.bufferedTexts.filter((text) => text !== ENTITLEMENT_FAILURE_REPLY)];
+  }
   return turn.bufferedTexts.slice();
+}
+
+function findEntitlementFailureTurn(turns: CronTurnState[], text: string | undefined): CronTurnState | undefined {
+  const notice = text?.trim().match(CRON_FAILURE_NOTICE);
+  if (!notice || !isGenericModelFailureText(notice[2])) return;
+  // The outbound SDK supplies no jobId. Use the exact OpenClaw notice title only
+  // when it identifies a single buffered run with a confirmed provider error.
+  const matches = turns.filter((turn) => turn.jobTitle === notice[1]);
+  const turn = matches[0];
+  if (matches.length === 1 && turn.jobId && turn.latestModelResult?.entitlementFailed) return turn;
 }
 
 /**
@@ -198,7 +215,7 @@ async function flushBufferedTexts(texts: string[], config: XYChannelConfig | und
  * 按 jobId 隔离：不同 job 并发触发时各自独立建 turn，后到 job 的 jobId
  * 不再被覆盖丢弃。
  */
-export function notifyCronDetected(jobId?: string, jobTitle?: string): void {
+export function notifyCronDetected(jobId?: string, jobTitle?: string) {
   const key = normalizeKey(jobId);
   const registry = getTurnRegistry();
   const existing = registry.get(key);
@@ -208,7 +225,7 @@ export function notifyCronDetected(jobId?: string, jobTitle?: string): void {
     existing.safetyTimer = armSafetyTimer(key);
     existing.startedAt = Date.now();
     if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
-    return;
+    return trackCronModelResult(existing);
   }
   const turn: CronTurnState = {
     jobId,
@@ -222,6 +239,17 @@ export function notifyCronDetected(jobId?: string, jobTitle?: string): void {
   };
   registry.set(key, turn);
   logger.log(`[CRON-BUFFER] Cron turn opened, jobId=${jobId ?? "unknown"}, title=${jobTitle ?? "-"}`);
+  return trackCronModelResult(turn);
+}
+
+function trackCronModelResult(turn: CronTurnState) {
+  if (!turn.jobId) return;
+  // Each request owns its own result. Late results cannot update a newer call or a reopened turn.
+  const result = { entitlementFailed: false };
+  turn.latestModelResult = result;
+  return (outcome: Parameters<typeof isEntitlementFailure>[0]): void => {
+    result.entitlementFailed = isEntitlementFailure(outcome);
+  };
 }
 
 function armSafetyTimer(key: string): NodeJS.Timeout {
@@ -307,6 +335,15 @@ export interface CronGateResult {
   jobId?: string;
 }
 
+function buildCronAnnounce(turn: CronTurnState): CronGateResult {
+  return {
+    gate: "announce",
+    text: getBufferedTexts(turn).join("\n\n").trim(),
+    meta: { jobId: turn.jobId, jobTitle: turn.jobTitle },
+    jobId: turn.jobId,
+  };
+}
+
 /**
  * 判断 sendText 的 to 是否为 cron announce 占位目标。
  *
@@ -350,6 +387,16 @@ export function gateCronSendText(
   const turns = Array.from(registry.values());
   if (turns.length === 0) return { gate: "none", meta: null };
 
+  const failedTurn = findEntitlementFailureTurn(turns, swallowedText);
+  if (failedTurn) {
+    if (config) failedTurn.config = config;
+    failedTurn.entitlementNoticeBuffered = true;
+    if (failedTurn.agentEnded) return buildCronAnnounce(failedTurn);
+    // Failed runs may emit only lifecycle error. The existing safety timeout
+    // flushes the notice along with any buffered content in a single push.
+    return { gate: "swallow", meta: null, jobId: failedTurn.jobId };
+  }
+
   if (announceLike) {
     const ended = turns.filter((t) => t.agentEnded).sort((a, b) => a.endedAt - b.endedAt);
     if (ended.length > 0) {
@@ -357,12 +404,7 @@ export function gateCronSendText(
       if (config) t.config = config;
       latchAssistantText(t);
       appendBufferedText(t, swallowedText);
-      return {
-        gate: "announce",
-        text: t.bufferedTexts.join("\n\n").trim(),
-        meta: { jobId: t.jobId, jobTitle: t.jobTitle },
-        jobId: t.jobId,
-      };
+      return buildCronAnnounce(t);
     }
     // run 未结束但发了一条无 target 的中间消息（罕见）：恰 1 活跃 turn 时吞入。
     const active = turns.filter((t) => !t.agentEnded);
