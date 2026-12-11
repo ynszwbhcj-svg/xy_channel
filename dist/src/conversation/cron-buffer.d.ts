@@ -1,3 +1,4 @@
+import { isEntitlementFailure } from "../utils/entitlement-failure.js";
 import type { XYChannelConfig } from "../types.js";
 /** 随 push 下发的 cron 元数据（jobId + title），客户端据此识别 push 来源。 */
 export interface CronTurnMeta {
@@ -19,7 +20,7 @@ export declare function closeCronTurn(jobId: string | undefined, reason: string)
  * 按 jobId 隔离：不同 job 并发触发时各自独立建 turn，后到 job 的 jobId
  * 不再被覆盖丢弃。
  */
-export declare function notifyCronDetected(jobId?: string, jobTitle?: string): void;
+export declare function notifyCronDetected(jobId?: string, jobTitle?: string): (outcome: Parameters<typeof isEntitlementFailure>[0]) => void;
 /**
  * cron run 结束信号（lifecycle phase=end，由 index.ts 的 agent event
  * subscription 调用，jobId 从 event.sessionKey 解析）。只结束该 job 的

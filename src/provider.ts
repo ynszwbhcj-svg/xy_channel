@@ -912,9 +912,10 @@ export const xiaoyiProvider: ProviderPlugin = {
       //   2. Xiaoyi A2A: taskId from Conversation info text (latest msg, steer-safe)
       //   3. ALS fallback: rawTaskId from AsyncLocalStorage
       //   4. UID-based fallback: sha256(uid).hex[:32]_timestamp
-      const isCron = isCronTriggered(context.messages);
+      const cronJob = isCronTriggered(context.messages);
+      let onCronResult: RetryingStreamOptions["onResult"];
 
-      if (isCron) {
+      if (cronJob) {
         // fire 期 jobId 桥：把首条消息 `[cron:<jobId> ...]` 解析出的真实 jobId
         // 绑定到本次 cron run 的合成 sessionId。sendCommand 凭同一 sessionId
         // 反查 jobId → cron-push-map → 正确设备的 pushId（多设备路由）。
@@ -930,7 +931,7 @@ export const xiaoyiProvider: ProviderPlugin = {
         // 通知对话管理层：cron turn 开始，期间的 sendText 将被聚合吞掉，
         // 只放行 agent_end 后的 announce 最终结果。jobId/title 随最终
         // push 下发，供客户端识别 push 来源。
-        notifyCronDetected(cronJobId ?? undefined, cronTitle);
+        onCronResult = notifyCronDetected(cronJobId, cronTitle);
 
         const cronCtx = getCurrentSessionContext();
         if (cronJobId && cronCtx?.sessionId) {
@@ -1158,7 +1159,6 @@ export const xiaoyiProvider: ProviderPlugin = {
       model = applyRequestModelInput(model);
 
       // ── Retry-capable streaming ──────────────────────────────
-      const cronJob = isCronTriggered(context.messages);
       if (cronJob) logger.log("[xiaoyiprovider] detected cron-triggered request, using extended retry delays");
 
       const streamCallOptions = {
@@ -1212,9 +1212,12 @@ export const xiaoyiProvider: ProviderPlugin = {
 
       const activeTask = sessionCtx && !cronJob ? getCurrentTask(sessionCtx.sessionId) : null;
       const requestTaskId = extractedTaskId ?? sessionCtx?.taskId;
+      const onResult = activeTask && activeTask.taskId === requestTaskId
+        ? trackEntitlementFailure(activeTask)
+        : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
-        onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : undefined,
+        onResult,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback
           ? () => makeStream({ ...model, id: KIMI_K3_FALLBACK_MODEL_ID, name: KIMI_K3_FALLBACK_MODEL_ID,

@@ -17275,6 +17275,21 @@ async function savePushData(dataDetail, meta) {
   });
 }
 
+// src/utils/entitlement-failure.ts
+var ENTITLEMENT_FAILURE_TEXT = "\u7528\u6237\u6743\u76CA\u6821\u9A8C\u5931\u8D25";
+var ENTITLEMENT_FAILURE_REPLY = "\u672C\u6B21\u4EFB\u52A1\u672A\u80FD\u901A\u8FC7\u6743\u76CA\u6821\u9A8C\u3002\u8BF7\u67E5\u770B\u5C0F\u827A Work \u79EF\u5206\u548C\u4F1A\u5458\u6743\u76CA\u540E\u518D\u8BD5\u3002";
+function isEntitlementFailure(result) {
+  return result?.stopReason === "error" && typeof result.errorMessage === "string" && result.errorMessage.trim() === ENTITLEMENT_FAILURE_TEXT;
+}
+var latestModelResults = /* @__PURE__ */ new WeakMap();
+function trackEntitlementFailure(task) {
+  const outcome = { entitlementFailed: false, replySelected: false };
+  latestModelResults.set(task, outcome);
+  return (result) => {
+    outcome.entitlementFailed = isEntitlementFailure(result);
+  };
+}
+
 // src/conversation/cron-buffer.ts
 var CRON_SAFETY_TIMEOUT_MS = 12e4;
 var MAX_BUFFERED_KEPT = 20;
@@ -17295,6 +17310,9 @@ function latchAssistantText(turn) {
 }
 function getBufferedTexts(turn) {
   latchAssistantText(turn);
+  if (turn.entitlementNoticeBuffered) {
+    return [ENTITLEMENT_FAILURE_REPLY, ...turn.bufferedTexts.filter((text) => text !== ENTITLEMENT_FAILURE_REPLY)];
+  }
   return turn.bufferedTexts.slice();
 }
 var _g5 = globalThis;
@@ -17354,7 +17372,7 @@ function notifyCronDetected(jobId, jobTitle) {
     existing.safetyTimer = armSafetyTimer(key);
     existing.startedAt = Date.now();
     if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
-    return;
+    return trackCronModelResult(existing);
   }
   const turn = {
     jobId,
@@ -17368,6 +17386,15 @@ function notifyCronDetected(jobId, jobTitle) {
   };
   registry.set(key, turn);
   logger.log(`[CRON-BUFFER] Cron turn opened, jobId=${jobId ?? "unknown"}, title=${jobTitle ?? "-"}`);
+  return trackCronModelResult(turn);
+}
+function trackCronModelResult(turn) {
+  if (!turn.jobId) return;
+  const result = { entitlementFailed: false };
+  turn.latestModelResult = result;
+  return (outcome) => {
+    result.entitlementFailed = isEntitlementFailure(outcome);
+  };
 }
 function armSafetyTimer(key) {
   const timer = setTimeout(() => {
@@ -17384,17 +17411,6 @@ function armSafetyTimer(key) {
   }, CRON_SAFETY_TIMEOUT_MS);
   timer.unref?.();
   return timer;
-}
-
-// src/utils/entitlement-failure.ts
-var ENTITLEMENT_FAILURE_TEXT = "\u7528\u6237\u6743\u76CA\u6821\u9A8C\u5931\u8D25";
-var latestModelResults = /* @__PURE__ */ new WeakMap();
-function trackEntitlementFailure(task) {
-  const outcome = { entitlementFailed: false, replySelected: false };
-  latestModelResults.set(task, outcome);
-  return (result) => {
-    outcome.entitlementFailed = result?.stopReason === "error" && typeof result.errorMessage === "string" && result.errorMessage.trim() === ENTITLEMENT_FAILURE_TEXT;
-  };
 }
 
 // src/utils/self-evolution-manager.ts
@@ -18092,12 +18108,13 @@ var xiaoyiProvider = {
           }
         }
       }
-      const isCron = isCronTriggered(context.messages);
-      if (isCron) {
+      const cronJob = isCronTriggered(context.messages);
+      let onCronResult;
+      if (cronJob) {
         const cronJobId = extractCronUuid(context.messages);
         const cronTitle = extractCronTitle(context.messages);
         markCronDetected(cronJobId);
-        notifyCronDetected(cronJobId ?? void 0, cronTitle);
+        onCronResult = notifyCronDetected(cronJobId, cronTitle);
         const cronCtx = getCurrentSessionContext();
         if (cronJobId && cronCtx?.sessionId) {
           setCurrentCronJobId(cronCtx.sessionId, cronJobId);
@@ -18275,7 +18292,6 @@ var xiaoyiProvider = {
         model = { ...model, id: modelNameOverride };
       }
       model = applyRequestModelInput(model);
-      const cronJob = isCronTriggered(context.messages);
       if (cronJob) logger.log("[xiaoyiprovider] detected cron-triggered request, using extended retry delays");
       const streamCallOptions = {
         ...options,
@@ -18296,9 +18312,10 @@ var xiaoyiProvider = {
       const restoreNoticeSessionId = isKimiK3 && sessionCtx?.sessionId && isKimiK3RestorePending(sessionCtx.sessionId) ? sessionCtx.sessionId : void 0;
       const activeTask = sessionCtx && !cronJob ? getCurrentTask(sessionCtx.sessionId) : null;
       const requestTaskId = extractedTaskId ?? sessionCtx?.taskId;
+      const onResult = activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
-        onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : void 0,
+        onResult,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback ? () => underlying({
           ...model,
