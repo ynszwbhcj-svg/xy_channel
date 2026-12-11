@@ -1168,16 +1168,34 @@ export const xiaoyiProvider: ProviderPlugin = {
           ...dynamicHeaders,
         },
       };
+      let requestContext = context;
+      if (
+        sessionCtx && !isCron && !sessionCtx.isCron && !sessionCtx.runCrossTaskContext &&
+        context.systemPrompt && !/^## Subagent Context[ \t]*\r?$/m.test(context.systemPrompt)
+      ) {
+        // OpenClaw can suggest silence both in its own section and after message sends.
+        // Edit the outbound copy so the framework prompt and its cache boundary stay intact.
+        const systemPrompt = context.systemPrompt
+          .replace(
+            /^## Silent Replies[ \t]*\r?\n(?:[ \t]*\r?\n)*When you have nothing to say, respond with ONLY: NO_REPLY[ \t]*(?=\r?$)[\s\S]*?(?=^#{1,6}[ \t]+|^<!-- OPENCLAW_CACHE_BOUNDARY -->|(?![\s\S]))/m,
+            "",
+          )
+          .replace(
+            /^- If you use `message` \(`action=send`\) to deliver your user-visible reply, respond with ONLY: NO_REPLY \(avoid duplicate replies\)\.[ \t]*(?=\r?$)/m,
+            "- After `message(action=send)` successfully delivers content in the current conversation, give a brief final confirmation in the user's language without repeating the delivered content.",
+          );
+        if (systemPrompt !== context.systemPrompt) requestContext = { ...context, systemPrompt };
+      }
       const makeStream = (requestModel = model) => {
         if (!sessionCtx?.modelCapabilities) {
-          return underlying(requestModel, context, streamCallOptions);
+          return underlying(requestModel, requestContext, streamCallOptions);
         }
         const inputHint = requestModel.input.includes("image") ? "支持图片输入" : "仅支持文本输入";
         // Use the input of each outgoing request, including text-only model
         // fallback. Keep the hint out of the shared context across tool rounds.
-        const systemPrompt = [context.systemPrompt, `## 本轮模型输入能力\n${inputHint}`]
+        const systemPrompt = [requestContext.systemPrompt, `## 本轮模型输入能力\n${inputHint}`]
           .filter(Boolean).join("\n\n");
-        return underlying(requestModel, { ...context, systemPrompt }, streamCallOptions);
+        return underlying(requestModel, { ...requestContext, systemPrompt }, streamCallOptions);
       };
 
       // ── Kimi_K3: retry any error, then fall back to MiniMax-M3 once ──
