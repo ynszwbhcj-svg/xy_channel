@@ -32,13 +32,53 @@ import {
   notifyCronAgentEnd,
   notifyCronDetected,
 } from "../src/conversation/cron-buffer.js";
+import { xyOutbound } from "../src/dispatch/outbound.js";
+import { xiaoyiProvider } from "../src/provider.js";
 
 const config = { defaultSessionId: "default-session" } as any;
 const jobIds = new Set<string>();
+const entitlementReply = "本次任务未能通过权益校验。请查看小艺 Work 积分和会员权益后再试。";
 
 function openCronTurn(jobId: string): void {
   jobIds.add(jobId);
   notifyCronDetected(jobId, `title-${jobId}`);
+}
+
+async function runCronModel(jobId: string, title: string, errorMessage?: string): Promise<void> {
+  jobIds.add(jobId);
+  const streamFn = xiaoyiProvider.wrapStreamFn!({
+    streamFn: async function* () {
+      if (errorMessage) {
+        yield { type: "error", error: { stopReason: "error", errorMessage } };
+      } else {
+        yield { type: "done", message: { stopReason: "stop" } };
+      }
+    },
+  } as never)!;
+  const model = { id: "Auto-Model", headers: {}, input: ["text"] };
+  const context = { messages: [{ role: "user", content: `[cron:${jobId} ${title}] 起身提醒` }] };
+  const stream = await streamFn(model as never, context as never, {});
+  for await (const _event of stream) {
+    // Consume the provider stream so its terminal result is recorded.
+  }
+  await expect(stream.result()).resolves.toMatchObject(
+    errorMessage ? { stopReason: "error", errorMessage } : { stopReason: "stop" },
+  );
+}
+
+function sendCronFailure(title: string) {
+  return xyOutbound.sendText({
+    cfg: {
+      channels: {
+        "xiaoyi-channel": {
+          apiKey: "test", agentId: "test", uid: "test", apiId: "test", pushId: "test",
+        },
+      },
+    },
+    to: "default",
+    text: `⚠️ Cron job "${title}" failed: LLM request failed.`,
+    accountId: "default",
+  });
 }
 
 describe("cron assistant text aggregation", () => {
@@ -154,6 +194,94 @@ describe("cron assistant text aggregation", () => {
       cronJobId: jobId,
       cronTitle: `title-${jobId}`,
     }));
+  });
+
+  it("localizes both the push preview and persisted detail when a cron failure flushes at the safety timeout", async () => {
+    vi.useFakeTimers();
+    const jobId = "job-entitlement-timeout";
+    const title = "起身提醒（测试）";
+    await runCronModel(jobId, title, "用户权益校验失败");
+    await sendCronFailure(title);
+    expect(mocks.pushBroadcast).not.toHaveBeenCalled();
+
+    // The failed run emits lifecycle error, so it never enters the normal end/announce grace period.
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(mocks.savePushData.mock.calls).toEqual([[entitlementReply, {
+      cronJobId: jobId,
+      cronTitle: title,
+    }]]);
+    expect(mocks.pushBroadcast.mock.calls).toEqual([[expect.objectContaining({
+      text: entitlementReply,
+      title: entitlementReply,
+      pushDataId: "push-data-id",
+      cronJobId: jobId,
+    })]]);
+  });
+
+  it("keeps the entitlement notice in the preview and preserves prior output on the announce path", async () => {
+    const jobId = "job-entitlement-announce";
+    const title = "起身提醒（测试）";
+    await runCronModel(jobId, title);
+    captureCronAssistantText(jobId, "已生成部分内容");
+    await runCronModel(jobId, title, "用户权益校验失败");
+    notifyCronAgentEnd(jobId);
+    await sendCronFailure(title);
+
+    const expectedText = `${entitlementReply}\n\n已生成部分内容`;
+    expect(mocks.savePushData.mock.calls).toEqual([[expectedText, {
+      cronJobId: jobId,
+      cronTitle: title,
+    }]]);
+    expect(mocks.pushBroadcast.mock.calls).toEqual([[expect.objectContaining({
+      title: entitlementReply,
+      text: expectedText,
+      cronJobId: jobId,
+    })]]);
+  });
+
+  it.each(["invalid api key", undefined])("keeps the generic warning if a later call does not fail entitlement (%s)", async (errorMessage) => {
+    const jobId = "job-entitlement-recovery";
+    const title = "起身提醒（测试）";
+    await runCronModel(jobId, title, "用户权益校验失败");
+    await runCronModel(jobId, title, errorMessage);
+    notifyCronAgentEnd(jobId);
+    await sendCronFailure(title);
+
+    expect(mocks.savePushData).toHaveBeenCalledWith(
+      `⚠️ Cron job "${title}" failed: LLM request failed.`,
+      { cronJobId: jobId, cronTitle: title },
+    );
+  });
+
+  it("attributes concurrent cron warnings by title when the matching job is still active", async () => {
+    vi.useFakeTimers();
+    const failedId = "job-entitlement-concurrent";
+    const title = "起身提醒（测试）";
+    await runCronModel(failedId, title, "用户权益校验失败");
+    await runCronModel("job-entitlement-other", "喝水提醒", "invalid api key");
+    await sendCronFailure(title);
+    expect(mocks.pushBroadcast).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(mocks.savePushData.mock.calls).toEqual([[entitlementReply, {
+      cronJobId: failedId, cronTitle: title,
+    }]]);
+  });
+
+  it("does not borrow entitlement evidence from another job with the same title", async () => {
+    const title = "起身提醒（测试）";
+    await runCronModel("job-entitlement-same-title", title, "用户权益校验失败");
+    const otherJobId = "job-non-entitlement-same-title";
+    await runCronModel(otherJobId, title, "invalid api key");
+    notifyCronAgentEnd(otherJobId);
+    await sendCronFailure(title);
+
+    expect(mocks.savePushData).toHaveBeenCalledWith(
+      `⚠️ Cron job "${title}" failed: LLM request failed.`,
+      { cronJobId: otherJobId, cronTitle: title },
+    );
   });
 });
 
