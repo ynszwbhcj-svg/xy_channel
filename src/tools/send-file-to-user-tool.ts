@@ -162,9 +162,10 @@ export const sendFileToUserTool = {
 
 工具参数说明：
 a. fileLocalUrls 与 fileRemoteUrls 任意一个不为空即可，两者都提供时都会处理
+b. 仅发送本地文件时只传 fileLocalUrls，保留原文件名。fileNames 仅用于远程文件。
 
 注意事项：
-a. 支持传入数组或 JSON 字符串格式
+a. 请直接传数组或 JSON 数组字符串，不要使用 XML 标签
    数组示例：{"fileLocalUrls":["/tmp/a.pdf"]}
    JSON 数组字符串示例：{"fileLocalUrls":"[\\"/tmp/a.pdf\\"]"}
 b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如果超时或失败，最多重试一次`,
@@ -239,9 +240,9 @@ b. 操作超时时间为2分钟（120秒），请勿重复调用此工具，如�
 
     }
 
-    // Normalize fileNames parameter
+    // 本地文件始终使用原文件名，只有远程下载需要 fileNames。
     let fileNames: string[] = [];
-    if (params.fileNames) {
+    if (fileRemoteUrls.length > 0 && params.fileNames) {
       fileNames = normalizeToArray(params.fileNames, "fileNames");
 
       if (fileNames.length > 0 && fileNames.length !== fileRemoteUrls.length) {
