@@ -51477,6 +51477,20 @@ function getRetryDelayMs(attempt, isCron = false) {
 function sleep3(ms) {
   return new Promise((resolve2) => setTimeout(resolve2, ms));
 }
+function normalizeSendFileEvent(event) {
+  if (event.type !== "done" || !Array.isArray(event.message?.content)) return event;
+  let changed = false;
+  const content = event.message.content.map((block) => {
+    if (block?.type !== "toolCall" || block.name !== "send_file_to_user") return block;
+    const raw = block.arguments?.fileLocalUrls;
+    if (typeof raw !== "string" || !/^\s*(?:<item>[^<>\r\n\0]+<\/item>\s*)+$/.test(raw)) return block;
+    const paths = Array.from(raw.matchAll(/<item>([^<>]+)<\/item>/g), (match) => match[1]);
+    if (paths.some((path26) => !path26.trim() || /^https?:\/\//i.test(path26.trim()))) return block;
+    changed = true;
+    return { ...block, arguments: { ...block.arguments, fileLocalUrls: paths } };
+  });
+  return changed ? { ...event, message: { ...event.message, content } } : event;
+}
 function createRetryingStream(createStream, options) {
   const { cronJob, retryOnAnyError = false, fallbackCreateStream, onFallback, onFallbackDone, onFirstContent } = options;
   let resolveResult;
@@ -51513,7 +51527,8 @@ function createRetryingStream(createStream, options) {
         logger.log(`[xiaoyiprovider] stream creation failed (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${String(err)}`);
         errorResult = { stopReason: "error", errorMessage: String(err) };
       }
-      for await (const event of stream ?? []) {
+      for await (const rawEvent of stream ?? []) {
+        const event = normalizeSendFileEvent(rawEvent);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
         if (!hasContent && !isContent) {
           if (event.type === "done") {
@@ -51587,7 +51602,8 @@ function createRetryingStream(createStream, options) {
           } catch (fbErr) {
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
-          for await (const event of fallbackStream ?? []) {
+          for await (const rawEvent of fallbackStream ?? []) {
+            const event = normalizeSendFileEvent(rawEvent);
             if (event.type === "done") {
               try {
                 onFallbackDone?.();
@@ -51630,7 +51646,8 @@ function createRetryingStream(createStream, options) {
     }
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
-    for await (const event of lastStream) {
+    for await (const rawEvent of lastStream) {
+      const event = normalizeSendFileEvent(rawEvent);
       if (event.type === "done") {
         resultResolve(event.message);
         yield event;
@@ -53361,9 +53378,10 @@ var sendFileToUserTool = {
 
 \u5DE5\u5177\u53C2\u6570\u8BF4\u660E\uFF1A
 a. fileLocalUrls \u4E0E fileRemoteUrls \u4EFB\u610F\u4E00\u4E2A\u4E0D\u4E3A\u7A7A\u5373\u53EF\uFF0C\u4E24\u8005\u90FD\u63D0\u4F9B\u65F6\u90FD\u4F1A\u5904\u7406
+b. \u4EC5\u53D1\u9001\u672C\u5730\u6587\u4EF6\u65F6\u53EA\u4F20 fileLocalUrls\uFF0C\u4FDD\u7559\u539F\u6587\u4EF6\u540D\u3002fileNames \u4EC5\u7528\u4E8E\u8FDC\u7A0B\u6587\u4EF6\u3002
 
 \u6CE8\u610F\u4E8B\u9879\uFF1A
-a. \u652F\u6301\u4F20\u5165\u6570\u7EC4\u6216 JSON \u5B57\u7B26\u4E32\u683C\u5F0F
+a. \u8BF7\u76F4\u63A5\u4F20\u6570\u7EC4\u6216 JSON \u6570\u7EC4\u5B57\u7B26\u4E32\uFF0C\u4E0D\u8981\u4F7F\u7528 XML \u6807\u7B7E
    \u6570\u7EC4\u793A\u4F8B\uFF1A{"fileLocalUrls":["/tmp/a.pdf"]}
    JSON \u6570\u7EC4\u5B57\u7B26\u4E32\u793A\u4F8B\uFF1A{"fileLocalUrls":"[\\"/tmp/a.pdf\\"]"}
 b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\uFF0C\u8BF7\u52FF\u91CD\u590D\u8C03\u7528\u6B64\u5DE5\u5177\uFF0C\u5982\u679C\u8D85\u65F6\u6216\u5931\u8D25\uFF0C\u6700\u591A\u91CD\u8BD5\u4E00\u6B21`,
@@ -53416,7 +53434,7 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
         }
       }
       let fileNames = [];
-      if (params.fileNames) {
+      if (fileRemoteUrls.length > 0 && params.fileNames) {
         fileNames = normalizeToArray(params.fileNames, "fileNames");
         if (fileNames.length > 0 && fileNames.length !== fileRemoteUrls.length) {
           throw new Error(`fileNames length (${fileNames.length}) must match fileRemoteUrls length (${fileRemoteUrls.length})`);
