@@ -18151,14 +18151,25 @@ var xiaoyiProvider = {
           ...dynamicHeaders
         }
       };
+      let requestContext = context;
+      if (sessionCtx && !cronJob && !sessionCtx.isCron && !sessionCtx.runCrossTaskContext && context.systemPrompt && !/^## Subagent Context[ \t]*\r?$/m.test(context.systemPrompt)) {
+        const systemPrompt = context.systemPrompt.replace(
+          /^## Silent Replies[ \t]*\r?\n(?:[ \t]*\r?\n)*When you have nothing to say, respond with ONLY: NO_REPLY[ \t]*(?=\r?$)[\s\S]*?(?=^#{1,6}[ \t]+|^<!-- OPENCLAW_CACHE_BOUNDARY -->|(?![\s\S]))/m,
+          ""
+        ).replace(
+          /^- If you use `message` \(`action=send`\) to deliver your user-visible reply, respond with ONLY: NO_REPLY \(avoid duplicate replies\)\.[ \t]*(?=\r?$)/m,
+          "- After `message(action=send)` successfully delivers content in the current conversation, give a brief final confirmation in the user's language without repeating the delivered content."
+        );
+        if (systemPrompt !== context.systemPrompt) requestContext = { ...context, systemPrompt };
+      }
       const makeStream = (requestModel = model) => {
         if (!sessionCtx?.modelCapabilities) {
-          return underlying(requestModel, context, streamCallOptions);
+          return underlying(requestModel, requestContext, streamCallOptions);
         }
         const inputHint = requestModel.input.includes("image") ? "\u652F\u6301\u56FE\u7247\u8F93\u5165" : "\u4EC5\u652F\u6301\u6587\u672C\u8F93\u5165";
-        const systemPrompt = [context.systemPrompt, `## \u672C\u8F6E\u6A21\u578B\u8F93\u5165\u80FD\u529B
+        const systemPrompt = [requestContext.systemPrompt, `## \u672C\u8F6E\u6A21\u578B\u8F93\u5165\u80FD\u529B
 ${inputHint}`].filter(Boolean).join("\n\n");
-        return underlying(requestModel, { ...context, systemPrompt }, streamCallOptions);
+        return underlying(requestModel, { ...requestContext, systemPrompt }, streamCallOptions);
       };
       const isKimiK3 = model.id === KIMI_K3_MODEL_ID;
       const nativeImageContext = sessionCtx?.modelCapabilities?.supportsNativeImages && hasImageContent(context.messages);
