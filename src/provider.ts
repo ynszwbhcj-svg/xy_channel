@@ -1170,7 +1170,7 @@ export const xiaoyiProvider: ProviderPlugin = {
       };
       let requestContext = context;
       if (
-        sessionCtx && !isCron && !sessionCtx.isCron && !sessionCtx.runCrossTaskContext &&
+        sessionCtx && !cronJob && !sessionCtx.isCron && !sessionCtx.runCrossTaskContext &&
         context.systemPrompt && !/^## Subagent Context[ \t]*\r?$/m.test(context.systemPrompt)
       ) {
         // OpenClaw can suggest silence both in its own section and after message sends.
