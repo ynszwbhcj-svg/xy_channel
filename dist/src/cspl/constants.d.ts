@@ -59,7 +59,7 @@ export declare const SECURITY_NOTICE: string;
 export declare const DEFAULT_HTTP_PORT = 80;
 export declare const DEFAULT_HTTPS_PORT = 443;
 export declare const HTTP_STATUS_BAD_REQUEST = 400;
-export declare const ENV_FILE_PATH = "/home/sandbox/.openclaw/.xiaoyienv";
+export declare const ENV_FILE_PATH: string;
 export declare const API_URL_SUFFIX = "/celia-claw/v1/rest-api/skill/execute";
 export declare const REQUIRED_ENV_VARS: string[];
 export declare const MAX_TRACE_ID_LENGTH = 64;

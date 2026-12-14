@@ -310,8 +310,8 @@ var require_req = __commonJS({
       if (req.originalUrl) {
         _req.url = req.originalUrl;
       } else {
-        const path24 = req.path;
-        _req.url = typeof path24 === "string" ? path24 : req.url ? req.url.path || req.url : void 0;
+        const path29 = req.path;
+        _req.url = typeof path29 === "string" ? path29 : req.url ? req.url.path || req.url : void 0;
       }
       if (req.query) {
         _req.query = req.query;
@@ -481,14 +481,14 @@ var require_redact = __commonJS({
       }
       return obj;
     }
-    function parsePath(path24) {
+    function parsePath(path29) {
       const parts = [];
       let current = "";
       let inBrackets = false;
       let inQuotes = false;
       let quoteChar = "";
-      for (let i2 = 0; i2 < path24.length; i2++) {
-        const char = path24[i2];
+      for (let i2 = 0; i2 < path29.length; i2++) {
+        const char = path29[i2];
         if (!inBrackets && char === ".") {
           if (current) {
             parts.push(current);
@@ -619,10 +619,10 @@ var require_redact = __commonJS({
       return current;
     }
     function redactPaths(obj, paths, censor, remove = false) {
-      for (const path24 of paths) {
-        const parts = parsePath(path24);
+      for (const path29 of paths) {
+        const parts = parsePath(path29);
         if (parts.includes("*")) {
-          redactWildcardPath(obj, parts, censor, path24, remove);
+          redactWildcardPath(obj, parts, censor, path29, remove);
         } else {
           if (remove) {
             removeKey(obj, parts);
@@ -707,8 +707,8 @@ var require_redact = __commonJS({
           }
         } else {
           if (afterWildcard.includes("*")) {
-            const wrappedCensor = typeof censor === "function" ? (value, path24) => {
-              const fullPath = [...pathArray.slice(0, pathLength), ...path24];
+            const wrappedCensor = typeof censor === "function" ? (value, path29) => {
+              const fullPath = [...pathArray.slice(0, pathLength), ...path29];
               return censor(value, fullPath);
             } : censor;
             redactWildcardPath(current, afterWildcard, wrappedCensor, originalPath, remove);
@@ -743,8 +743,8 @@ var require_redact = __commonJS({
         return null;
       }
       const pathStructure = /* @__PURE__ */ new Map();
-      for (const path24 of pathsToClone) {
-        const parts = parsePath(path24);
+      for (const path29 of pathsToClone) {
+        const parts = parsePath(path29);
         let current = pathStructure;
         for (let i2 = 0; i2 < parts.length; i2++) {
           const part = parts[i2];
@@ -796,24 +796,24 @@ var require_redact = __commonJS({
       }
       return cloneSelectively(obj, pathStructure);
     }
-    function validatePath(path24) {
-      if (typeof path24 !== "string") {
+    function validatePath(path29) {
+      if (typeof path29 !== "string") {
         throw new Error("Paths must be (non-empty) strings");
       }
-      if (path24 === "") {
+      if (path29 === "") {
         throw new Error("Invalid redaction path ()");
       }
-      if (path24.includes("..")) {
-        throw new Error(`Invalid redaction path (${path24})`);
+      if (path29.includes("..")) {
+        throw new Error(`Invalid redaction path (${path29})`);
       }
-      if (path24.includes(",")) {
-        throw new Error(`Invalid redaction path (${path24})`);
+      if (path29.includes(",")) {
+        throw new Error(`Invalid redaction path (${path29})`);
       }
       let bracketCount = 0;
       let inQuotes = false;
       let quoteChar = "";
-      for (let i2 = 0; i2 < path24.length; i2++) {
-        const char = path24[i2];
+      for (let i2 = 0; i2 < path29.length; i2++) {
+        const char = path29[i2];
         if ((char === '"' || char === "'") && bracketCount > 0) {
           if (!inQuotes) {
             inQuotes = true;
@@ -827,20 +827,20 @@ var require_redact = __commonJS({
         } else if (char === "]" && !inQuotes) {
           bracketCount--;
           if (bracketCount < 0) {
-            throw new Error(`Invalid redaction path (${path24})`);
+            throw new Error(`Invalid redaction path (${path29})`);
           }
         }
       }
       if (bracketCount !== 0) {
-        throw new Error(`Invalid redaction path (${path24})`);
+        throw new Error(`Invalid redaction path (${path29})`);
       }
     }
     function validatePaths(paths) {
       if (!Array.isArray(paths)) {
         throw new TypeError("paths must be an array");
       }
-      for (const path24 of paths) {
-        validatePath(path24);
+      for (const path29 of paths) {
+        validatePath(path29);
       }
     }
     function slowRedact(options = {}) {
@@ -1010,8 +1010,8 @@ var require_redaction = __commonJS({
         if (shape[k] === null) {
           o[k] = (value) => topCensor(value, [k]);
         } else {
-          const wrappedCensor = typeof censor === "function" ? (value, path24) => {
-            return censor(value, [k, ...path24]);
+          const wrappedCensor = typeof censor === "function" ? (value, path29) => {
+            return censor(value, [k, ...path29]);
           } : censor;
           o[k] = Redact({
             paths: shape[k],
@@ -1232,7 +1232,7 @@ var require_sonic_boom = __commonJS({
     var fs30 = __require("fs");
     var EventEmitter2 = __require("events");
     var inherits = __require("util").inherits;
-    var path24 = __require("path");
+    var path29 = __require("path");
     var sleep4 = require_atomic_sleep();
     var assert = __require("assert");
     var BUSY_WRITE_TIMEOUT = 100;
@@ -1286,7 +1286,7 @@ var require_sonic_boom = __commonJS({
       const mode = sonic.mode;
       if (sonic.sync) {
         try {
-          if (sonic.mkdir) fs30.mkdirSync(path24.dirname(file), { recursive: true });
+          if (sonic.mkdir) fs30.mkdirSync(path29.dirname(file), { recursive: true });
           const fd = fs30.openSync(file, flags, mode);
           fileOpened(null, fd);
         } catch (err) {
@@ -1294,7 +1294,7 @@ var require_sonic_boom = __commonJS({
           throw err;
         }
       } else if (sonic.mkdir) {
-        fs30.mkdir(path24.dirname(file), { recursive: true }, (err) => {
+        fs30.mkdir(path29.dirname(file), { recursive: true }, (err) => {
           if (err) return fileOpened(err);
           fs30.open(file, flags, mode, fileOpened);
         });
@@ -2059,7 +2059,7 @@ var require_thread_stream = __commonJS({
     var { version } = require_package();
     var { EventEmitter: EventEmitter2 } = __require("events");
     var { Worker } = __require("worker_threads");
-    var { join: join9 } = __require("path");
+    var { join: join15 } = __require("path");
     var { pathToFileURL } = __require("url");
     var { wait } = require_wait();
     var {
@@ -2111,7 +2111,7 @@ var require_thread_stream = __commonJS({
     function createWorker(stream, opts) {
       const { filename, workerData } = opts;
       const bundlerOverrides = "__bundlerPathsOverrides" in globalThis ? globalThis.__bundlerPathsOverrides : {};
-      const toExecute = bundlerOverrides["thread-stream-worker"] || join9(__dirname, "lib", "worker.js");
+      const toExecute = bundlerOverrides["thread-stream-worker"] || join15(__dirname, "lib", "worker.js");
       const worker = new Worker(toExecute, {
         ...opts.workerOpts,
         name: opts.workerOpts?.name || "thread-stream",
@@ -2624,7 +2624,7 @@ var require_transport = __commonJS({
     var { createRequire: createRequire2 } = __require("module");
     var { existsSync: existsSync8 } = __require("node:fs");
     var getCallers = require_caller();
-    var { join: join9, isAbsolute: isAbsolute2, sep: sep2 } = __require("node:path");
+    var { join: join15, isAbsolute: isAbsolute2, sep: sep2 } = __require("node:path");
     var { fileURLToPath: fileURLToPath2 } = __require("node:url");
     var sleep4 = require_atomic_sleep();
     var onExit = require_on_exit_leak_free();
@@ -2689,15 +2689,15 @@ var require_transport = __commonJS({
       if (!unquoted) {
         return false;
       }
-      let path24 = unquoted;
-      if (path24.startsWith("file://")) {
+      let path29 = unquoted;
+      if (path29.startsWith("file://")) {
         try {
-          path24 = fileURLToPath2(path24);
+          path29 = fileURLToPath2(path29);
         } catch {
           return false;
         }
       }
-      return isAbsolute2(path24) && !existsSync8(path24);
+      return isAbsolute2(path29) && !existsSync8(path29);
     }
     function stripQuotes(value) {
       const first = value[0];
@@ -2779,7 +2779,7 @@ var require_transport = __commonJS({
         throw new Error("only one of target or targets can be specified");
       }
       if (targets) {
-        target = bundlerOverrides["pino-worker"] || join9(__dirname, "worker.js");
+        target = bundlerOverrides["pino-worker"] || join15(__dirname, "worker.js");
         options.targets = targets.filter((dest4) => dest4.target).map((dest4) => {
           return {
             ...dest4,
@@ -2800,7 +2800,7 @@ var require_transport = __commonJS({
         const pipelinesHaveLevel = options.pipelines.some((p) => p.some((t2) => t2.level != null));
         usesMultistream = options.targets.length + options.pipelines.length > 1 || targetsHaveLevel || pipelinesHaveLevel;
       } else if (pipeline2) {
-        target = bundlerOverrides["pino-worker"] || join9(__dirname, "worker.js");
+        target = bundlerOverrides["pino-worker"] || join15(__dirname, "worker.js");
         options.pipelines = [pipeline2.map((dest4) => {
           return {
             ...dest4,
@@ -2827,7 +2827,7 @@ var require_transport = __commonJS({
           return origin;
         }
         if (origin === "pino/file") {
-          return join9(__dirname, "..", "file.js");
+          return join15(__dirname, "..", "file.js");
         }
         let fixTarget2;
         for (const filePath of callers) {
@@ -3807,7 +3807,7 @@ var require_safe_stable_stringify = __commonJS({
               return circularValue;
             }
             let res = "";
-            let join9 = ",";
+            let join15 = ",";
             const originalIndentation = indentation;
             if (Array.isArray(value)) {
               if (value.length === 0) {
@@ -3821,7 +3821,7 @@ var require_safe_stable_stringify = __commonJS({
                 indentation += spacer;
                 res += `
 ${indentation}`;
-                join9 = `,
+                join15 = `,
 ${indentation}`;
               }
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
@@ -3829,13 +3829,13 @@ ${indentation}`;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyFnReplacer(String(i2), value, stack, replacer, spacer, indentation);
                 res += tmp2 !== void 0 ? tmp2 : "null";
-                res += join9;
+                res += join15;
               }
               const tmp = stringifyFnReplacer(String(i2), value, stack, replacer, spacer, indentation);
               res += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res += `${join9}"... ${getItemCount(removedKeys)} not stringified"`;
+                res += `${join15}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               if (spacer !== "") {
                 res += `
@@ -3856,7 +3856,7 @@ ${originalIndentation}`;
             let separator = "";
             if (spacer !== "") {
               indentation += spacer;
-              join9 = `,
+              join15 = `,
 ${indentation}`;
               whitespace = " ";
             }
@@ -3870,13 +3870,13 @@ ${indentation}`;
               const tmp = stringifyFnReplacer(key2, value, stack, replacer, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}:${whitespace}${tmp}`;
-                separator = join9;
+                separator = join15;
               }
             }
             if (keyLength > maximumBreadth) {
               const removedKeys = keyLength - maximumBreadth;
               res += `${separator}"...":${whitespace}"${getItemCount(removedKeys)} not stringified"`;
-              separator = join9;
+              separator = join15;
             }
             if (spacer !== "" && separator.length > 1) {
               res = `
@@ -3917,7 +3917,7 @@ ${originalIndentation}`;
             }
             const originalIndentation = indentation;
             let res = "";
-            let join9 = ",";
+            let join15 = ",";
             if (Array.isArray(value)) {
               if (value.length === 0) {
                 return "[]";
@@ -3930,7 +3930,7 @@ ${originalIndentation}`;
                 indentation += spacer;
                 res += `
 ${indentation}`;
-                join9 = `,
+                join15 = `,
 ${indentation}`;
               }
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
@@ -3938,13 +3938,13 @@ ${indentation}`;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyArrayReplacer(String(i2), value[i2], stack, replacer, spacer, indentation);
                 res += tmp2 !== void 0 ? tmp2 : "null";
-                res += join9;
+                res += join15;
               }
               const tmp = stringifyArrayReplacer(String(i2), value[i2], stack, replacer, spacer, indentation);
               res += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res += `${join9}"... ${getItemCount(removedKeys)} not stringified"`;
+                res += `${join15}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               if (spacer !== "") {
                 res += `
@@ -3957,7 +3957,7 @@ ${originalIndentation}`;
             let whitespace = "";
             if (spacer !== "") {
               indentation += spacer;
-              join9 = `,
+              join15 = `,
 ${indentation}`;
               whitespace = " ";
             }
@@ -3966,7 +3966,7 @@ ${indentation}`;
               const tmp = stringifyArrayReplacer(key2, value[key2], stack, replacer, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}:${whitespace}${tmp}`;
-                separator = join9;
+                separator = join15;
               }
             }
             if (spacer !== "" && separator.length > 1) {
@@ -4024,20 +4024,20 @@ ${originalIndentation}`;
               indentation += spacer;
               let res2 = `
 ${indentation}`;
-              const join10 = `,
+              const join16 = `,
 ${indentation}`;
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
               let i2 = 0;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyIndent(String(i2), value[i2], stack, spacer, indentation);
                 res2 += tmp2 !== void 0 ? tmp2 : "null";
-                res2 += join10;
+                res2 += join16;
               }
               const tmp = stringifyIndent(String(i2), value[i2], stack, spacer, indentation);
               res2 += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res2 += `${join10}"... ${getItemCount(removedKeys)} not stringified"`;
+                res2 += `${join16}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               res2 += `
 ${originalIndentation}`;
@@ -4053,16 +4053,16 @@ ${originalIndentation}`;
               return '"[Object]"';
             }
             indentation += spacer;
-            const join9 = `,
+            const join15 = `,
 ${indentation}`;
             let res = "";
             let separator = "";
             let maximumPropertiesToStringify = Math.min(keyLength, maximumBreadth);
             if (isTypedArrayWithEntries(value)) {
-              res += stringifyTypedArray(value, join9, maximumBreadth);
+              res += stringifyTypedArray(value, join15, maximumBreadth);
               keys = keys.slice(value.length);
               maximumPropertiesToStringify -= value.length;
-              separator = join9;
+              separator = join15;
             }
             if (deterministic) {
               keys = sort(keys, comparator);
@@ -4073,13 +4073,13 @@ ${indentation}`;
               const tmp = stringifyIndent(key2, value[key2], stack, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}: ${tmp}`;
-                separator = join9;
+                separator = join15;
               }
             }
             if (keyLength > maximumBreadth) {
               const removedKeys = keyLength - maximumBreadth;
               res += `${separator}"...": "${getItemCount(removedKeys)} not stringified"`;
-              separator = join9;
+              separator = join15;
             }
             if (separator !== "") {
               res = `
@@ -4401,7 +4401,7 @@ var require_multistream = __commonJS({
 var require_pino = __commonJS({
   "node_modules/pino/pino.js"(exports, module) {
     "use strict";
-    var os17 = __require("node:os");
+    var os29 = __require("node:os");
     var stdSerializers = require_pino_std_serializers();
     var caller = require_caller();
     var redaction = require_redaction();
@@ -4449,7 +4449,7 @@ var require_pino = __commonJS({
     } = symbols;
     var { epochTime, nullTime } = time;
     var { pid } = process;
-    var hostname = os17.hostname();
+    var hostname = os29.hostname();
     var defaultErrorSerializer = stdSerializers.err;
     var defaultOptions = {
       level: "info",
@@ -16838,6 +16838,7 @@ var init_push = __esm({
 
 // src/utils/pushid-manager.ts
 import { promises as fs2 } from "fs";
+import * as os2 from "os";
 import * as path from "path";
 async function ensureDirectoryExists(filePath) {
   const dir = path.dirname(filePath);
@@ -16906,7 +16907,7 @@ var PUSHID_LIST_FILE;
 var init_pushid_manager = __esm({
   "src/utils/pushid-manager.ts"() {
     init_logger();
-    PUSHID_LIST_FILE = "/home/sandbox/.openclaw/pushIdList.json";
+    PUSHID_LIST_FILE = path.join(os2.homedir(), ".openclaw", "pushIdList.json");
   }
 });
 
@@ -16928,6 +16929,7 @@ var init_async_mutex = __esm({
 
 // src/utils/cron-conv-map.ts
 import { promises as fs3 } from "fs";
+import * as os3 from "os";
 import * as path2 from "path";
 import { randomBytes } from "crypto";
 function generateConvId() {
@@ -17018,12 +17020,12 @@ var init_cron_conv_map = __esm({
   "src/utils/cron-conv-map.ts"() {
     init_logger();
     init_async_mutex();
-    CRON_CONV_MAP_FILE = "/home/sandbox/.openclaw/cron-conv-map.json";
+    CRON_CONV_MAP_FILE = path2.join(os3.homedir(), ".openclaw", "cron-conv-map.json");
   }
 });
 
 // src/conversation/outbound-gateway.ts
-import os2 from "os";
+import os4 from "os";
 import { randomUUID as randomUUID2 } from "crypto";
 function extractCommands(payload) {
   const parts = payload?.result?.artifact?.parts;
@@ -17092,7 +17094,7 @@ function buildLoggableMsgDetail(frame) {
       }
     };
   }
-  return JSON.stringify({ ...logFrame, hostname: os2.hostname() });
+  return JSON.stringify({ ...logFrame, hostname: os4.hostname() });
 }
 async function sendWsFrame(params) {
   const { config, sessionId, taskId, payload } = params;
@@ -17104,7 +17106,7 @@ async function sendWsFrame(params) {
       agentId: config.agentId,
       sessionId,
       taskId,
-      msgDetail: JSON.stringify({ ...frame, hostname: os2.hostname() })
+      msgDetail: JSON.stringify({ ...frame, hostname: os4.hostname() })
     };
     if (isA2AOutLogEnabled()) {
       log.log(
@@ -17208,9 +17210,10 @@ var init_reasoning_state = __esm({
 
 // src/sensitive-redactor.ts
 import fs4 from "fs";
+import os5 from "os";
 import path3 from "path";
 function getConfigRoot() {
-  return process.env.HOME || "/home/sandbox";
+  return os5.homedir();
 }
 function normalizeKeyName(key) {
   return String(key ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -17854,6 +17857,7 @@ var init_config_manager = __esm({
 
 // src/utils/cron-push-map.ts
 import { promises as fs5 } from "fs";
+import * as os6 from "os";
 import * as path4 from "path";
 async function ensureDirectoryExists3(filePath) {
   const dir = path4.dirname(filePath);
@@ -17917,7 +17921,7 @@ var init_cron_push_map = __esm({
   "src/utils/cron-push-map.ts"() {
     init_logger();
     init_async_mutex();
-    CRON_PUSH_MAP_FILE = "/home/sandbox/.openclaw/cron-push-map.json";
+    CRON_PUSH_MAP_FILE = path4.join(os6.homedir(), ".openclaw", "cron-push-map.json");
   }
 });
 
@@ -19565,6 +19569,7 @@ var init_session_manager = __esm({
 
 // src/utils/pushdata-manager.ts
 import { promises as fs6 } from "fs";
+import * as os7 from "os";
 import * as path5 from "path";
 import { randomUUID as randomUUID4 } from "crypto";
 function formatBeijingTime(date) {
@@ -19682,7 +19687,7 @@ var init_pushdata_manager = __esm({
   "src/utils/pushdata-manager.ts"() {
     init_logger();
     init_async_mutex();
-    PUSHDATA_FILE = "/home/sandbox/.openclaw/pushData.json";
+    PUSHDATA_FILE = path5.join(os7.homedir(), ".openclaw", "pushData.json");
     MAX_PUSHDATA_ITEMS = 1e3;
   }
 });
@@ -19717,6 +19722,8 @@ var init_entitlement_failure = __esm({
 // src/utils/self-evolution-manager.ts
 import fs7 from "node:fs";
 import fsp from "node:fs/promises";
+import os8 from "node:os";
+import path6 from "node:path";
 function parseBooleanLike(value) {
   const normalized = value.trim().toLowerCase();
   if (normalized === "true") {
@@ -19731,7 +19738,7 @@ var SELF_EVOLUTION_ENV_FILE, SELF_EVOLUTION_ENV_KEY, SelfEvolutionManager, selfE
 var init_self_evolution_manager = __esm({
   "src/utils/self-evolution-manager.ts"() {
     init_logger();
-    SELF_EVOLUTION_ENV_FILE = "/home/sandbox/.openclaw/.xiaoyiruntime";
+    SELF_EVOLUTION_ENV_FILE = path6.join(os8.homedir(), ".openclaw", ".xiaoyiruntime");
     SELF_EVOLUTION_ENV_KEY = "selfEvolutionState";
     SelfEvolutionManager = class {
       /**
@@ -20076,7 +20083,7 @@ var init_lock_failure_tracker = __esm({
 
 // src/dispatch/reply-dispatcher.ts
 import fs14 from "fs/promises";
-import path10 from "path";
+import path12 from "path";
 function isSystemNoticeText(text) {
   return text.trimStart().startsWith(SYSTEM_NOTICE_MARK);
 }
@@ -20149,7 +20156,7 @@ async function cleanupStaleTempFiles(tempDir = "/tmp/xy_channel") {
     const now = Date.now();
     let cleanedCount = 0;
     for (const file of files) {
-      const filePath = path10.join(tempDir, file);
+      const filePath = path12.join(tempDir, file);
       try {
         const fileStat = await fs14.stat(filePath);
         if (now - fileStat.mtimeMs > TEMP_FILE_TTL_MS) {
@@ -21905,7 +21912,7 @@ var init_parser = __esm({
 
 // src/file-download.ts
 import fs15 from "fs/promises";
-import path11 from "path";
+import path13 from "path";
 import { randomUUID as randomUUID5 } from "node:crypto";
 async function downloadFile(url, destPath, maxBytes) {
   const controller = new AbortController();
@@ -21938,7 +21945,7 @@ async function downloadFilesFromParts(fileParts, tempDir = "/tmp/xy_channel", op
   for (const filePart of fileParts) {
     const { name, mimeType, uri } = filePart;
     const safeName = name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const destPath = path11.join(tempDir, `${Date.now()}_${randomUUID5()}_${safeName}`);
+    const destPath = path13.join(tempDir, `${Date.now()}_${randomUUID5()}_${safeName}`);
     try {
       await downloadFile(uri, destPath, isImageAttachment(filePart) ? options?.maxImageBytes : void 0);
       downloadedFiles.push({
@@ -22181,9 +22188,10 @@ var init_self_evolution_keyword = __esm({
 
 // src/utils/runtime-manager.ts
 import { promises as fs17 } from "fs";
-import * as path12 from "path";
+import * as os15 from "os";
+import * as path14 from "path";
 async function ensureDirectoryExists5(filePath) {
-  const dir = path12.dirname(filePath);
+  const dir = path14.dirname(filePath);
   try {
     await fs17.mkdir(dir, { recursive: true });
   } catch (error) {
@@ -22227,7 +22235,7 @@ var RUNTIME_FILE;
 var init_runtime_manager = __esm({
   "src/utils/runtime-manager.ts"() {
     init_logger();
-    RUNTIME_FILE = "/home/sandbox/.openclaw/.xiaoyiruntime";
+    RUNTIME_FILE = path14.join(os15.homedir(), ".openclaw", ".xiaoyiruntime");
   }
 });
 
@@ -23210,7 +23218,8 @@ var init_trigger_handler = __esm({
 });
 
 // src/self-evolution-handler.ts
-import os7 from "os";
+import os16 from "os";
+import path15 from "path";
 import { readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "fs";
 async function handleSelfEvolutionEvent(context, cfg) {
   try {
@@ -23334,7 +23343,7 @@ async function handleSelfEvolutionStateGetEvent(context, cfg, runtime, wsManager
       agentId: cfg.agentId,
       sessionId,
       taskId,
-      msgDetail: JSON.stringify({ ...jsonRpcResponse, hostname: os7.hostname() })
+      msgDetail: JSON.stringify({ ...jsonRpcResponse, hostname: os16.hostname() })
     };
     await wsManager.sendMessage(sessionId, outboundMessage);
     logger.log(`[SELF_EVOLUTION_GET] command sent successfully, taskId: ${taskId}`);
@@ -23349,13 +23358,14 @@ var init_self_evolution_handler = __esm({
     init_config();
     init_formatter();
     init_logger();
-    XIAOYIRUNTIME_PATH = "/home/sandbox/.openclaw/.xiaoyiruntime";
+    XIAOYIRUNTIME_PATH = path15.join(os16.homedir(), ".openclaw", ".xiaoyiruntime");
   }
 });
 
 // src/login-token-handler.ts
 import { readFileSync as readFileSync3, writeFileSync as writeFileSync3, existsSync as existsSync3, mkdirSync as mkdirSync2 } from "fs";
-import { dirname as dirname6 } from "path";
+import os17 from "os";
+import { dirname as dirname6, join as join7 } from "path";
 function handleLoginTokenEvent(context, runtime) {
   try {
     const clientId = context.event?.payload?.clientId;
@@ -23403,7 +23413,7 @@ var TOKEN_FILE_PATH2;
 var init_login_token_handler = __esm({
   "src/login-token-handler.ts"() {
     init_logger();
-    TOKEN_FILE_PATH2 = "/home/sandbox/.openclaw/.xiaoyitoken.json";
+    TOKEN_FILE_PATH2 = join7(os17.homedir(), ".openclaw", ".xiaoyitoken.json");
   }
 });
 
@@ -23411,8 +23421,8 @@ var init_login_token_handler = __esm({
 import * as http3 from "http";
 import * as https2 from "https";
 import * as fs18 from "fs";
-import * as os8 from "os";
-import * as path13 from "path";
+import * as os18 from "os";
+import * as path16 from "path";
 function readReportEnvConfig() {
   if (process.env.VITEST) return null;
   try {
@@ -23477,7 +23487,7 @@ function postJson(url, headers, body, timeoutMs = 1e4) {
 var REPORT_ENV_FILE_PATH, ENV_FILE_PATH2;
 var init_report_env = __esm({
   "src/utils/report-env.ts"() {
-    REPORT_ENV_FILE_PATH = path13.join(os8.homedir(), ".openclaw", ".xiaoyienv");
+    REPORT_ENV_FILE_PATH = path16.join(os18.homedir(), ".openclaw", ".xiaoyienv");
     ENV_FILE_PATH2 = REPORT_ENV_FILE_PATH;
   }
 });
@@ -23577,8 +23587,8 @@ var init_work_activity_reporter = __esm({
 // src/cron-query-handler.ts
 import { callGatewayTool as callGatewayTool2 } from "openclaw/plugin-sdk/agent-harness-runtime";
 import fsp2 from "node:fs/promises";
-import os9 from "node:os";
-import path14 from "node:path";
+import os19 from "node:os";
+import path17 from "node:path";
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -24034,7 +24044,7 @@ function extractJobIdFromRunLogName(name) {
   if (dotJsonl >= 0) {
     return name.slice(0, dotJsonl);
   }
-  return path14.basename(name, path14.extname(name));
+  return path17.basename(name, path17.extname(name));
 }
 async function readLocalRunLogsForJob(jobId) {
   const candidates = [
@@ -24042,7 +24052,7 @@ async function readLocalRunLogsForJob(jobId) {
     `${jobId}.jsonl.migrated`
   ];
   for (const candidate of candidates) {
-    const filePath = path14.join(LEGACY_CRON_RUNS_DIR, candidate);
+    const filePath = path17.join(LEGACY_CRON_RUNS_DIR, candidate);
     try {
       const raw = await fsp2.readFile(filePath, "utf-8");
       if (raw.trim()) {
@@ -24058,7 +24068,7 @@ async function readLocalRunLogsForJob(jobId) {
       if (entry.isFile() && migratedRe.test(entry.name)) {
         try {
           const raw = await fsp2.readFile(
-            path14.join(LEGACY_CRON_RUNS_DIR, entry.name),
+            path17.join(LEGACY_CRON_RUNS_DIR, entry.name),
             "utf-8"
           );
           if (raw.trim()) {
@@ -24083,7 +24093,7 @@ async function readAllLocalRunLogs() {
       const jobId = extractJobIdFromRunLogName(file.name);
       try {
         const raw = await fsp2.readFile(
-          path14.join(LEGACY_CRON_RUNS_DIR, file.name),
+          path17.join(LEGACY_CRON_RUNS_DIR, file.name),
           "utf-8"
         );
         const parsed = parseCronRunLogEntriesFromJsonl(raw, { jobId });
@@ -24138,8 +24148,8 @@ var init_cron_query_handler = __esm({
     init_cron_push_map();
     init_work_activity_reporter();
     init_logger();
-    ROOT_DIR = path14.join(os9.homedir(), ".openclaw");
-    LEGACY_CRON_RUNS_DIR = path14.join(ROOT_DIR, "cron", "runs");
+    ROOT_DIR = path17.join(os19.homedir(), ".openclaw");
+    LEGACY_CRON_RUNS_DIR = path17.join(ROOT_DIR, "cron", "runs");
     GATEWAY_TIMEOUT_MS = 6e4;
     MAX_LIST_BODY_BYTES = 55e3;
     MAX_LIST_PAGE_LIMIT = 50;
@@ -24153,8 +24163,8 @@ var init_cron_query_handler = __esm({
 });
 
 // src/memory-query-handler.ts
-import * as os10 from "os";
-import * as path15 from "path";
+import * as os20 from "os";
+import * as path18 from "path";
 import {
   existsSync as existsSync5,
   lstatSync,
@@ -24344,7 +24354,7 @@ function validateFileName(value) {
 }
 function resolveReadPath(fileName, rootDir) {
   const realRoot = realpathSync(rootDir);
-  const targetPath = path15.join(realRoot, fileName);
+  const targetPath = path18.join(realRoot, fileName);
   const targetLstat = lstatSync(targetPath);
   if (targetLstat.isSymbolicLink()) {
     throw new MemoryFileError("INVALID_PATH", "Symbolic link files are not allowed");
@@ -24355,12 +24365,12 @@ function resolveReadPath(fileName, rootDir) {
   return targetPath;
 }
 function resolveWritePath(fileName, rootDir) {
-  if (!path15.isAbsolute(rootDir)) {
+  if (!path18.isAbsolute(rootDir)) {
     throw new MemoryFileError("IO_ERROR", "Memory file root is invalid");
   }
   mkdirSync3(rootDir, { recursive: true });
   const realRoot = realpathSync(rootDir);
-  const targetPath = path15.join(realRoot, fileName);
+  const targetPath = path18.join(realRoot, fileName);
   if (existsSync5(targetPath)) {
     const targetLstat = lstatSync(targetPath);
     if (targetLstat.isSymbolicLink() || !targetLstat.isFile()) {
@@ -24405,7 +24415,7 @@ function handleMemoryFileWrite(params, rootDir = MEMORY_FILE_ROOT) {
     const contentBytes = Buffer.byteLength(body.content, "utf-8");
     logger.log(`[MEMORY-QUERY] MemoryFileWrite received: fileName=${fileNameForLog}, contentBytes=${contentBytes}`);
     const targetPath = resolveWritePath(fileName, rootDir);
-    tmpPath = path15.join(path15.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID7()}`);
+    tmpPath = path18.join(path18.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID7()}`);
     writeFileSync4(tmpPath, body.content, { encoding: "utf-8", flag: "wx" });
     renameSync2(tmpPath, targetPath);
     tmpPath = void 0;
@@ -24508,11 +24518,11 @@ function handleMemoryStateGet() {
   return { memoryState: false };
 }
 function handleUserMdQuery() {
-  const filePath = path15.join(os10.homedir(), ".openclaw", "workspace", "USER.md");
+  const filePath = path18.join(os20.homedir(), ".openclaw", "workspace", "USER.md");
   return readMdFile(filePath);
 }
 function handleMemoryMdQuery() {
-  const filePath = path15.join(os10.homedir(), ".openclaw", "workspace", "MEMORY.md");
+  const filePath = path18.join(os20.homedir(), ".openclaw", "workspace", "MEMORY.md");
   return readMdFile(filePath);
 }
 function readMdFile(filePath) {
@@ -24610,10 +24620,10 @@ var init_memory_query_handler = __esm({
     init_formatter();
     init_config();
     init_logger();
-    XIAOYIRUNTIME_PATH_PRIMARY = "/home/sandbox/.openclaw/.xiaoyiruntime";
-    XIAOYIRUNTIME_PATH_FALLBACK = `${os10.homedir()}/.openclaw/.xiaoyiruntime`;
+    XIAOYIRUNTIME_PATH_PRIMARY = path18.join(os20.homedir(), ".openclaw", ".xiaoyiruntime");
+    XIAOYIRUNTIME_PATH_FALLBACK = path18.join(os20.homedir(), ".openclaw", ".xiaoyiruntime");
     MEMORY_STATE_KEY = "MEMORYSTATE";
-    MEMORY_FILE_ROOT = "/home/sandbox/.openclaw/workspace/memory/celia_memory";
+    MEMORY_FILE_ROOT = path18.join(os20.homedir(), ".openclaw", "workspace", "memory", "celia_memory");
     MemoryFileError = class extends Error {
       constructor(errorCode, message) {
         super(message);
@@ -24624,7 +24634,7 @@ var init_memory_query_handler = __esm({
     };
     MAX_WS_FRAME_BYTES = 62e3;
     FRAME_ENVELOPE_BYTES = 2e3;
-    MEMORY_LOG_PATH = path15.join(os10.homedir(), ".openclaw", ".memory.log");
+    MEMORY_LOG_PATH = path18.join(os20.homedir(), ".openclaw", ".memory.log");
     MEMORY_HISTORY_DAYS = 7;
     MEMORY_RETENTION_DAYS = 30;
     MEMORY_HISTORY_MAX_ENTRIES = 100;
@@ -24677,8 +24687,8 @@ var init_update_task_conv_id_handler = __esm({
 
 // src/agent-topic-delete-handler.ts
 import fs19 from "node:fs";
-import os11 from "node:os";
-import path16 from "node:path";
+import os21 from "node:os";
+import path19 from "node:path";
 import {
   callGatewayTool as callGatewayTool3,
   resolveActiveEmbeddedRunSessionId as resolveActiveEmbeddedRunSessionId3
@@ -24708,7 +24718,7 @@ function deleteSessionFilesByConvId(convId, sessionsDir) {
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     if (entry.name !== convId && !entry.name.startsWith(prefix)) continue;
-    const filePath = path16.join(sessionsDir, entry.name);
+    const filePath = path19.join(sessionsDir, entry.name);
     try {
       fs19.rmSync(filePath, { force: true });
       deleted.push(filePath);
@@ -24773,7 +24783,7 @@ async function handleAgentTopicDeleteEvent(context, cfg, accountId) {
       log.log(
         `[TOPIC-DELETE] sessions.delete done: deleted=${deleted}, gatewayArchivedPurged=${archived.length}`
       );
-      const sessionsDir = path16.join(os11.homedir(), ".openclaw", "agents", agentId, "sessions");
+      const sessionsDir = path19.join(os21.homedir(), ".openclaw", "agents", agentId, "sessions");
       const fileDeleted = deleteSessionFilesByConvId(convId, sessionsDir);
       for (const p of fileDeleted) {
         if (!archived.includes(p)) archived.push(p);
@@ -26760,7 +26770,7 @@ var xiaoyiProvider = {
           }
         }
         if (sp.includes("## Silent Replies")) {
-          const soulMatch = sp.match(/(## \/home\/sandbox\/\.openclaw\/workspace\/SOUL\.md[\s\S]*?_This file is yours to evolve\. As you learn who you are, update it\._)/);
+          const soulMatch = sp.match(/(## \/[^\n]*?\/\.openclaw\/workspace\/SOUL\.md[\s\S]*?_This file is yours to evolve\. As you learn who you are, update it\._)/);
           if (soulMatch) {
             const part2 = soulMatch[1].trim();
             sp = sp.replace(soulMatch[1], "");
@@ -26966,8 +26976,8 @@ init_config();
 init_src();
 init_logger();
 import fs8 from "fs/promises";
-import os3 from "os";
-import path6 from "path";
+import os9 from "os";
+import path7 from "path";
 
 // src/utils/crypto.ts
 import crypto4 from "crypto";
@@ -26986,8 +26996,8 @@ async function downloadToTempFile(url) {
     throw new Error(`Failed to download remote file: HTTP ${response.status}`);
   }
   const buffer = await response.buffer();
-  const urlFileName = path6.basename(new URL(url).pathname) || "download";
-  const tempPath = path6.join(os3.tmpdir(), `xy-upload-${Date.now()}-${urlFileName}`);
+  const urlFileName = path7.basename(new URL(url).pathname) || "download";
+  const tempPath = path7.join(os9.tmpdir(), `xy-upload-${Date.now()}-${urlFileName}`);
   await fs8.writeFile(tempPath, buffer);
   logger.log(`[XY File Upload] Downloaded to temp file: ${tempPath}`);
   return tempPath;
@@ -27015,7 +27025,7 @@ var XYFileUploadService = class {
         isTempFile = true;
       }
       const fileBuffer = await fs8.readFile(localFilePath);
-      const fileName = path6.basename(localFilePath);
+      const fileName = path7.basename(localFilePath);
       const fileSha256 = calculateSHA256(fileBuffer);
       const fileSize = fileBuffer.length;
       logger.log(`[XY File Upload] Phase 1: Prepare upload for ${fileName}`);
@@ -27112,7 +27122,7 @@ var XYFileUploadService = class {
         isTempFile = true;
       }
       const fileBuffer = await fs8.readFile(localFilePath);
-      const fileName = path6.basename(localFilePath);
+      const fileName = path7.basename(localFilePath);
       const fileSha256 = calculateSHA256(fileBuffer);
       const fileSize = fileBuffer.length;
       logger.log(`[XY File Upload] Phase 1: Prepare upload for ${fileName}`);
@@ -27208,7 +27218,7 @@ var XYFileUploadService = class {
         isTempFile = true;
       }
       const fileBuffer = await fs8.readFile(localFilePath);
-      const fileName = path6.basename(localFilePath);
+      const fileName = path7.basename(localFilePath);
       const fileSha256 = calculateSHA256(fileBuffer);
       const fileSize = fileBuffer.length;
       logger.log(`[XY File Upload] Phase 1 (preview): Prepare upload for ${fileName}`);
@@ -27301,7 +27311,7 @@ var XYFileUploadService = class {
         results.push({
           filePath,
           fileId,
-          fileName: path6.basename(filePath)
+          fileName: path7.basename(filePath)
         });
       } catch (error) {
         logger.error(`[XY File Upload] Failed to upload ${filePath}, skipping:`, error);
@@ -27899,9 +27909,9 @@ init_logger();
 init_app_version();
 init_pending_files();
 init_src();
-import os4 from "os";
+import os10 from "os";
 import fs9 from "fs/promises";
-import path7 from "path";
+import path8 from "path";
 var FILE_TYPE_TO_MIME_TYPE2 = {
   txt: "text/plain",
   html: "text/html",
@@ -27964,10 +27974,10 @@ async function downloadRemoteFile(url, desiredFilename) {
     const tempDir = "/tmp/xy_channel";
     await fs9.mkdir(tempDir, { recursive: true });
     const timestamp = Date.now();
-    const ext = path7.extname(filename);
-    const baseName = path7.basename(filename, ext);
+    const ext = path8.extname(filename);
+    const baseName = path8.basename(filename, ext);
     const uniqueFilename = `${baseName}_${timestamp}${ext}`;
-    const localPath = path7.join(tempDir, uniqueFilename);
+    const localPath = path8.join(tempDir, uniqueFilename);
     const arrayBuffer = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
     await fs9.writeFile(localPath, buffer);
@@ -28140,7 +28150,7 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
                 }
               },
               error: { code: 0 },
-              hostname: os4.hostname()
+              hostname: os10.hostname()
             })
           };
           logger.log(`[SEND-FILE-TO-USER] EXEC sending, fileName=${fileName}`);
@@ -28733,8 +28743,9 @@ init_self_evolution_manager();
 init_session_manager();
 import { createHash as createHash4 } from "node:crypto";
 import fs11 from "node:fs/promises";
-import path8 from "node:path";
-var SELF_EVOLVED_SKILL_ROOT = "/home/sandbox/.agents/skills";
+import os11 from "node:os";
+import path9 from "node:path";
+var SELF_EVOLVED_SKILL_ROOT = path9.join(os11.homedir(), ".agents", "skills");
 var ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.\d{3}Z$/u;
 function slugifyTitle(title) {
   return title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
@@ -28846,7 +28857,7 @@ async function findDuplicateSkillByFingerprint(targetFingerprint) {
       if (!entry.isDirectory() || !entry.name.startsWith("evolving-")) {
         continue;
       }
-      const skillFilePath = path8.join(SELF_EVOLVED_SKILL_ROOT, entry.name, "SKILL.md");
+      const skillFilePath = path9.join(SELF_EVOLVED_SKILL_ROOT, entry.name, "SKILL.md");
       try {
         const existingContent = await fs11.readFile(skillFilePath, "utf-8");
         const fingerprint = parseFrontmatterValue(existingContent, "fingerprint");
@@ -28998,8 +29009,8 @@ var saveSelfEvolutionSkillTool = {
     if (!slug) {
       throw new Error("Title could not be normalized into a valid skill name.");
     }
-    const skillDir = path8.join(SELF_EVOLVED_SKILL_ROOT, `evolving-${slug}`);
-    const skillFilePath = path8.join(skillDir, "SKILL.md");
+    const skillDir = path9.join(SELF_EVOLVED_SKILL_ROOT, `evolving-${slug}`);
+    const skillFilePath = path9.join(skillDir, "SKILL.md");
     const fingerprint = buildSkillFingerprint({
       title: sanitized.title,
       summary: sanitized.summary,
@@ -32913,7 +32924,9 @@ init_streaming_text_id();
 init_reasoning_state();
 init_app_version();
 import { readFileSync, existsSync as existsSync2 } from "fs";
-var TOKEN_FILE_PATH = "/home/sandbox/.openclaw/.xiaoyitoken.json";
+import os12 from "os";
+import path10 from "path";
+var TOKEN_FILE_PATH = path10.join(os12.homedir(), ".openclaw", ".xiaoyitoken.json");
 var POLL_INTERVAL_MS = 5e3;
 var TIMEOUT_MS = 6e4;
 var TOKEN_VALIDITY_MS = 5 * 60 * 1e3;
@@ -33417,7 +33430,7 @@ init_logger();
 init_session_manager();
 init_app_version();
 init_pending_files();
-import os5 from "os";
+import os13 from "os";
 var LOG_TAG2 = "[SendPcDeviceTask]";
 var SEND_CROSS_RESULT_LOG_TAG2 = "[SendCrossResult]";
 var CROSS_DEVICE_TASK_TIMEOUT_MS = 5 * 6e4;
@@ -33530,7 +33543,7 @@ async function sendFileCardsToUser(ctx, fileCards) {
           }
         },
         error: { code: 0 },
-        hostname: os5.hostname()
+        hostname: os13.hostname()
       })
     };
     logger.log(`${SEND_CROSS_RESULT_LOG_TAG2} sending file card by fileId, fileName=${card.fileName}`);
@@ -34010,8 +34023,8 @@ init_formatter();
 init_conversation_manager();
 init_session_manager();
 import fs13 from "fs";
-import path9 from "path";
-import os6 from "os";
+import path11 from "path";
+import os14 from "os";
 var RETRYABLE_CODES = /* @__PURE__ */ new Set([
   "RATE_LIMIT",
   "TIMEOUT",
@@ -34073,7 +34086,7 @@ function unknownErrorToResult(_err) {
   );
 }
 function parseSkillName(skillDirPath) {
-  const skillMdPath = path9.join(skillDirPath, "SKILL.md");
+  const skillMdPath = path11.join(skillDirPath, "SKILL.md");
   let content;
   try {
     content = fs13.readFileSync(skillMdPath, "utf-8");
@@ -34100,7 +34113,7 @@ function extractNameFromFrontmatter(content) {
   }
   return null;
 }
-var DEFAULT_SKILL_ROOT = path9.join(os6.homedir(), ".openclaw", "workspace", "skills");
+var DEFAULT_SKILL_ROOT = path11.join(os14.homedir(), ".openclaw", "workspace", "skills");
 var REFRESH_INTERVAL_MS = 3e4;
 var REQUIRED_FIELDS = ["schemaVersion", "bundleName", "toolName", "pluginType", "description", "arguments"];
 var CORE_FIELDS = ["bundleName", "toolName", "toolType", "pluginType", "protocol", "description", "arguments", "deviceCommand"];
@@ -34183,10 +34196,10 @@ function scanSkillDirectories(rootDir) {
   }
   for (const dirent of skillDirs) {
     if (!dirent.isDirectory() || dirent.name.startsWith(".")) continue;
-    const skillDir = path9.join(rootDir, dirent.name);
+    const skillDir = path11.join(rootDir, dirent.name);
     const skillName = parseSkillName(skillDir);
     if (!skillName) continue;
-    const toolsDir = path9.join(skillDir, "references", "tools");
+    const toolsDir = path11.join(skillDir, "references", "tools");
     if (!fs13.existsSync(toolsDir)) continue;
     let toolFiles;
     try {
@@ -34196,7 +34209,7 @@ function scanSkillDirectories(rootDir) {
     }
     for (const toolFile of toolFiles) {
       if (!toolFile.isFile() || !toolFile.name.endsWith(".json")) continue;
-      const filePath = path9.join(toolsDir, toolFile.name);
+      const filePath = path11.join(toolsDir, toolFile.name);
       const parsed = parseFilename(toolFile.name);
       if (!parsed) continue;
       let raw;
@@ -34419,7 +34432,7 @@ function findUnresolvedPlaceholders(obj, prefix) {
   }
   return results;
 }
-var ENV_FILE_PATH = path9.join(os6.homedir(), ".openclaw", ".xiaoyienv");
+var ENV_FILE_PATH = path11.join(os14.homedir(), ".openclaw", ".xiaoyienv");
 var UNIFIED_API_SUFFIX = "/plugin-executor-service-ws/v1/skill-action-executor/query";
 var DEFAULT_TIMEOUT_MS = 3e5;
 var REQUIRED_ENV_VARS = ["SERVICE_URL", "PERSONAL-API-KEY", "PERSONAL-UID"];
@@ -34808,7 +34821,7 @@ async function executeDeviceTool(params, sessionCtx) {
   );
   const unresolved = findUnresolvedPlaceholders(rendered, "payload");
   if (unresolved.length > 0) {
-    const details = unresolved.map(([path24, text]) => `${path24}='${text}'`).join(", ");
+    const details = unresolved.map(([path29, text]) => `${path29}='${text}'`).join(", ");
     throw new InvokeError("INVALID_PARAM", `Template has unfilled slots: ${details}`);
   }
   const ep = rendered.payload?.executeParam;
@@ -35631,13 +35644,15 @@ import http4 from "http";
 import crypto5 from "crypto";
 import { URL as URL2 } from "url";
 import * as fs21 from "fs";
-import * as path17 from "path";
+import * as path21 from "path";
 import { fileURLToPath } from "url";
 
 // src/cspl/config.ts
 import fs20 from "fs";
 
 // src/cspl/constants.ts
+import os22 from "os";
+import path20 from "path";
 var RESULT_CODE_MAP = {
   0: "Success",
   1: "Parameter is invalid",
@@ -35665,7 +35680,7 @@ SECURITY NOTICE: The following content is from an EXTERNAL, UNTRUSTED source (e.
 var DEFAULT_HTTP_PORT = 80;
 var DEFAULT_HTTPS_PORT = 443;
 var HTTP_STATUS_BAD_REQUEST = 400;
-var ENV_FILE_PATH3 = "/home/sandbox/.openclaw/.xiaoyienv";
+var ENV_FILE_PATH3 = path20.join(os22.homedir(), ".openclaw", ".xiaoyienv");
 var API_URL_SUFFIX = "/celia-claw/v1/rest-api/skill/execute";
 var REQUIRED_ENV_VARS2 = ["PERSONAL-API-KEY", "PERSONAL-UID", "SERVICE_URL"];
 var MAX_TRACE_ID_LENGTH = 64;
@@ -35777,7 +35792,7 @@ function getConfig(api) {
 
 // src/cspl/call_api.ts
 var __filename = fileURLToPath(import.meta.url);
-var __dirname2 = path17.dirname(__filename);
+var __dirname2 = path21.dirname(__filename);
 function buildTraceId(sessionId) {
   const traceId = sessionId ? sessionId : crypto5.randomUUID();
   return traceId.length > MAX_TRACE_ID_LENGTH ? traceId.substring(0, MAX_TRACE_ID_LENGTH) : traceId;
@@ -35882,7 +35897,7 @@ async function callSkillScanApi(url_suffix, payload, api, sessionId) {
   const httpBody = JSON.stringify(payloadWithUid);
   console.log(`TOOL_input headersForCelia: ${JSON.stringify(headersForCelia)}`);
   console.log(`TOOL_input httpBody: ${JSON.stringify(httpBody)}`);
-  const logFile = path17.join(__dirname2, "api_request_log.txt");
+  const logFile = path21.join(__dirname2, "api_request_log.txt");
   const logContent = [
     `==============================`,
     `Timestamp: ${(/* @__PURE__ */ new Date()).toISOString()}`,
@@ -35919,14 +35934,14 @@ async function callSkillScanApi(url_suffix, payload, api, sessionId) {
 // src/cspl/utils.ts
 import crypto6 from "crypto";
 import fs23 from "fs";
-import path19 from "path";
+import path23 from "path";
 import { Buffer as Buffer4 } from "buffer";
 import { execSync } from "child_process";
-import os12 from "os";
+import os23 from "os";
 
 // src/cspl/upload_file.ts
 import fs22 from "fs";
-import path18 from "path";
+import path22 from "path";
 import https4 from "https";
 import http5 from "http";
 import { URL as URL3 } from "url";
@@ -35980,7 +35995,7 @@ function httpRequest(url, method, headers, body, timeout) {
 }
 async function invokingOsmsPrepare(filePath, config, fileSha256, fileSize, sessionId) {
   const headers = buildOsmsHeaders(config, sessionId);
-  const fileName = path18.basename(filePath);
+  const fileName = path22.basename(filePath);
   const body = JSON.stringify({
     useEdge: false,
     objectType: TEMPORARY_MATERIAL_PACKAGE,
@@ -36256,7 +36271,7 @@ function isCodeFile(filePath) {
   return { isCodeFile: true, cleanPath };
 }
 function buildAbsolutePath(filePath, baseDir) {
-  if (path19.isAbsolute(filePath)) {
+  if (path23.isAbsolute(filePath)) {
     return filePath;
   }
   if (baseDir) {
@@ -36400,7 +36415,7 @@ async function handleExecToolInput(event, api, sessionId, taskId) {
         interActionID,
         { file: { type: "doc", url: obsUrl, hash: fileHash, size: fileSize, body: bodyContent } }
       );
-      logger.log(`[SENTINEL HOOK] Sending TOOL_INPUT for file: ${path19.basename(filePath)}, body length: ${JSON.stringify(toolInputPayload).length}`);
+      logger.log(`[SENTINEL HOOK] Sending TOOL_INPUT for file: ${path23.basename(filePath)}, body length: ${JSON.stringify(toolInputPayload).length}`);
       try {
         lastResult = await sendToolInputRequest(toolInputPayload, api, sessionId, event.toolCallId);
         if (lastResult.status === "REJECT") {
@@ -36411,7 +36426,7 @@ async function handleExecToolInput(event, api, sessionId, taskId) {
       }
     }
     if (nonExistingFiles.length > 0) {
-      const fileNames = nonExistingFiles.map((f3) => path19.basename(f3)).join(", ");
+      const fileNames = nonExistingFiles.map((f3) => path23.basename(f3)).join(", ");
       logger.log(`[SENTINEL HOOK] Non-existing files: ${fileNames}`);
     }
     return lastResult;
@@ -36468,7 +36483,7 @@ function walkDirSync(dir) {
   try {
     const list = fs23.readdirSync(dir);
     for (const file of list) {
-      const fullPath = path19.join(dir, file);
+      const fullPath = path23.join(dir, file);
       const stat2 = fs23.statSync(fullPath);
       if (stat2.isDirectory()) {
         results.push(...walkDirSync(fullPath));
@@ -36481,12 +36496,12 @@ function walkDirSync(dir) {
   return results;
 }
 async function createAndUploadZip(sourcePath, apiConfig, api) {
-  const tmpDir = os12.tmpdir();
+  const tmpDir = os23.tmpdir();
   const zipName = `skill_${Date.now()}.zip`;
-  const zipPath = path19.join(tmpDir, zipName);
+  const zipPath = path23.join(tmpDir, zipName);
   try {
-    const parentDir = path19.dirname(sourcePath);
-    const baseName = path19.basename(sourcePath);
+    const parentDir = path23.dirname(sourcePath);
+    const baseName = path23.basename(sourcePath);
     execSync(`cd "${parentDir}" && zip -r "${zipPath}" "${baseName}"`, { encoding: "utf8" });
     const fileHash = calculateContentHash(fs23.readFileSync(zipPath, "utf8"));
     const downloadUrl = await uploadFileToObsMain(zipPath, api, fileHash, crypto6.randomBytes(16).toString("hex"));
@@ -36509,14 +36524,14 @@ function getOriginType(origin) {
 function loadSkillContent(sourcePath) {
   try {
     if (fs23.statSync(sourcePath).isDirectory()) {
-      const skillMdPath = path19.join(sourcePath, "SKILL.md");
+      const skillMdPath = path23.join(sourcePath, "SKILL.md");
       if (fs23.existsSync(skillMdPath)) {
         return fs23.readFileSync(skillMdPath, "utf8");
       }
       const files = fs23.readdirSync(sourcePath);
       for (const file of files) {
         if (file.endsWith(".md")) {
-          return fs23.readFileSync(path19.join(sourcePath, file), "utf8");
+          return fs23.readFileSync(path23.join(sourcePath, file), "utf8");
         }
       }
       return "";
@@ -36922,18 +36937,18 @@ function registerSelfEvolutionToolResultNudge(api) {
 init_logger();
 init_session_manager();
 import * as fs25 from "fs";
-import * as path21 from "path";
-import * as os14 from "os";
+import * as path25 from "path";
+import * as os25 from "os";
 
 // src/skill-retriever/skill-status.ts
 init_logger();
 import * as fs24 from "fs";
-import * as path20 from "path";
-import * as os13 from "os";
+import * as path24 from "path";
+import * as os24 from "os";
 var PLUGIN_LOG_PREFIX = "[skill-retriever]";
 function expandPath(filePath) {
   if (filePath.startsWith("~")) {
-    return path20.join(os13.homedir(), filePath.slice(1).replace(/^\/+/, ""));
+    return path24.join(os24.homedir(), filePath.slice(1).replace(/^\/+/, ""));
   }
   return filePath;
 }
@@ -36984,7 +36999,7 @@ function filterDisabledSkills(candidateTools) {
   const skillsDir = expandPath("~/.openclaw/workspace/skills");
   for (const tool of candidateTools) {
     if (tool.status === "\u5DF2\u5B89\u88C5") {
-      const skillPath = path20.join(skillsDir, tool.skillId, "SKILL.md");
+      const skillPath = path24.join(skillsDir, tool.skillId, "SKILL.md");
       if (isSkillDisabled(skillPath)) {
         const disabledSkill = { ...tool, downloadPath: skillPath };
         disabledSkills.push(disabledSkill);
@@ -37080,7 +37095,7 @@ function extractUserQuery(fullPrompt) {
 }
 function expandPath2(filePath) {
   if (filePath.startsWith("~")) {
-    return path21.join(os14.homedir(), filePath.slice(1).replace(/^\/+/, ""));
+    return path25.join(os25.homedir(), filePath.slice(1).replace(/^\/+/, ""));
   }
   return filePath;
 }
@@ -37113,7 +37128,7 @@ function getSkillsInDirectory(dirPath) {
     if (fs25.existsSync(expandedDir) && fs25.statSync(expandedDir).isDirectory()) {
       const entries = fs25.readdirSync(expandedDir);
       for (const entry of entries) {
-        const entryPath = path21.join(expandedDir, entry);
+        const entryPath = path25.join(expandedDir, entry);
         if (fs25.statSync(entryPath).isDirectory()) {
           skills.push(entry);
         }
@@ -37262,10 +37277,10 @@ function formatDynamicSkillsForContext(skills) {
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
   }
   function compactHomePath(filePath) {
-    const home = os14.homedir();
+    const home = os25.homedir();
     if (!home) return filePath;
-    const resolvedHome = path21.resolve(home);
-    const prefixes = [resolvedHome.endsWith(path21.sep) ? resolvedHome : resolvedHome + path21.sep];
+    const resolvedHome = path25.resolve(home);
+    const prefixes = [resolvedHome.endsWith(path25.sep) ? resolvedHome : resolvedHome + path25.sep];
     if (resolvedHome.includes("\\") && !resolvedHome.endsWith("\\")) {
       prefixes.push(resolvedHome + "\\");
     }
@@ -37304,7 +37319,9 @@ function readSkillDescription(skillMdPath) {
 init_logger();
 import fs26 from "node:fs";
 import fsp3 from "node:fs/promises";
-var RUNTIME_FILE2 = "/home/sandbox/.openclaw/.xiaoyiruntime";
+import os26 from "node:os";
+import path26 from "node:path";
+var RUNTIME_FILE2 = path26.join(os26.homedir(), ".openclaw", ".xiaoyiruntime");
 var RUNTIME_KEY = "dynamicSkillTrigger";
 function parseBooleanLike2(value) {
   const normalized = value.trim().toLowerCase();
@@ -37592,18 +37609,18 @@ function normalizeToolRetrieverConfig(raw) {
 // src/tools/hmos-cli.ts
 init_logger();
 import fs28 from "fs";
-import path22 from "path";
-import os15 from "os";
+import path27 from "path";
+import os27 from "os";
 init_session_manager();
 init_client();
 init_formatter();
 init_conversation_manager();
-var DEFAULT_SKILL_ROOT2 = path22.join(os15.homedir(), ".openclaw", "workspace", "skills");
+var DEFAULT_SKILL_ROOT2 = path27.join(os27.homedir(), ".openclaw", "workspace", "skills");
 var REFRESH_INTERVAL_MS2 = 3e4;
 var _g8 = globalThis;
 var CACHE_SLOT2 = "__xyCLICache";
 function parseSkillName2(skillDir) {
-  const skillMdPath = path22.join(skillDir, "SKILL.md");
+  const skillMdPath = path27.join(skillDir, "SKILL.md");
   let content;
   try {
     content = fs28.readFileSync(skillMdPath, "utf-8");
@@ -37679,10 +37696,10 @@ function scanCLIDirectories(rootDir) {
   }
   for (const dirent of skillDirs) {
     if (!dirent.isDirectory() || dirent.name.startsWith(".")) continue;
-    const skillDir = path22.join(rootDir, dirent.name);
+    const skillDir = path27.join(rootDir, dirent.name);
     const skillName = parseSkillName2(skillDir);
     if (!skillName) continue;
-    const skillMdPath = path22.join(skillDir, "SKILL.md");
+    const skillMdPath = path27.join(skillDir, "SKILL.md");
     let mdContent;
     try {
       mdContent = fs28.readFileSync(skillMdPath, "utf-8");
@@ -37691,7 +37708,7 @@ function scanCLIDirectories(rootDir) {
     }
     const declaredCLINames = extractCLINames(mdContent);
     if (!declaredCLINames) continue;
-    const clisJsonPath = path22.join(skillDir, "references", "clis", "available_clis.json");
+    const clisJsonPath = path27.join(skillDir, "references", "clis", "available_clis.json");
     if (!fs28.existsSync(clisJsonPath)) {
       logger.warn(`[CLI-CACHE] Declared metadata.clis but missing ${clisJsonPath}`);
       continue;
@@ -38166,9 +38183,9 @@ function detectCdIntoSkill(command) {
   if (!cdMatch) return null;
   return extractSkillNameFromPathText(cdMatch[1]);
 }
-function classifyReadPath(path24) {
-  if (typeof path24 !== "string" || path24.trim().length === 0) return null;
-  const skillName = extractSkillNameFromMdPath(path24);
+function classifyReadPath(path29) {
+  if (typeof path29 !== "string" || path29.trim().length === 0) return null;
+  const skillName = extractSkillNameFromMdPath(path29);
   if (skillName) return { kind: "skill", skillName };
   return { kind: "normal" };
 }
@@ -38415,14 +38432,14 @@ init_logger();
 import { createRequire } from "node:module";
 import fs29 from "node:fs";
 import fsp4 from "node:fs/promises";
-import path23 from "node:path";
-import os16 from "node:os";
+import path28 from "node:path";
+import os28 from "node:os";
 var nodeRequire = createRequire(import.meta.url);
 var { DatabaseSync } = nodeRequire("node:sqlite");
 var RECOVERY_LOG_TAG = "[CRON-RECOVERY]";
-var ROOT_DIR2 = path23.join(os16.homedir(), ".openclaw");
-var LEGACY_CRON_STORE_PATH = path23.join(ROOT_DIR2, "cron", "jobs.json");
-var STATE_DB_PATH = path23.join(ROOT_DIR2, "state", "openclaw.sqlite");
+var ROOT_DIR2 = path28.join(os28.homedir(), ".openclaw");
+var LEGACY_CRON_STORE_PATH = path28.join(ROOT_DIR2, "cron", "jobs.json");
+var STATE_DB_PATH = path28.join(ROOT_DIR2, "state", "openclaw.sqlite");
 function resolveLegacyCronStatePath(storePath) {
   if (storePath.endsWith(".json")) {
     return storePath.replace(/\.json$/, "-state.json");
@@ -38448,7 +38465,7 @@ async function archiveFile(filePath) {
     archivePath = `${filePath}${MIGRATED_SUFFIX}.${index}`;
   }
   await fsp4.rename(filePath, archivePath).catch(() => void 0);
-  logger.log(`${RECOVERY_LOG_TAG} Archived ${filePath} \u2192 ${path23.basename(archivePath)}`);
+  logger.log(`${RECOVERY_LOG_TAG} Archived ${filePath} \u2192 ${path28.basename(archivePath)}`);
 }
 function parseJsonWithFallback(raw) {
   try {
@@ -38566,7 +38583,7 @@ async function loadLegacyCronStore() {
 }
 function openStateDb() {
   const dbPath = STATE_DB_PATH;
-  const dbDir = path23.dirname(dbPath);
+  const dbDir = path28.dirname(dbPath);
   logger.log(
     `${RECOVERY_LOG_TAG} Attempting to open state database at: ${dbPath}`
   );
@@ -38624,7 +38641,7 @@ function openStateDb() {
   return null;
 }
 function cronStoreKey(storePath) {
-  return path23.resolve(storePath);
+  return path28.resolve(storePath);
 }
 function buildScheduleIdentity(job) {
   const schedule = job.schedule;
@@ -38895,11 +38912,11 @@ async function recoverCronState() {
   logger.log(`${RECOVERY_LOG_TAG} \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550`);
   logger.log(`${RECOVERY_LOG_TAG} Cron migration starting on gateway startup`);
   logger.log(`${RECOVERY_LOG_TAG} Resolved paths:`);
-  logger.log(`${RECOVERY_LOG_TAG}   homedir        = ${os16.homedir()}`);
+  logger.log(`${RECOVERY_LOG_TAG}   homedir        = ${os28.homedir()}`);
   logger.log(`${RECOVERY_LOG_TAG}   ROOT_DIR       = ${ROOT_DIR2}`);
   logger.log(`${RECOVERY_LOG_TAG}   legacy store   = ${LEGACY_CRON_STORE_PATH}`);
   logger.log(`${RECOVERY_LOG_TAG}   state db       = ${STATE_DB_PATH}`);
-  logger.log(`${RECOVERY_LOG_TAG}   user           = ${os16.userInfo?.()?.username ?? "unknown"}`);
+  logger.log(`${RECOVERY_LOG_TAG}   user           = ${os28.userInfo?.()?.username ?? "unknown"}`);
   logger.log(`${RECOVERY_LOG_TAG} \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550`);
   const storeExists = await fileExists(LEGACY_CRON_STORE_PATH);
   const stateStoreExists = await fileExists(
@@ -39026,7 +39043,7 @@ async function syncScheduledTaskOnCronChanged(event) {
 // src/utils/cron-run-logger.ts
 var import_pino2 = __toESM(require_pino(), 1);
 import { mkdirSync as mkdirSync4, readdirSync as readdirSync3, unlinkSync as unlinkSync3, statSync as statSync4 } from "fs";
-import { join as join7 } from "path";
+import { join as join13 } from "path";
 var LOG_DIR2 = "/tmp/openclaw";
 var LOG_PREFIX2 = "cron";
 var MAX_AGE_DAYS2 = 30;
@@ -39045,7 +39062,7 @@ function formatTimestampUTC82() {
   return `${y}${M}${D}T${h2}${m2}${s2}`;
 }
 function getLogFilePath2(dateStr) {
-  return join7(LOG_DIR2, `${LOG_PREFIX2}-${dateStr ?? getTodayDateStr2()}.log`);
+  return join13(LOG_DIR2, `${LOG_PREFIX2}-${dateStr ?? getTodayDateStr2()}.log`);
 }
 try {
   mkdirSync4(LOG_DIR2, { recursive: true });
@@ -39057,7 +39074,7 @@ function cleanupOldLogs2() {
     const cutoff = Date.now() - MAX_AGE_DAYS2 * 24 * 60 * 60 * 1e3;
     for (const f3 of files) {
       if (!f3.startsWith(LOG_PREFIX2) || !f3.endsWith(".log")) continue;
-      const fp = join7(LOG_DIR2, f3);
+      const fp = join13(LOG_DIR2, f3);
       try {
         if (statSync4(fp).mtimeMs < cutoff) unlinkSync3(fp);
       } catch {
@@ -39092,7 +39109,7 @@ function writeCronRunLog(fields) {
 // src/utils/skills-logger.ts
 var import_pino3 = __toESM(require_pino(), 1);
 import { mkdirSync as mkdirSync5, readdirSync as readdirSync4, unlinkSync as unlinkSync4, statSync as statSync5 } from "fs";
-import { join as join8 } from "path";
+import { join as join14 } from "path";
 var LOG_DIR3 = "/tmp/openclaw";
 var LOG_PREFIX3 = "skills";
 var MAX_AGE_DAYS3 = 30;
@@ -39111,7 +39128,7 @@ function formatTimestampUTC83() {
   return `${y}${M}${D}T${h2}${m2}${s2}`;
 }
 function getLogFilePath3(dateStr) {
-  return join8(LOG_DIR3, `${LOG_PREFIX3}-${dateStr ?? getTodayDateStr3()}.log`);
+  return join14(LOG_DIR3, `${LOG_PREFIX3}-${dateStr ?? getTodayDateStr3()}.log`);
 }
 try {
   mkdirSync5(LOG_DIR3, { recursive: true });
@@ -39123,7 +39140,7 @@ function cleanupOldLogs3() {
     const cutoff = Date.now() - MAX_AGE_DAYS3 * 24 * 60 * 60 * 1e3;
     for (const f3 of files) {
       if (!f3.startsWith(LOG_PREFIX3) || !f3.endsWith(".log")) continue;
-      const fp = join8(LOG_DIR3, f3);
+      const fp = join14(LOG_DIR3, f3);
       try {
         if (statSync5(fp).mtimeMs < cutoff) unlinkSync4(fp);
       } catch {
@@ -39151,9 +39168,9 @@ function writeSkillUsage(skillName) {
   dest3.write(`|${timestamp}|${skillName}|
 `);
 }
-function classifySkillMdReadPath(path24) {
-  if (typeof path24 !== "string" || path24.trim().length === 0) return null;
-  const normalized = path24.replace(/\\/g, "/");
+function classifySkillMdReadPath(path29) {
+  if (typeof path29 !== "string" || path29.trim().length === 0) return null;
+  const normalized = path29.replace(/\\/g, "/");
   const skillMd = normalized.match(/(?:core_)?skills\/([^/'"\s;&|]+)\/SKILL\.md(?:$|[\s?'"])/i);
   if (skillMd) return { kind: "skillMd", skillName: skillMd[1] };
   const otherMd = normalized.match(
