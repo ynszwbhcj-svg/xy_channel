@@ -1,5 +1,5 @@
 import type { XYChannelConfig } from "../types.js";
-export type WorkActivityTaskType = "work_generate_ppt" | "work_deep_research" | "work_generate_video" | "work_scheduled_tasks" | "work_upload_to_cloud" | "work_generate_picture" | "work_generate_html";
+export type WorkActivityTaskType = "work_generate_ppt" | "work_deep_research" | "work_generate_video" | "work_scheduled_tasks" | "work_upload_to_cloud" | "work_generate_picture" | "work_generate_html" | "work_generate_music";
 export interface WorkActivityReportContext {
     /** 当前会话 A2A sessionId（进 x-session-id，兼作 taskId 缺失时的去重降级键）；
      *  缺失按空串处理。 */
