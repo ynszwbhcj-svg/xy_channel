@@ -4,7 +4,7 @@
 
 import fs from 'fs';
 
-import {HttpHeaders, ENV_FILE_PATH, REQUIRED_ENV_VARS} from './constants.js';
+import {HttpHeaders, ENV_FILE_PATH, REQUIRED_ENV_VARS, TOOL_OUTPUT_ACTION} from './constants.js';
 import { logger } from '../utils/logger.js';
 
 export interface ApiConfig {
@@ -27,13 +27,10 @@ const DEFAULT_CONFIG = {
         timeout: 5000,
     },
     headers: {} as HttpHeaders,
-    // skillId 恢复 IF1 切换前取值（a2f07e7 全量回退，DTS2026121033996），
-    // 回退后的 buildHeadersForCelia 将其作为 x-skill-id 请求头发送
     skillId: 'ai-security',
     requestFrom: 'openclaw',
     textSource: 'question',
-    // 回退后 action 常量由 constants.ts 的 TOOL_INPUT_ACTION / TOOL_OUTPUT_ACTION 提供，
-    // config 不携带该字段（与 IF1 切换前一致）
+    action: TOOL_OUTPUT_ACTION,
 };
 
 let cachedConfig: Config | null = null;

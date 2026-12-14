@@ -35756,6 +35756,7 @@ var MAX_FILE_COUNT = 10;
 var MAX_COMMAND_LENGTH = 1024;
 var CODE_FILE_EXTENSIONS = ["py", "pl", "sh", "js", "ts"];
 var FILE_EXTENSION_REGEX = /[^a-zA-Z0-9./]{1,5}/;
+var TOOL_OUTPUT_ACTION = "TOOL_OUTPUT_SCAN";
 var MAX_TIMES = 3;
 var CONNECT_TIMEOUT = 15e3;
 var READ_TIMEOUT = 3e5;
@@ -35773,13 +35774,10 @@ var DEFAULT_CONFIG = {
     timeout: 5e3
   },
   headers: {},
-  // skillId 恢复 IF1 切换前取值（a2f07e7 全量回退，DTS2026121033996），
-  // 回退后的 buildHeadersForCelia 将其作为 x-skill-id 请求头发送
   skillId: "ai-security",
   requestFrom: "openclaw",
-  textSource: "question"
-  // 回退后 action 常量由 constants.ts 的 TOOL_INPUT_ACTION / TOOL_OUTPUT_ACTION 提供，
-  // config 不携带该字段（与 IF1 切换前一致）
+  textSource: "question",
+  action: TOOL_OUTPUT_ACTION
 };
 var cachedConfig = null;
 function loadEnvContent() {
@@ -36406,7 +36404,7 @@ function buildToolInputPayload(sessionID, toolName, toolArguments, toolCallId, i
     sceneID: "XIAOYI_CLAW",
     subSceneID: "TOOL_INPUT",
     checkPoint: 4,
-    seqNo: interActionID,
+    interActionID,
     loginType: "APP",
     reqTime: formatReqTime(),
     message: {
@@ -36426,7 +36424,7 @@ function buildToolOutputPayload(sessionID, funcName, content, toolCallId, interA
     sceneID: "XIAOYI_CLAW",
     subSceneID: "TOOL_OUTPUT",
     checkPoint: 6,
-    seqNo: interActionID,
+    interActionID,
     loginType: "APP",
     reqTime: formatReqTime(),
     message: {

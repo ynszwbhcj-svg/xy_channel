@@ -282,7 +282,7 @@ export function buildToolInputPayload(
         sceneID: 'XIAOYI_CLAW',
         subSceneID: 'TOOL_INPUT',
         checkPoint: 4,
-        seqNo: interActionID,
+        interActionID,
         loginType: 'APP',
         reqTime: formatReqTime(),
         message: {
@@ -310,7 +310,7 @@ export function buildToolOutputPayload(
         sceneID: 'XIAOYI_CLAW',
         subSceneID: 'TOOL_OUTPUT',
         checkPoint: 6,
-        seqNo: interActionID,
+        interActionID,
         loginType: 'APP',
         reqTime: formatReqTime(),
         message: {
