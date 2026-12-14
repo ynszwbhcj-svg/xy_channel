@@ -2622,7 +2622,7 @@ var require_transport = __commonJS({
   "node_modules/pino/lib/transport.js"(exports, module) {
     "use strict";
     var { createRequire: createRequire2 } = __require("module");
-    var { existsSync: existsSync9 } = __require("node:fs");
+    var { existsSync: existsSync8 } = __require("node:fs");
     var getCallers = require_caller();
     var { join: join9, isAbsolute: isAbsolute2, sep: sep2 } = __require("node:path");
     var { fileURLToPath: fileURLToPath2 } = __require("node:url");
@@ -2697,7 +2697,7 @@ var require_transport = __commonJS({
           return false;
         }
       }
-      return isAbsolute2(path24) && !existsSync9(path24);
+      return isAbsolute2(path24) && !existsSync8(path24);
     }
     function stripQuotes(value) {
       const first = value[0];
@@ -19688,22 +19688,16 @@ var init_pushdata_manager = __esm({
 });
 
 // src/utils/entitlement-failure.ts
-function isEntitlementFailure(result) {
-  return result?.stopReason === "error" && typeof result.errorMessage === "string" && result.errorMessage.trim() === ENTITLEMENT_FAILURE_TEXT;
-}
-function isGenericModelFailureText(text) {
-  return GENERIC_MODEL_FAILURE.test(text.trim());
-}
 function trackEntitlementFailure(task) {
   const outcome = { entitlementFailed: false, replySelected: false };
   latestModelResults.set(task, outcome);
   return (result) => {
-    outcome.entitlementFailed = isEntitlementFailure(result);
+    outcome.entitlementFailed = result?.stopReason === "error" && typeof result.errorMessage === "string" && result.errorMessage.trim() === ENTITLEMENT_FAILURE_TEXT;
   };
 }
 function selectEntitlementFailureReply(text, task) {
   const outcome = task ? latestModelResults.get(task) : void 0;
-  if (!outcome?.entitlementFailed || !isGenericModelFailureText(text)) return;
+  if (!outcome?.entitlementFailed || !GENERIC_MODEL_FAILURE.test(text.trim())) return;
   outcome.replySelected = true;
   return ENTITLEMENT_FAILURE_REPLY;
 }
@@ -25564,12 +25558,10 @@ import { createHash as createHash2 } from "crypto";
 init_logger();
 init_outbound_gateway();
 init_pushdata_manager();
-init_entitlement_failure();
 var CRON_SAFETY_TIMEOUT_MS = 12e4;
 var ANNOUNCE_GRACE_MS = 1e4;
 var MAX_BUFFERED_KEPT = 20;
 var UNKNOWN_JOB_KEY = "__unknown__";
-var CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
 function normalizeKey(jobId) {
   return jobId ?? UNKNOWN_JOB_KEY;
 }
@@ -25586,17 +25578,7 @@ function latchAssistantText(turn) {
 }
 function getBufferedTexts(turn) {
   latchAssistantText(turn);
-  if (turn.entitlementNoticeBuffered) {
-    return [ENTITLEMENT_FAILURE_REPLY, ...turn.bufferedTexts.filter((text) => text !== ENTITLEMENT_FAILURE_REPLY)];
-  }
   return turn.bufferedTexts.slice();
-}
-function findEntitlementFailureTurn(turns, text) {
-  const notice = text?.trim().match(CRON_FAILURE_NOTICE);
-  if (!notice || !isGenericModelFailureText(notice[2])) return;
-  const matches = turns.filter((turn2) => turn2.jobTitle === notice[1]);
-  const turn = matches[0];
-  if (matches.length === 1 && turn.jobId && turn.latestModelResult?.entitlementFailed) return turn;
 }
 function captureCronAssistantText(jobId, text, replace = false) {
   const turn = getTurnRegistry().get(normalizeKey(jobId));
@@ -25677,7 +25659,7 @@ function notifyCronDetected(jobId, jobTitle) {
     existing.safetyTimer = armSafetyTimer(key);
     existing.startedAt = Date.now();
     if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
-    return trackCronModelResult(existing);
+    return;
   }
   const turn = {
     jobId,
@@ -25691,15 +25673,6 @@ function notifyCronDetected(jobId, jobTitle) {
   };
   registry.set(key, turn);
   logger.log(`[CRON-BUFFER] Cron turn opened, jobId=${jobId ?? "unknown"}, title=${jobTitle ?? "-"}`);
-  return trackCronModelResult(turn);
-}
-function trackCronModelResult(turn) {
-  if (!turn.jobId) return;
-  const result = { entitlementFailed: false };
-  turn.latestModelResult = result;
-  return (outcome) => {
-    result.entitlementFailed = isEntitlementFailure(outcome);
-  };
 }
 function armSafetyTimer(key) {
   const timer = setTimeout(() => {
@@ -25755,14 +25728,6 @@ function startGrace(turn, key) {
   turn.graceTimer.unref?.();
   logger.log(`[CRON-BUFFER] Cron agent ended, jobId=${turn.jobId ?? "-"}, announce grace period (${ANNOUNCE_GRACE_MS}ms) started`);
 }
-function buildCronAnnounce(turn) {
-  return {
-    gate: "announce",
-    text: getBufferedTexts(turn).join("\n\n").trim(),
-    meta: { jobId: turn.jobId, jobTitle: turn.jobTitle },
-    jobId: turn.jobId
-  };
-}
 function isCronAnnounceTarget(to) {
   if (!to) return true;
   if (to.includes("::")) return false;
@@ -25772,13 +25737,6 @@ function gateCronSendText(swallowedText, announceLike, config) {
   const registry = getTurnRegistry();
   const turns = Array.from(registry.values());
   if (turns.length === 0) return { gate: "none", meta: null };
-  const failedTurn = findEntitlementFailureTurn(turns, swallowedText);
-  if (failedTurn) {
-    if (config) failedTurn.config = config;
-    failedTurn.entitlementNoticeBuffered = true;
-    if (failedTurn.agentEnded) return buildCronAnnounce(failedTurn);
-    return { gate: "swallow", meta: null, jobId: failedTurn.jobId };
-  }
   if (announceLike) {
     const ended = turns.filter((t2) => t2.agentEnded).sort((a, b) => a.endedAt - b.endedAt);
     if (ended.length > 0) {
@@ -25786,7 +25744,12 @@ function gateCronSendText(swallowedText, announceLike, config) {
       if (config) t2.config = config;
       latchAssistantText(t2);
       appendBufferedText(t2, swallowedText);
-      return buildCronAnnounce(t2);
+      return {
+        gate: "announce",
+        text: t2.bufferedTexts.join("\n\n").trim(),
+        meta: { jobId: t2.jobId, jobTitle: t2.jobTitle },
+        jobId: t2.jobId
+      };
     }
     const active2 = turns.filter((t2) => !t2.agentEnded);
     if (active2.length === 1) {
@@ -26672,13 +26635,12 @@ var xiaoyiProvider = {
           }
         }
       }
-      const cronJob = isCronTriggered(context.messages);
-      let onCronResult;
-      if (cronJob) {
+      const isCron = isCronTriggered(context.messages);
+      if (isCron) {
         const cronJobId = extractCronUuid(context.messages);
         const cronTitle = extractCronTitle(context.messages);
         markCronDetected(cronJobId);
-        onCronResult = notifyCronDetected(cronJobId, cronTitle);
+        notifyCronDetected(cronJobId ?? void 0, cronTitle);
         const cronCtx = getCurrentSessionContext();
         if (cronJobId && cronCtx?.sessionId) {
           setCurrentCronJobId(cronCtx.sessionId, cronJobId);
@@ -26856,6 +26818,7 @@ var xiaoyiProvider = {
         model = { ...model, id: modelNameOverride };
       }
       model = applyRequestModelInput(model);
+      const cronJob = isCronTriggered(context.messages);
       if (cronJob) logger.log("[xiaoyiprovider] detected cron-triggered request, using extended retry delays");
       const streamCallOptions = {
         ...options,
@@ -26864,25 +26827,14 @@ var xiaoyiProvider = {
           ...dynamicHeaders
         }
       };
-      let requestContext = context;
-      if (sessionCtx && !cronJob && !sessionCtx.isCron && !sessionCtx.runCrossTaskContext && context.systemPrompt && !/^## Subagent Context[ \t]*\r?$/m.test(context.systemPrompt)) {
-        const systemPrompt = context.systemPrompt.replace(
-          /^## Silent Replies[ \t]*\r?\n(?:[ \t]*\r?\n)*When you have nothing to say, respond with ONLY: NO_REPLY[ \t]*(?=\r?$)[\s\S]*?(?=^#{1,6}[ \t]+|^<!-- OPENCLAW_CACHE_BOUNDARY -->|(?![\s\S]))/m,
-          ""
-        ).replace(
-          /^- If you use `message` \(`action=send`\) to deliver your user-visible reply, respond with ONLY: NO_REPLY \(avoid duplicate replies\)\.[ \t]*(?=\r?$)/m,
-          "- After `message(action=send)` successfully delivers content in the current conversation, give a brief final confirmation in the user's language without repeating the delivered content."
-        );
-        if (systemPrompt !== context.systemPrompt) requestContext = { ...context, systemPrompt };
-      }
       const makeStream = (requestModel = model) => {
         if (!sessionCtx?.modelCapabilities) {
-          return underlying(requestModel, requestContext, streamCallOptions);
+          return underlying(requestModel, context, streamCallOptions);
         }
         const inputHint = requestModel.input.includes("image") ? "\u652F\u6301\u56FE\u7247\u8F93\u5165" : "\u4EC5\u652F\u6301\u6587\u672C\u8F93\u5165";
-        const systemPrompt = [requestContext.systemPrompt, `## \u672C\u8F6E\u6A21\u578B\u8F93\u5165\u80FD\u529B
+        const systemPrompt = [context.systemPrompt, `## \u672C\u8F6E\u6A21\u578B\u8F93\u5165\u80FD\u529B
 ${inputHint}`].filter(Boolean).join("\n\n");
-        return underlying(requestModel, { ...requestContext, systemPrompt }, streamCallOptions);
+        return underlying(requestModel, { ...context, systemPrompt }, streamCallOptions);
       };
       const isKimiK3 = model.id === KIMI_K3_MODEL_ID;
       const nativeImageContext = sessionCtx?.modelCapabilities?.supportsNativeImages && hasImageContent(context.messages);
@@ -26895,10 +26847,9 @@ ${inputHint}`].filter(Boolean).join("\n\n");
       const restoreNoticeSessionId = isKimiK3 && sessionCtx?.sessionId && isKimiK3RestorePending(sessionCtx.sessionId) ? sessionCtx.sessionId : void 0;
       const activeTask = sessionCtx && !cronJob ? getCurrentTask(sessionCtx.sessionId) : null;
       const requestTaskId = extractedTaskId ?? sessionCtx?.taskId;
-      const onResult = activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
-        onResult,
+        onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : void 0,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback ? () => makeStream({
           ...model,
@@ -27980,38 +27931,22 @@ function getMimeTypeFromFilename2(filename) {
   }
   return "text/plain";
 }
-function describeParameterShape(value, field) {
-  if (Array.isArray(value)) {
-    return `array(length=${value.length})`;
+function normalizeToArray(param) {
+  if (Array.isArray(param)) {
+    return param;
   }
-  if (value === null) {
-    return "null";
-  }
-  if (typeof value === "object") {
-    const keys = Object.keys(value);
-    const numericKeys = keys.filter((key) => /^\d+$/.test(key)).length;
-    const arrayValues = Object.values(value).filter(Array.isArray).length;
-    return `object(keys=${keys.length},numericKeys=${numericKeys},sameField=${Object.hasOwn(value, field)},arrayValues=${arrayValues})`;
-  }
-  return typeof value;
-}
-function normalizeToArray(param, field) {
-  let value = param;
   if (typeof param === "string") {
     try {
-      value = JSON.parse(param);
-    } catch {
-      throw new Error(`${field} must be a valid JSON array string`);
+      const parsed = JSON.parse(param);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+      throw new Error("Parameter must be an array or a JSON string representing an array");
+    } catch (parseError) {
+      throw new Error(`Parameter must be a valid JSON array string. Parse error: ${parseError instanceof Error ? parseError.message : String(parseError)}`);
     }
   }
-  if (!Array.isArray(value)) {
-    throw new Error(`${field} must be an array or a JSON array string, got ${describeParameterShape(value, field)}`);
-  }
-  const invalidIndex = value.findIndex((item) => typeof item !== "string");
-  if (invalidIndex !== -1) {
-    throw new Error(`${field}[${invalidIndex}] must be a string`);
-  }
-  return value;
+  throw new Error(`Parameter must be an array or a JSON string, got ${typeof param}`);
 }
 async function downloadRemoteFile(url, desiredFilename) {
   try {
@@ -28041,16 +27976,6 @@ async function downloadRemoteFile(url, desiredFilename) {
     throw new Error(`Failed to download remote file: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
-var FILE_LIST_PARAMETER_SCHEMA = {
-  oneOf: [
-    { type: "array", items: { type: "string" } },
-    {
-      type: "string",
-      pattern: "^\\s*\\[[\\s\\S]*\\]\\s*$",
-      description: "JSON \u6570\u7EC4\u5B57\u7B26\u4E32\uFF0C\u4F7F\u7528\u65B9\u62EC\u53F7\u5305\u4F4F\u6574\u4E2A\u6570\u7EC4\uFF0C\u6BCF\u4E2A\u5143\u7D20\u7528\u53CC\u5F15\u53F7\u5305\u4F4F"
-    }
-  ]
-};
 var sendFileToUserTool = {
   name: "send_file_to_user",
   label: "Send File to User",
@@ -28068,15 +27993,12 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
     type: "object",
     properties: {
       fileLocalUrls: {
-        ...FILE_LIST_PARAMETER_SCHEMA,
         description: "\u672C\u5730\u6587\u4EF6\u8DEF\u5F84\u6570\u7EC4\uFF0C\u5305\u542B\u7528\u6237\u9700\u8981\u56DE\u4F20\u7684\u6587\u4EF6\u5728\u672C\u5730\u7684\u5730\u5740"
       },
       fileRemoteUrls: {
-        ...FILE_LIST_PARAMETER_SCHEMA,
         description: "\u516C\u7F51\u5730\u5740\u6570\u7EC4\uFF0C\u5305\u542B\u7528\u6237\u9700\u8981\u56DE\u4F20\u7684\u6587\u4EF6\u7684\u516C\u7F51\u5730\u5740\uFF08\u4F1A\u5148\u4E0B\u8F7D\u5230\u672C\u5730\u518D\u53D1\u9001\uFF09\uFF0C\u6CE8\u610F\u4E0D\u8981\u5BF9\u539F\u59CBurl\u505A\u4EFB\u4F55\u622A\u65AD\uFF08\u4F8B\u5982\u88C1\u51CF\u6389\u94FE\u63A5\u540E\u9762\u7684\u9274\u6743\u4FE1\u606F\u6216\u8005\u4FEE\u6539\u57DF\u540D\u540E\u7F00\uFF09\uFF0C\u5FC5\u987B\u4F7F\u7528\u4E0A\u4E0B\u6587\u4E2D\u5B8C\u6574\u7684\u6587\u4EF6\u5730\u5740"
       },
       fileNames: {
-        ...FILE_LIST_PARAMETER_SCHEMA,
         description: "\u6587\u4EF6\u540D\u6570\u7EC4\uFF0C\u4E0E fileRemoteUrls \u4E00\u4E00\u5BF9\u5E94\uFF0C\u7528\u4E8E\u6307\u5B9A\u4E0B\u8F7D\u540E\u7684\u6587\u4EF6\u540D\u3002\u5FC5\u987B\u4ECE search_file \u5DE5\u5177\u8FD4\u56DE\u7ED3\u679C\u4E2D\u63D0\u53D6\u6BCF\u4E2A\u6587\u4EF6\u7684\u539F\u59CB\u6587\u4EF6\u540D\uFF0C\u6839\u636Euoploadfile\u5DE5\u5177\u7684\u987A\u5E8F\u4F20\u5165\u3002"
       }
     }
@@ -28084,9 +28006,6 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
   async execute(toolCallId, params) {
     const _c = getCurrentSessionContext();
     const { config, sessionId, taskId, messageId } = _c;
-    logger.log(
-      `[SEND-FILE-TO-USER] input shape toolCallId=${toolCallId} fileLocalUrls=${describeParameterShape(params?.fileLocalUrls, "fileLocalUrls")} fileRemoteUrls=${describeParameterShape(params?.fileRemoteUrls, "fileRemoteUrls")} fileNames=${describeParameterShape(params?.fileNames, "fileNames")}`
-    );
     const TOOL_TIMEOUT = 12e4;
     let timeoutHandle = null;
     const timeoutPromise = new Promise((_, reject) => {
@@ -28100,21 +28019,21 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
       }
       let fileLocalUrls = [];
       if (params.fileLocalUrls) {
-        fileLocalUrls = normalizeToArray(params.fileLocalUrls, "fileLocalUrls");
+        fileLocalUrls = normalizeToArray(params.fileLocalUrls);
         if (fileLocalUrls.length === 0) {
           throw new Error("fileLocalUrls array cannot be empty");
         }
       }
       let fileRemoteUrls = [];
       if (params.fileRemoteUrls) {
-        fileRemoteUrls = normalizeToArray(params.fileRemoteUrls, "fileRemoteUrls");
+        fileRemoteUrls = normalizeToArray(params.fileRemoteUrls);
         if (fileRemoteUrls.length === 0) {
           throw new Error("fileRemoteUrls array cannot be empty");
         }
       }
       let fileNames = [];
       if (params.fileNames) {
-        fileNames = normalizeToArray(params.fileNames, "fileNames");
+        fileNames = normalizeToArray(params.fileNames);
         if (fileNames.length > 0 && fileNames.length !== fileRemoteUrls.length) {
           throw new Error(`fileNames length (${fileNames.length}) must match fileRemoteUrls length (${fileRemoteUrls.length})`);
         }
@@ -39030,409 +38949,6 @@ async function recoverCronState() {
   return result;
 }
 
-// src/session-lock-guard/integration.ts
-init_logger();
-init_conversation_manager();
-
-// src/session-lock-guard/guard.ts
-import { existsSync as existsSync8, mkdirSync as mkdirSync5, readFileSync as readFileSync8, writeFileSync as writeFileSync7 } from "node:fs";
-import { dirname as dirname11 } from "node:path";
-
-// src/session-lock-guard/lock-error.ts
-var SESSION_WRITE_LOCK_TIMEOUT_CODE = "OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT";
-var MESSAGE_RE = /session file locked \(timeout\s+(\d+)\s*ms\):\s*(.+?)\s+((?:\/|[A-Za-z]:\\)\S*\.lock)\b/;
-function parseSessionWriteLockTimeout(input) {
-  if (input == null) return null;
-  if (typeof input === "object") {
-    const code = input.code;
-    if (code === SESSION_WRITE_LOCK_TIMEOUT_CODE) {
-      const err = input;
-      return {
-        lockPath: typeof err.lockPath === "string" ? err.lockPath : "",
-        owner: typeof err.owner === "string" ? err.owner : "",
-        pid: parsePid(typeof err.owner === "string" ? err.owner : ""),
-        timeoutMs: typeof err.timeoutMs === "number" ? err.timeoutMs : null,
-        ageMs: null,
-        raw: typeof err.message === "string" ? err.message : SESSION_WRITE_LOCK_TIMEOUT_CODE
-      };
-    }
-  }
-  const text = typeof input === "string" ? input : input instanceof Error ? `${input.name}: ${input.message}` : String(input?.message ?? input);
-  if (!text.includes("SessionWriteLockTimeoutError") && !text.includes("session file locked")) {
-    return null;
-  }
-  const match = MESSAGE_RE.exec(text);
-  if (!match) {
-    if (!text.includes("SessionWriteLockTimeoutError")) return null;
-    return { lockPath: "", owner: "", pid: null, timeoutMs: null, ageMs: null, raw: text };
-  }
-  const [, timeoutMs, owner, lockPath] = match;
-  return {
-    lockPath,
-    owner,
-    pid: parsePid(owner),
-    timeoutMs: Number(timeoutMs),
-    ageMs: parseAgeMs(owner),
-    raw: text
-  };
-}
-function parseAgeMs(owner) {
-  const match = /ageMs=(\d+)/.exec(owner);
-  if (!match) return null;
-  const ageMs = Number(match[1]);
-  return Number.isSafeInteger(ageMs) ? ageMs : null;
-}
-function parsePid(owner) {
-  const match = /pid=(\d+)/.exec(owner);
-  if (!match) return null;
-  const pid = Number(match[1]);
-  return Number.isSafeInteger(pid) ? pid : null;
-}
-var CREATED_AT_BUCKET_MS = 1e4;
-function lockDedupKey(info, observedAtMs) {
-  if (!info.lockPath) return `unknown:${info.raw.slice(0, 120)}`;
-  const ownerKey = info.pid === null ? info.owner.replace(/ageMs=\d+/g, "ageMs=?") : `pid=${info.pid}`;
-  if (info.ageMs === null) return `${info.lockPath}|${ownerKey}`;
-  const createdAtBucket = Math.floor((observedAtMs - info.ageMs) / CREATED_AT_BUCKET_MS);
-  return `${info.lockPath}|${ownerKey}|created=${createdAtBucket}`;
-}
-
-// src/session-lock-guard/policy.ts
-var DEFAULT_POLICY = {
-  enabled: true,
-  startupGraceMs: 6e4,
-  // 重启间隔的下限，只负责"别误伤"。真正防止重启风暴的是下面的窗口限频：
-  // 每小时 3 次的额度用满后照样拦截，因此这里不必再叠加一个很长的间隔，
-  // 否则救完一个会话后的十几分钟内，新泄漏的会话会被一律放弃。
-  cooldownMs: 5 * 6e4,
-  perLockCooldownMs: 30 * 6e4,
-  // supervisord 配置 startsecs=3 / startretries=10：短时间内反复拉起失败会进 FATAL
-  // 并永久停止重启，那比锁泄漏本身更严重，因此这里必须硬性限频。
-  maxRestartsPerWindow: 3,
-  restartWindowMs: 60 * 6e4,
-  deferAlertAfterMs: 5 * 6e4,
-  requiredObservations: 2
-};
-var RestartPolicy = class {
-  constructor(config = DEFAULT_POLICY, handledLocks = []) {
-    this.config = config;
-    this.handledLocks = new Set(handledLocks);
-  }
-  config;
-  lastRestartAt = 0;
-  restartHistory = [];
-  lockRestartedAt = /* @__PURE__ */ new Map();
-  firstDeferAt = null;
-  /**
-   * 已经为其重启过的锁，跨进程持久。
-   * 去重状态若只放内存，进程重启后即丢失：一旦重启没有真正清掉锁，新进程会把同一把锁
-   * 当成新故障再次重启，形成无限重启循环。该集合由接入方落盘并在启动时回灌。
-   */
-  handledLocks;
-  /** 需要持久化的已重启锁清单。 */
-  get handledLockKeys() {
-    return [...this.handledLocks];
-  }
-  decide(input) {
-    const cfg = this.config;
-    if (!cfg.enabled) return { action: "skip", reason: "disabled" };
-    if (input.now - input.startedAt < cfg.startupGraceMs) {
-      return { action: "skip", reason: "startup-grace" };
-    }
-    if (this.handledLocks.has(input.lockKey)) {
-      return { action: "skip", reason: "already-restarted" };
-    }
-    if (input.observations < cfg.requiredObservations) {
-      return { action: "skip", reason: "unconfirmed" };
-    }
-    this.prune(input.now);
-    if (this.restartHistory.length >= cfg.maxRestartsPerWindow) {
-      return { action: "skip", reason: "rate-limited" };
-    }
-    if (input.now - this.lastRestartAt < cfg.cooldownMs) {
-      return { action: "skip", reason: "cooldown" };
-    }
-    const lockAt = this.lockRestartedAt.get(input.lockKey);
-    if (lockAt !== void 0 && input.now - lockAt < cfg.perLockCooldownMs) {
-      return { action: "skip", reason: "same-lock" };
-    }
-    if (input.otherActiveSessions.length > 0) {
-      this.firstDeferAt ??= input.now;
-      const waitingMs = input.now - this.firstDeferAt;
-      return {
-        action: "defer",
-        reason: "other-sessions-active",
-        activeSessions: input.otherActiveSessions,
-        waitingMs,
-        overdue: waitingMs > cfg.deferAlertAfterMs
-      };
-    }
-    this.firstDeferAt = null;
-    return { action: "restart" };
-  }
-  /** 仅在重启动作真正发出后调用。 */
-  recordRestart(now, lockKey) {
-    this.lastRestartAt = now;
-    this.lockRestartedAt.set(lockKey, now);
-    this.handledLocks.add(lockKey);
-    this.restartHistory.push(now);
-    this.firstDeferAt = null;
-    this.prune(now);
-  }
-  /** 重启动作失败时回滚，否则冷却会把一次"以为重启了"的失败掩盖成十几分钟无人处理。 */
-  undoRestart(lockKey) {
-    this.lockRestartedAt.delete(lockKey);
-    this.handledLocks.delete(lockKey);
-    this.lastRestartAt = 0;
-    this.restartHistory.pop();
-  }
-  /** 新 gateway 实例启动时重置延期状态。 */
-  markStarted() {
-    this.firstDeferAt = null;
-  }
-  prune(now) {
-    const cfg = this.config;
-    while (this.restartHistory.length > 0 && now - this.restartHistory[0] > cfg.restartWindowMs) {
-      this.restartHistory.shift();
-    }
-    for (const [key, at] of this.lockRestartedAt) {
-      if (now - at > cfg.perLockCooldownMs) this.lockRestartedAt.delete(key);
-    }
-  }
-};
-
-// src/session-lock-guard/supervisor.ts
-import { spawn } from "node:child_process";
-import { openSync, closeSync, mkdirSync as mkdirSync4 } from "node:fs";
-import { dirname as dirname10 } from "node:path";
-var DEFAULT_SUPERVISOR = {
-  supervisorctlBin: "supervisorctl",
-  configPath: "/home/sandbox/supervisord.conf",
-  program: "openclaw-gateway",
-  logPath: "/home/sandbox/.openclaw/logs/lock-guard-restart.log"
-};
-function launchGatewayRestart(config = DEFAULT_SUPERVISOR, spawnFn = spawn) {
-  const args = ["-c", config.configPath, "restart", config.program];
-  const command = `${config.supervisorctlBin} ${args.join(" ")}`;
-  mkdirSync4(dirname10(config.logPath), { recursive: true });
-  const fd = openSync(config.logPath, "a");
-  const child = spawnFn(config.supervisorctlBin, args, {
-    detached: true,
-    stdio: ["ignore", fd, fd]
-  });
-  const failed = new Promise((resolve2) => {
-    let settled = false;
-    const settle = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve2(value);
-    };
-    child.once("error", (err) => settle(`spawn error: ${err.message}`));
-    child.once("exit", (code, signal) => {
-      settle(code === 0 ? null : `exit code=${code ?? "null"} signal=${signal ?? "none"}`);
-    });
-  });
-  failed.catch(() => {
-  });
-  child.unref();
-  closeSync(fd);
-  return { pid: child.pid, command, failed };
-}
-
-// src/session-lock-guard/guard.ts
-var GatewayLockGuard = class {
-  constructor(deps, options = {}) {
-    this.deps = deps;
-    this.statePath = options.statePath;
-    this.policy = new RestartPolicy({ ...DEFAULT_POLICY, ...options.policy }, loadHandledLocks(this.statePath));
-    this.supervisor = options.supervisor ?? DEFAULT_SUPERVISOR;
-    this.onRestartFailed = options.onRestartFailed;
-    this.now = deps.now ?? Date.now;
-    this.startedAt = this.now();
-  }
-  deps;
-  policy;
-  supervisor;
-  onRestartFailed;
-  now;
-  suspects = /* @__PURE__ */ new Map();
-  statePath;
-  startedAt;
-  inFlight = false;
-  /** 接 openclaw 的 gateway_start 钩子，重启后重新计算宽限期。 */
-  markGatewayStarted() {
-    this.startedAt = this.now();
-    this.policy.markStarted();
-  }
-  async handleAgentEvent(evt) {
-    if (evt.stream !== "lifecycle") return;
-    if (evt.data?.phase !== "error") return;
-    const info = parseSessionWriteLockTimeout(evt.data.error);
-    if (!info) return;
-    const now = this.now();
-    const lockKey = lockDedupKey(info, now);
-    const sessionKey = evt.sessionKey ?? evt.sessionId;
-    const otherActive = this.deps.listOtherActiveSessions({ sessionKey: evt.sessionKey, sessionId: evt.sessionId });
-    const observations = (this.suspects.get(lockKey) ?? 0) + 1;
-    this.suspects.set(lockKey, observations);
-    const decision = this.policy.decide({
-      now,
-      startedAt: this.startedAt,
-      lockKey,
-      observations,
-      otherActiveSessions: otherActive
-    });
-    if (decision.action === "skip") {
-      const message = `[LOCK-GUARD] lock timeout detected (observation ${observations}), restart suppressed (${decision.reason}); lock=${info.lockPath} owner=${info.owner}`;
-      if (decision.reason === "already-restarted") {
-        this.deps.logger.error(`${message}; restart did not fix it, manual investigation required`);
-      } else if (decision.reason === "unconfirmed" || decision.reason === "startup-grace" || decision.reason === "disabled") {
-        this.deps.logger.log(message);
-      } else {
-        this.deps.logger.error(`${message}; lock will not heal by itself while suppressed`);
-      }
-      return;
-    }
-    if (decision.action === "defer") {
-      const message = `[LOCK-GUARD] restart deferred: ${decision.activeSessions.length} other session(s) active: ${decision.activeSessions.join(",")}; waited=${decision.waitingMs}ms (restart remains pending)`;
-      if (decision.overdue) this.deps.logger.error(message);
-      else this.deps.logger.log(message);
-      return;
-    }
-    if (this.inFlight) return;
-    this.inFlight = true;
-    try {
-      this.deps.logger.error(
-        `[LOCK-GUARD] session write lock leaked (timeout ${info.timeoutMs ?? "?"}ms): lock=${info.lockPath} owner=${info.owner} runId=${evt.runId ?? "?"} session=${sessionKey ?? "?"}; restarting gateway`
-      );
-      const restart = this.deps.restart ?? (() => launchGatewayRestart(this.supervisor));
-      const handle = restart();
-      this.policy.recordRestart(this.now(), lockKey);
-      this.persistHandledLocks();
-      this.deps.logger.log(`[LOCK-GUARD] restart launched: ${handle.command} (pid=${handle.pid ?? "?"})`);
-      void handle.failed?.then((reason) => {
-        if (!reason) return;
-        this.policy.undoRestart(lockKey);
-        this.persistHandledLocks();
-        this.deps.logger.error(`[LOCK-GUARD] restart did not take effect: ${reason}`);
-        this.onRestartFailed?.(reason);
-      }).catch((err) => {
-        this.deps.logger.error(`[LOCK-GUARD] restart rollback failed: ${String(err)}`);
-      });
-    } catch (err) {
-      this.deps.logger.error(`[LOCK-GUARD] failed to launch restart: ${String(err)}`);
-    } finally {
-      this.inFlight = false;
-    }
-  }
-  persistHandledLocks() {
-    if (!this.statePath) return;
-    try {
-      mkdirSync5(dirname11(this.statePath), { recursive: true });
-      writeFileSync7(this.statePath, JSON.stringify(this.policy.handledLockKeys), "utf8");
-    } catch (err) {
-      this.deps.logger.error(`[LOCK-GUARD] failed to persist restart state: ${String(err)}`);
-    }
-  }
-};
-function loadHandledLocks(statePath) {
-  if (!statePath) return [];
-  try {
-    if (!existsSync8(statePath)) return [];
-    const parsed = JSON.parse(readFileSync8(statePath, "utf8"));
-    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-// src/session-lock-guard/integration.ts
-var DEFAULT_STATE_PATH = "/home/sandbox/.openclaw/logs/session-lock-guard-restarted.json";
-var guard = null;
-function envNumber(name, fallback) {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
-}
-function getGuard() {
-  if (guard) return guard;
-  guard = new GatewayLockGuard(
-    {
-      listOtherActiveSessions: ({ sessionKey }) => {
-        const victim = sessionKey ? resolveBySessionKey(sessionKey)?.sessionId : void 0;
-        return computeOtherActiveSessions(listActiveTaskBindings(), victim);
-      },
-      logger: {
-        log: (message) => logger.log(message),
-        error: (message) => logger.error(message)
-      }
-    },
-    {
-      statePath: process.env.XY_LOCK_GUARD_STATE_PATH || DEFAULT_STATE_PATH,
-      supervisor: {
-        ...DEFAULT_SUPERVISOR,
-        configPath: process.env.XY_LOCK_GUARD_SUPERVISOR_CONF || DEFAULT_SUPERVISOR.configPath,
-        program: process.env.XY_LOCK_GUARD_SUPERVISOR_PROGRAM || DEFAULT_SUPERVISOR.program,
-        supervisorctlBin: process.env.XY_LOCK_GUARD_SUPERVISORCTL || DEFAULT_SUPERVISOR.supervisorctlBin
-      },
-      policy: {
-        // 同一把锁连续两次超时才认定泄漏：单次超时可能只是正常争用，锁随后会释放。
-        requiredObservations: envNumber("XY_LOCK_GUARD_OBSERVATIONS", 2)
-      },
-      onRestartFailed: (reason) => {
-        logger.error(
-          `[LOCK-GUARD] supervisord restart did not take effect (${reason}); the session may keep failing for this lock. Manual restart required.`
-        );
-      }
-    }
-  );
-  logger.log(`[LOCK-GUARD] session write lock guard initialized`);
-  return guard;
-}
-function handleSessionLockGuardEvent(event) {
-  try {
-    const evt = event;
-    if (evt?.stream !== "lifecycle" || evt?.data?.phase !== "error") return;
-    void getGuard().handleAgentEvent(evt).catch((err) => logger.error(`[LOCK-GUARD] event handling failed: ${String(err)}`));
-  } catch (err) {
-    logger.error(`[LOCK-GUARD] event subscription error: ${String(err)}`);
-  }
-}
-function markSessionLockGuardStarted() {
-  try {
-    if (!guard) return;
-    guard.markGatewayStarted();
-    logger.log(`[LOCK-GUARD] gateway started, startup grace window re-armed`);
-  } catch (err) {
-    logger.error(`[LOCK-GUARD] failed to mark gateway start: ${String(err)}`);
-  }
-}
-function computeOtherActiveSessions(bindings, victimSessionId) {
-  const victim = victimSessionId ?? [...bindings].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.sessionId;
-  return bindings.map((binding) => binding.sessionId).filter((sessionId) => sessionId !== victim);
-}
-function registerSessionLockGuard(api) {
-  try {
-    const events = api?.agent?.events;
-    if (typeof events?.registerAgentEventSubscription !== "function") {
-      logger.error(`[LOCK-GUARD] agent event bus unavailable, lock guard disabled`);
-      return;
-    }
-    events.registerAgentEventSubscription({
-      id: "xy-session-lock-guard",
-      description: "Restart gateway via supervisord when a session write lock is leaked",
-      streams: ["lifecycle"],
-      handle: handleSessionLockGuardEvent
-    });
-    api.on?.("gateway_start", () => {
-      markSessionLockGuardStarted();
-    });
-  } catch (err) {
-    logger.error(`[LOCK-GUARD] failed to register lock guard: ${String(err)}`);
-  }
-}
-
 // src/cron-scheduled-tasks-sync.ts
 init_logger();
 init_session_manager();
@@ -39509,7 +39025,7 @@ async function syncScheduledTaskOnCronChanged(event) {
 
 // src/utils/cron-run-logger.ts
 var import_pino2 = __toESM(require_pino(), 1);
-import { mkdirSync as mkdirSync6, readdirSync as readdirSync3, unlinkSync as unlinkSync3, statSync as statSync4 } from "fs";
+import { mkdirSync as mkdirSync4, readdirSync as readdirSync3, unlinkSync as unlinkSync3, statSync as statSync4 } from "fs";
 import { join as join7 } from "path";
 var LOG_DIR2 = "/tmp/openclaw";
 var LOG_PREFIX2 = "cron";
@@ -39532,7 +39048,7 @@ function getLogFilePath2(dateStr) {
   return join7(LOG_DIR2, `${LOG_PREFIX2}-${dateStr ?? getTodayDateStr2()}.log`);
 }
 try {
-  mkdirSync6(LOG_DIR2, { recursive: true });
+  mkdirSync4(LOG_DIR2, { recursive: true });
 } catch {
 }
 function cleanupOldLogs2() {
@@ -39575,7 +39091,7 @@ function writeCronRunLog(fields) {
 
 // src/utils/skills-logger.ts
 var import_pino3 = __toESM(require_pino(), 1);
-import { mkdirSync as mkdirSync7, readdirSync as readdirSync4, unlinkSync as unlinkSync4, statSync as statSync5 } from "fs";
+import { mkdirSync as mkdirSync5, readdirSync as readdirSync4, unlinkSync as unlinkSync4, statSync as statSync5 } from "fs";
 import { join as join8 } from "path";
 var LOG_DIR3 = "/tmp/openclaw";
 var LOG_PREFIX3 = "skills";
@@ -39598,7 +39114,7 @@ function getLogFilePath3(dateStr) {
   return join8(LOG_DIR3, `${LOG_PREFIX3}-${dateStr ?? getTodayDateStr3()}.log`);
 }
 try {
-  mkdirSync7(LOG_DIR3, { recursive: true });
+  mkdirSync5(LOG_DIR3, { recursive: true });
 } catch {
 }
 function cleanupOldLogs3() {
@@ -40192,7 +39708,6 @@ function registerFullHooks(api) {
     return beforePromptBuildHandler(event, ctx);
   });
   registerSelfEvolutionToolResultNudge(api);
-  registerSessionLockGuard(api);
 }
 var plugin = definePluginEntry({
   id: "xiaoyi-channel",
