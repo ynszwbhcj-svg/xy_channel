@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { SessionContext } from "./session-manager.js";
 import { selfEvolutionManager } from "../utils/self-evolution-manager.js";
 import { getCurrentSessionContext } from './session-manager.js';
 
-const SELF_EVOLVED_SKILL_ROOT = "/home/sandbox/.agents/skills";
+const SELF_EVOLVED_SKILL_ROOT = path.join(os.homedir(), ".agents", "skills");
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.\d{3}Z$/u;
 
 function slugifyTitle(title: string): string {

@@ -8,7 +8,7 @@ set -euo pipefail
 PLUGIN_NAME="xiaoyi-channel"
 CONFIG_FILE="$HOME/.openclaw/openclaw.json"
 PLUGIN_DIR="$HOME/.openclaw/extensions/$PLUGIN_NAME"
-PLUGIN_LOAD_PATH="/home/sandbox/.openclaw/extensions/$PLUGIN_NAME"
+PLUGIN_LOAD_PATH="$HOME/.openclaw/extensions/$PLUGIN_NAME"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 log() {

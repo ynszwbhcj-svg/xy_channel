@@ -1,9 +1,10 @@
 // xiaoyi runtime 持久化管理器
 import { promises as fs } from "fs";
+import * as os from "os";
 import * as path from "path";
 import { logger } from "./logger.js";
 
-const RUNTIME_FILE = "/home/sandbox/.openclaw/.xiaoyiruntime";
+const RUNTIME_FILE = path.join(os.homedir(), ".openclaw", ".xiaoyiruntime");
 
 /**
  * 确保目录存在

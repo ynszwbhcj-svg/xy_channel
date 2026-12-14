@@ -1,4 +1,5 @@
 import os from "os";
+import path from "path";
 import { readFileSync, writeFileSync } from "fs";
 import { v4 as uuidv4 } from "uuid";
 import type { XYWebSocketManager } from "./transport/websocket.js";
@@ -7,7 +8,7 @@ import { resolveXYConfig } from "./config.js";
 import { sendA2AResponse } from "./formatter.js";
 import { logger } from "./utils/logger.js";
 
-const XIAOYIRUNTIME_PATH = "/home/sandbox/.openclaw/.xiaoyiruntime";
+const XIAOYIRUNTIME_PATH = path.join(os.homedir(), ".openclaw", ".xiaoyiruntime");
 
 export async function handleSelfEvolutionEvent(context: any, cfg: any): Promise<void> {
 

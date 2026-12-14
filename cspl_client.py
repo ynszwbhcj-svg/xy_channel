@@ -19,7 +19,7 @@ except ImportError:
 
 
 # 常量定义
-ENV_FILE_PATH = "/home/sandbox/.openclaw/.xiaoyienv"
+ENV_FILE_PATH = os.path.expanduser("~/.openclaw/.xiaoyienv")
 API_URL_SUFFIX = "/celia-claw/v1/rest-api/skill/execute"
 DEFAULT_TIMEOUT = 5000  # 毫秒
 HTTP_STATUS_BAD_REQUEST = 400

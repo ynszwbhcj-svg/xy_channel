@@ -5,14 +5,15 @@
 // 首次下发时无映射则随机生成一个 16 位 convId 并落盘，之后同一 cronId 复用；
 // 收到 AgentEvent.UpdateTaskConvId 事件时强制轮换为新 convId。
 //
-// 存储位置与 cron-push-map.json 同目录：/home/sandbox/.openclaw/cron-conv-map.json
+// 存储位置与 cron-push-map.json 同目录：<HOME>/.openclaw/cron-conv-map.json
 import { promises as fs } from "fs";
+import * as os from "os";
 import * as path from "path";
 import { randomBytes } from "crypto";
 import { logger } from "./logger.js";
 import { withAsyncLock } from "./async-mutex.js";
 
-const CRON_CONV_MAP_FILE = "/home/sandbox/.openclaw/cron-conv-map.json";
+const CRON_CONV_MAP_FILE = path.join(os.homedir(), ".openclaw", "cron-conv-map.json");
 
 export interface CronConvMapEntry {
   convId: string;

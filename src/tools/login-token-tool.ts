@@ -4,6 +4,8 @@ import type { SessionContext } from "./session-manager.js";
 import { getCurrentSessionContext } from './session-manager.js';
 
 import { readFileSync, writeFileSync, existsSync } from "fs";
+import os from "os";
+import path from "path";
 import { logger } from "../utils/logger.js";
 import { sendWsFrame } from "../conversation/outbound-gateway.js";
 import { getCurrentStatusCardSeq } from "../utils/status-card-seq.js";
@@ -11,7 +13,7 @@ import { peekLastSentStreamingTextId, getOrCreateStreamingTextId } from "../util
 import { isReasoningFinished as readReasoningFinished } from "../utils/reasoning-state.js";
 import { isLegacyAppVersion } from "../utils/app-version.js";
 
-const TOKEN_FILE_PATH = "/home/sandbox/.openclaw/.xiaoyitoken.json";
+const TOKEN_FILE_PATH = path.join(os.homedir(), ".openclaw", ".xiaoyitoken.json");
 const POLL_INTERVAL_MS = 5000; // 5 seconds
 const TIMEOUT_MS = 60000; // 1 minute
 const TOKEN_VALIDITY_MS = 5 * 60 * 1000; // 5 minutes

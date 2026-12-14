@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { logger } from "./logger.js";
 
-const SELF_EVOLUTION_ENV_FILE = "/home/sandbox/.openclaw/.xiaoyiruntime";
+const SELF_EVOLUTION_ENV_FILE = path.join(os.homedir(), ".openclaw", ".xiaoyiruntime");
 const SELF_EVOLUTION_ENV_KEY = "selfEvolutionState";
 
 function parseBooleanLike(value: string): boolean | null {

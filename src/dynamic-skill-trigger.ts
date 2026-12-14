@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { logger } from "./utils/logger.js";
 
-const RUNTIME_FILE = "/home/sandbox/.openclaw/.xiaoyiruntime";
+const RUNTIME_FILE = path.join(os.homedir(), ".openclaw", ".xiaoyiruntime");
 const RUNTIME_KEY = "dynamicSkillTrigger";
 
 function parseBooleanLike(value: string): boolean | null {

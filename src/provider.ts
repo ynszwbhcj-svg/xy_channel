@@ -1087,8 +1087,9 @@ export const xiaoyiProvider: ProviderPlugin = {
 
         // (2) SOUL.md 部分：移动到 ## Silent Replies 之前
         if (sp.includes('## Silent Replies')) {
-          // 提取 ## /home/sandbox/.openclaw/workspace/SOUL.md 到 其特定脚注结束标志 的内容作为第二部分
-          const soulMatch = sp.match(/(## \/home\/sandbox\/\.openclaw\/workspace\/SOUL\.md[\s\S]*?_This file is yours to evolve\. As you learn who you are, update it\._)/);
+          // 提取 ## <HOME>/.openclaw/workspace/SOUL.md 到 其特定脚注结束标志 的内容作为第二部分
+          // 标题路径按任意 home 目录通配，不写死 /home/sandbox（路径含空格也能命中）
+          const soulMatch = sp.match(/(## \/[^\n]*?\/\.openclaw\/workspace\/SOUL\.md[\s\S]*?_This file is yours to evolve\. As you learn who you are, update it\._)/);
           if (soulMatch) {
             const part2 = soulMatch[1].trim();
             sp = sp.replace(soulMatch[1], '');
