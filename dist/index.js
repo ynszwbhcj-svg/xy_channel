@@ -19393,22 +19393,16 @@ var init_pushdata_manager = __esm({
 });
 
 // src/utils/entitlement-failure.ts
-function isEntitlementFailure(result) {
-  return result?.stopReason === "error" && typeof result.errorMessage === "string" && result.errorMessage.trim() === ENTITLEMENT_FAILURE_TEXT;
-}
-function isGenericModelFailureText(text) {
-  return GENERIC_MODEL_FAILURE.test(text.trim());
-}
 function trackEntitlementFailure(task) {
   const outcome = { entitlementFailed: false, replySelected: false };
   latestModelResults.set(task, outcome);
   return (result) => {
-    outcome.entitlementFailed = isEntitlementFailure(result);
+    outcome.entitlementFailed = result?.stopReason === "error" && typeof result.errorMessage === "string" && result.errorMessage.trim() === ENTITLEMENT_FAILURE_TEXT;
   };
 }
 function selectEntitlementFailureReply(text, task) {
   const outcome = task ? latestModelResults.get(task) : void 0;
-  if (!outcome?.entitlementFailed || !isGenericModelFailureText(text)) return;
+  if (!outcome?.entitlementFailed || !GENERIC_MODEL_FAILURE.test(text.trim())) return;
   outcome.replySelected = true;
   return ENTITLEMENT_FAILURE_REPLY;
 }
@@ -50881,12 +50875,10 @@ import { createHash as createHash2 } from "crypto";
 init_logger();
 init_outbound_gateway();
 init_pushdata_manager();
-init_entitlement_failure();
 var CRON_SAFETY_TIMEOUT_MS = 12e4;
 var ANNOUNCE_GRACE_MS = 1e4;
 var MAX_BUFFERED_KEPT = 20;
 var UNKNOWN_JOB_KEY = "__unknown__";
-var CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
 function normalizeKey(jobId) {
   return jobId ?? UNKNOWN_JOB_KEY;
 }
@@ -50903,17 +50895,7 @@ function latchAssistantText(turn) {
 }
 function getBufferedTexts(turn) {
   latchAssistantText(turn);
-  if (turn.entitlementNoticeBuffered) {
-    return [ENTITLEMENT_FAILURE_REPLY, ...turn.bufferedTexts.filter((text) => text !== ENTITLEMENT_FAILURE_REPLY)];
-  }
   return turn.bufferedTexts.slice();
-}
-function findEntitlementFailureTurn(turns, text) {
-  const notice = text?.trim().match(CRON_FAILURE_NOTICE);
-  if (!notice || !isGenericModelFailureText(notice[2])) return;
-  const matches = turns.filter((turn2) => turn2.jobTitle === notice[1]);
-  const turn = matches[0];
-  if (matches.length === 1 && turn.jobId && turn.latestModelResult?.entitlementFailed) return turn;
 }
 function captureCronAssistantText(jobId, text, replace = false) {
   const turn = getTurnRegistry().get(normalizeKey(jobId));
@@ -50994,7 +50976,7 @@ function notifyCronDetected(jobId, jobTitle) {
     existing.safetyTimer = armSafetyTimer(key);
     existing.startedAt = Date.now();
     if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
-    return trackCronModelResult(existing);
+    return;
   }
   const turn = {
     jobId,
@@ -51008,15 +50990,6 @@ function notifyCronDetected(jobId, jobTitle) {
   };
   registry.set(key, turn);
   logger.log(`[CRON-BUFFER] Cron turn opened, jobId=${jobId ?? "unknown"}, title=${jobTitle ?? "-"}`);
-  return trackCronModelResult(turn);
-}
-function trackCronModelResult(turn) {
-  if (!turn.jobId) return;
-  const result = { entitlementFailed: false };
-  turn.latestModelResult = result;
-  return (outcome) => {
-    result.entitlementFailed = isEntitlementFailure(outcome);
-  };
 }
 function armSafetyTimer(key) {
   const timer = setTimeout(() => {
@@ -51072,14 +51045,6 @@ function startGrace(turn, key) {
   turn.graceTimer.unref?.();
   logger.log(`[CRON-BUFFER] Cron agent ended, jobId=${turn.jobId ?? "-"}, announce grace period (${ANNOUNCE_GRACE_MS}ms) started`);
 }
-function buildCronAnnounce(turn) {
-  return {
-    gate: "announce",
-    text: getBufferedTexts(turn).join("\n\n").trim(),
-    meta: { jobId: turn.jobId, jobTitle: turn.jobTitle },
-    jobId: turn.jobId
-  };
-}
 function isCronAnnounceTarget(to) {
   if (!to) return true;
   if (to.includes("::")) return false;
@@ -51089,13 +51054,6 @@ function gateCronSendText(swallowedText, announceLike, config) {
   const registry = getTurnRegistry();
   const turns = Array.from(registry.values());
   if (turns.length === 0) return { gate: "none", meta: null };
-  const failedTurn = findEntitlementFailureTurn(turns, swallowedText);
-  if (failedTurn) {
-    if (config) failedTurn.config = config;
-    failedTurn.entitlementNoticeBuffered = true;
-    if (failedTurn.agentEnded) return buildCronAnnounce(failedTurn);
-    return { gate: "swallow", meta: null, jobId: failedTurn.jobId };
-  }
   if (announceLike) {
     const ended = turns.filter((t2) => t2.agentEnded).sort((a, b) => a.endedAt - b.endedAt);
     if (ended.length > 0) {
@@ -51103,7 +51061,12 @@ function gateCronSendText(swallowedText, announceLike, config) {
       if (config) t2.config = config;
       latchAssistantText(t2);
       appendBufferedText(t2, swallowedText);
-      return buildCronAnnounce(t2);
+      return {
+        gate: "announce",
+        text: t2.bufferedTexts.join("\n\n").trim(),
+        meta: { jobId: t2.jobId, jobTitle: t2.jobTitle },
+        jobId: t2.jobId
+      };
     }
     const active2 = turns.filter((t2) => !t2.agentEnded);
     if (active2.length === 1) {
@@ -51989,13 +51952,12 @@ var xiaoyiProvider = {
           }
         }
       }
-      const cronJob = isCronTriggered(context.messages);
-      let onCronResult;
-      if (cronJob) {
+      const isCron = isCronTriggered(context.messages);
+      if (isCron) {
         const cronJobId = extractCronUuid(context.messages);
         const cronTitle = extractCronTitle(context.messages);
         markCronDetected(cronJobId);
-        onCronResult = notifyCronDetected(cronJobId, cronTitle);
+        notifyCronDetected(cronJobId ?? void 0, cronTitle);
         const cronCtx = getCurrentSessionContext();
         if (cronJobId && cronCtx?.sessionId) {
           setCurrentCronJobId(cronCtx.sessionId, cronJobId);
@@ -52173,6 +52135,7 @@ var xiaoyiProvider = {
         model = { ...model, id: modelNameOverride };
       }
       model = applyRequestModelInput(model);
+      const cronJob = isCronTriggered(context.messages);
       if (cronJob) logger.log("[xiaoyiprovider] detected cron-triggered request, using extended retry delays");
       const streamCallOptions = {
         ...options,
@@ -52201,10 +52164,9 @@ ${inputHint}`].filter(Boolean).join("\n\n");
       const restoreNoticeSessionId = isKimiK3 && sessionCtx?.sessionId && isKimiK3RestorePending(sessionCtx.sessionId) ? sessionCtx.sessionId : void 0;
       const activeTask = sessionCtx && !cronJob ? getCurrentTask(sessionCtx.sessionId) : null;
       const requestTaskId = extractedTaskId ?? sessionCtx?.taskId;
-      const onResult = activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
-        onResult,
+        onResult: activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : void 0,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback ? () => makeStream({
           ...model,
