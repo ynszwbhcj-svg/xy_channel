@@ -1,9 +1,10 @@
 // pushId 持久化管理器
 import { promises as fs } from "fs";
+import * as os from "os";
 import * as path from "path";
 import { logger } from "./logger.js";
 
-const PUSHID_LIST_FILE = "/home/sandbox/.openclaw/pushIdList.json";
+const PUSHID_LIST_FILE = path.join(os.homedir(), ".openclaw", "pushIdList.json");
 
 /**
  * 确保目录存在

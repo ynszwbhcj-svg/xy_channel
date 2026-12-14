@@ -1,11 +1,12 @@
 // pushData 持久化管理器
 import { promises as fs } from "fs";
+import * as os from "os";
 import * as path from "path";
 import { randomUUID } from "crypto";
 import { logger } from "./logger.js";
 import { withAsyncLock } from "./async-mutex.js";
 
-const PUSHDATA_FILE = "/home/sandbox/.openclaw/pushData.json";
+const PUSHDATA_FILE = path.join(os.homedir(), ".openclaw", "pushData.json");
 const MAX_PUSHDATA_ITEMS = 1000; // 最多保留 1000 条记录
 
 /**

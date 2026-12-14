@@ -1,10 +1,11 @@
 // Login Token 事件处理器
 // 监听 LoginTokenEvent.ClawAutoLogin 事件，将 clientId 写入 .xiaoyitoken.json
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
-import { dirname } from "path";
+import os from "os";
+import { dirname, join } from "path";
 import { logger } from "./utils/logger.js";
 
-const TOKEN_FILE_PATH = "/home/sandbox/.openclaw/.xiaoyitoken.json";
+const TOKEN_FILE_PATH = join(os.homedir(), ".openclaw", ".xiaoyitoken.json");
 
 interface TokenEntry {
   clientId: string;

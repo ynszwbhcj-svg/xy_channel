@@ -10,11 +10,12 @@
 //           cron-query-handler inline → result.id
 //   - 读取：provider.ts extractCronUuid(context.messages) → "[cron:<jobId> ...]"
 import { promises as fs } from "fs";
+import * as os from "os";
 import * as path from "path";
 import { logger } from "./logger.js";
 import { withAsyncLock } from "./async-mutex.js";
 
-const CRON_PUSH_MAP_FILE = "/home/sandbox/.openclaw/cron-push-map.json";
+const CRON_PUSH_MAP_FILE = path.join(os.homedir(), ".openclaw", "cron-push-map.json");
 
 /** 映射来源，区分两种创建路径。 */
 export type CronPushMapSource = "conversation" | "cron-query" | "exec-cli";

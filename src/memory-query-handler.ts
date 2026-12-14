@@ -18,10 +18,10 @@ import { sendCommand } from "./formatter.js";
 import { resolveXYConfig } from "./config.js";
 import { logger } from "./utils/logger.js";
 
-const XIAOYIRUNTIME_PATH_PRIMARY = "/home/sandbox/.openclaw/.xiaoyiruntime";
-const XIAOYIRUNTIME_PATH_FALLBACK = `${os.homedir()}/.openclaw/.xiaoyiruntime`;
+const XIAOYIRUNTIME_PATH_PRIMARY = path.join(os.homedir(), ".openclaw", ".xiaoyiruntime");
+const XIAOYIRUNTIME_PATH_FALLBACK = path.join(os.homedir(), ".openclaw", ".xiaoyiruntime");
 const MEMORY_STATE_KEY = "MEMORYSTATE";
-export const MEMORY_FILE_ROOT = "/home/sandbox/.openclaw/workspace/memory/celia_memory";
+export const MEMORY_FILE_ROOT = path.join(os.homedir(), ".openclaw", "workspace", "memory", "celia_memory");
 
 type MemoryFileErrorCode = "INVALID_REQUEST" | "INVALID_PATH" | "NOT_FOUND" | "IO_ERROR";
 type MemoryFileFailure = { ok: false; errorCode: MemoryFileErrorCode; message: string };
