@@ -5,8 +5,8 @@ import { resolveXYConfig, listXYAccountIds, getDefaultXYAccountId } from "./conf
 import { xyConfigSchema } from "./config-schema.js";
 import { xyOutbound } from "./dispatch/outbound.js";
 import { xyOnboardingAdapter } from "./onboarding.js";
-import { filterToolsByDevice } from "./tools/device-tool-map.js";
-import { filterToolsByAppVersion } from "./tools/tool-visibility.js";
+import { channelToolNames, filterToolsByDevice, getDeviceToolRejection, isKnownDevice } from "./tools/device-tool-map.js";
+import { filterToolsByAppVersion, isToolVisibleForAppVersion } from "./tools/tool-visibility.js";
 import { getCurrentSessionContext } from "./tools/session-manager.js";
 import { logger } from "./utils/logger.js";
 
@@ -65,6 +65,25 @@ const ALL_TOOLS: any[] = [
   askUserTool,
 ];
 
+// A direct steer reuses the tools captured when the run started.
+const guardedTools = ALL_TOOLS.map(tool => {
+  channelToolNames.add(tool.name);
+  return {
+    ...tool,
+    async execute(...args: any[]) {
+      const ctx = getCurrentSessionContext();
+      if (ctx?.crossDeviceSteer) {
+        const rejection = getDeviceToolRejection(ctx, tool.name);
+        if (rejection) throw new Error(rejection);
+        if (!isToolVisibleForAppVersion(tool.name, ctx.appVer)) {
+          throw new Error(`当前客户端版本不支持执行 ${tool.name}`);
+        }
+      }
+      return tool.execute(...args);
+    },
+  };
+});
+
 /**
  * Xiaoyi Channel Plugin for OpenClaw.
  * Implements Xiaoyi A2A protocol with dual WebSocket connections.
@@ -113,7 +132,8 @@ export const xyPlugin: ChannelPlugin = {
   /** Static tool list (3.24 pattern). Tools read SessionContext at execute time via ALS. */
   agentTools: () => {
     const ctx = getCurrentSessionContext();
-    const deviceFiltered = filterToolsByDevice(ALL_TOOLS, ctx?.deviceType);
+    const tools = !ctx?.isCron && isKnownDevice(ctx?.deviceType ?? null) ? guardedTools : ALL_TOOLS;
+    const deviceFiltered = filterToolsByDevice(tools, ctx?.deviceType);
     const versionFiltered = filterToolsByAppVersion(deviceFiltered, ctx?.appVer);
     const filtered = ctx?.modelCapabilities?.supportsNativeImages
       ? versionFiltered.filter((tool) => tool.name !== "image_reading")

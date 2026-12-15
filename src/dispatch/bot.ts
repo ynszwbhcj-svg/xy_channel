@@ -493,7 +493,11 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           steerSession?.outboundQueue.purge(previousTaskId);
         }
         steerSession?.assembler?.cutSegment();
-        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId, deviceType ? {
+          deviceType,
+          appVer: appVer ?? undefined,
+          sdkApiVersion: sdkApiVersion ?? undefined,
+        } : undefined);
         // 在途调用正在流式产出（思考/正文流活跃）：置抑制窗口——窗口内第 N 轮
         // 剩余流式内容只丢帧不记账，下一个 assistant message_start 处解除（见
         // utils/steer-suppression）。无在途产出（调用间隙）不置窗口，下一个

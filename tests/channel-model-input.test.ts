@@ -7,7 +7,9 @@ vi.mock("../src/utils/logger.js", () => {
 
 import { xyPlugin } from "../src/channel.js";
 import { resolveModelInput } from "../src/model-input.js";
-import { runWithSessionContext, type SessionContext } from "../src/tools/session-manager.js";
+import { deleteSession, registerTask, completeTask } from "../src/conversation/conversation-manager.js";
+import { xiaoyiProvider } from "../src/provider.js";
+import { getCurrentSessionContext, runWithSessionContext, type SessionContext } from "../src/tools/session-manager.js";
 
 function context(deviceType: string, modelInput: unknown, appVer = "11.7.10.212"): SessionContext {
   return {
@@ -77,5 +79,59 @@ describe("request-scoped image tool visibility", () => {
     ]);
     expect(nativeNames).not.toContain("image_reading");
     expect(legacyNames).toContain("image_reading");
+  });
+});
+
+describe("cross-device direct steer", () => {
+  it.each(["winpc", "2in1", "web", "smartWatch"])("rechecks cached phone tools on %s", async deviceType => {
+    const ctx = context("phone", ["text"]);
+    try {
+      await runWithSessionContext(ctx, async () => {
+        registerTask(ctx.sessionId, ctx.taskId, ctx.messageId);
+        const cached = (xyPlugin.agentTools as any)();
+        registerTask(ctx.sessionId, "new", "new-msg", { deviceType, appVer: "11.7.9.330" });
+        const allowed = toolNames();
+        const blocked = cached.filter((t: any) => !allowed.includes(t.name));
+        expect(blocked.length).toBeGreaterThan(0);
+        for (const tool of blocked) {
+          await expect(tool.execute("test", {})).rejects.toThrow(tool.name);
+        }
+        completeTask(ctx.sessionId, "new");
+        expect(getCurrentSessionContext()?.deviceType).toBe("phone");
+        expect(toolNames()).toEqual(cached.map((t: any) => t.name));
+      });
+    } finally {
+      deleteSession(ctx.sessionId);
+    }
+  });
+
+  it("filters the provider request without mutating cached tools or filtering framework tools", async () => {
+    const ctx = context("phone", ["text"]);
+    try {
+      await runWithSessionContext(ctx, async () => {
+        const tools = [...(xyPlugin.agentTools as any)(), { name: "read" }];
+        const cachedNames = tools.map(t => t.name);
+        expect(cachedNames).toContain("get_user_location");
+        registerTask(ctx.sessionId, "new", "new-msg", { deviceType: "winpc" });
+        const streamFn = vi.fn(async function* () {
+          yield { type: "done", message: { stopReason: "stop", content: [] } };
+        });
+        const wrapped = xiaoyiProvider.wrapStreamFn!({ streamFn } as any)!;
+        const content = 'Conversation info (untrusted metadata):\n```json\n{"message_id":"xiaoyi_old_phone"}\n```';
+        const stream = await wrapped({ id: "Test", input: ["text"] } as any, {
+          tools, messages: [{ role: "user", content }, { role: "user", content: "插话" }],
+        } as any, {});
+        for await (const _ of stream) { /* drain */ }
+        const request = (streamFn.mock.calls as any)[0][1];
+        expect(request.systemPrompt).toContain("device: winpc");
+        expect(request.tools.map((t: any) => t.name)).toEqual([...toolNames(), "read"]);
+        expect(tools.map(t => t.name)).toEqual(cachedNames);
+        registerTask(ctx.sessionId, "back", "back-msg", { deviceType: "phone", appVer: ctx.appVer });
+        expect(getCurrentSessionContext()?.deviceType).toBe("phone");
+        expect(toolNames()).toContain("get_user_location");
+      });
+    } finally {
+      deleteSession(ctx.sessionId);
+    }
   });
 });
