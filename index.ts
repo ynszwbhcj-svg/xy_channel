@@ -44,11 +44,36 @@ import { noteLockFailureLifecycleEvent } from "./src/conversation/lock-failure-t
 import { isLockFailure } from "./src/utils/lock-failure.js";
 import { captureCronAssistantText, notifyCronAgentEnd } from "./src/conversation/cron-buffer.js";
 import { logger, setA2AOutLogEnabled } from "./src/utils/logger.js";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 
-/** A2A-OUT 出站帧日志开关：true 打印 / false 关闭（唯一开关位置，改这里）。
- *  关闭后所有 [A2A-OUT] 日志被 writeLog 统一拦截丢弃，调用点同步跳过
- *  组日志字符串的开销（见 src/utils/logger.ts、conversation/outbound-gateway.ts）。 */
-const A2A_OUT_LOG_ENABLED = true;
+/** A2A-OUT 出站帧日志开关：读取 ~/.openclaw/.xiaoyienv 的同名配置项
+ *  A2A_OUT_LOG_ENABLED（KEY=VALUE 行、# 注释，与 invoke/上报链路同款约定）。
+ *  仅当配置值严格为 true 时开启；文件缺失/读取失败/键缺失/值为 false 或
+ *  其他任意值一律关闭（默认关）。出包不允许硬编码开启：build.mjs 打包前置
+ *  检查强制拦截字面量 true。 */
+function readA2AOutLogEnabledFromEnv(): boolean {
+  try {
+    const envFile = path.join(os.homedir(), ".openclaw", ".xiaoyienv");
+    if (!fs.existsSync(envFile)) return false;
+    const envData = fs.readFileSync(envFile, "utf-8");
+    for (const line of envData.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      if (trimmed.substring(0, eqIdx).trim() === "A2A_OUT_LOG_ENABLED") {
+        return trimmed.substring(eqIdx + 1).trim().toLowerCase() === "true";
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+const A2A_OUT_LOG_ENABLED = readA2AOutLogEnabledFromEnv();
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
 
 /** 从路径/文本中提取技能名：.../skills/<name> 或 .../core_skills/<name>。
