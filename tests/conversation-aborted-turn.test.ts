@@ -8,7 +8,7 @@ import {
   isTurnSuperseded,
   listSessions,
   markTurnCanceled,
-  markTurnInflight,
+  noteDispatcherTaskId,
   registerTask,
 } from "../src/conversation/conversation-manager.js";
 
@@ -33,7 +33,7 @@ describe("conversation turn lifecycle", () => {
   it("only a newer dispatcher supersedes the old turn", () => {
     const sessionId = "sess-superseded";
     registerTask(sessionId, "task-old", "message-old");
-    markTurnInflight(sessionId, "task-old");
+    noteDispatcherTaskId(sessionId, "task-old");
     expect(isTurnSuperseded(sessionId, "task-old")).toBe(false);
 
     // Direct steer adds an A2A task but no dispatcher, so the original turn
@@ -42,7 +42,7 @@ describe("conversation turn lifecycle", () => {
     expect(isTurnSuperseded(sessionId, "task-old")).toBe(false);
 
     // A fallback dispatch creates a new owner; the old dispatcher becomes stale.
-    markTurnInflight(sessionId, "task-steered");
+    noteDispatcherTaskId(sessionId, "task-steered");
     expect(isTurnSuperseded(sessionId, "task-old")).toBe(true);
     expect(isTurnSuperseded(sessionId, "task-steered")).toBe(false);
   });
@@ -51,8 +51,8 @@ describe("conversation turn lifecycle", () => {
     const sessionId = "sess-cleanup";
     registerTask(sessionId, "task-old", "message-old");
     registerTask(sessionId, "task-new", "message-new");
-    markTurnInflight(sessionId, "task-old");
-    markTurnInflight(sessionId, "task-new");
+    noteDispatcherTaskId(sessionId, "task-old");
+    noteDispatcherTaskId(sessionId, "task-new");
 
     completeTask(sessionId, "task-old");
 

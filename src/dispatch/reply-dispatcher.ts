@@ -19,10 +19,8 @@ import {
   startStatusHeartbeat,
   stopStatusHeartbeat,
   setSessionState,
-  clearTurnInflight,
   isTurnCanceled,
   isTurnSuperseded,
-  deliverSubagentFinalResult,
   rotateStreamingTextForBodyStart,
   rotateStreamingTextForReasoningStart,
   maybeEnqueueBodyRoundStartCards,
@@ -486,10 +484,6 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
 
         scopedLog().log(`[ON-IDLE] Reply idle, hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
 
-        // 🔑 本 turn 不再产生流式帧：清除在途标记，放行 subagent 终态帧的
-        // 时机门控（见 conversation-manager.deliverSubagentFinalResult）。
-        clearTurnInflight(sessionId, taskId);
-
         // steer 抑制窗口兜底解除：turn 进入收尾，终态序列（合并终帧）必须
         // 正常下发（正常路径窗口已在首个 deliver 处解除，此处仅兜底）
         liftSteerSuppression(sessionId);
@@ -510,7 +504,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
         // If this session has pending subagent completions, suppress final:true
         // and keep the A2A session alive. The final response will be sent when
         // all completions arrive via xyOutbound.sendText interception.
-        const waitState = getWaitState(sessionId, taskId) ?? getWaitState(sessionId);
+        const waitState = getWaitState(sessionId, taskId);
         if (
           waitState &&
           waitState.deliveredCompletions < waitState.expectedCompletions &&
@@ -532,17 +526,6 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
           scopedLog().log(
             `[ON-IDLE] Subagent completions all arrived (${waitState.deliveredCompletions}/${waitState.expectedCompletions}), deferring final to parent-settled path`,
           );
-          // 🔑 父 turn 已 settle 时就地交付：finalize 可能因本 turn 当时在途
-          // 被时机门控推迟，而 parentSettled 早已被（旧 dispatcher 的）
-          // onSettled 标记 —— 那条路径不会再触发交付，必须由本分支收口。
-          // 本 turn 已 idle（在途标记已在入口清除），交付不会被门控拦截；
-          // deliverSubagentFinalResult 幂等，重复触发为 no-op。
-          if (waitState.parentSettled) {
-            await deliverSubagentFinalResult({
-              state: waitState,
-              reason: "parent-settled-completions-ready-at-idle",
-            });
-          }
           return;
         }
         // ── End subagent wait state check ─────────────────────────

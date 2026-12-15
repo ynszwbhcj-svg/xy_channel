@@ -29,10 +29,8 @@ import { sendCommand } from "./formatter.js";
 import { resolveXYConfig } from "./config.js";
 import { getXYRuntime } from "./runtime.js";
 import {
-  clearTurnInflight,
   clearWaitState,
   completeTask,
-  getCurrentTaskId,
   hasActiveTask,
 } from "./conversation/conversation-manager.js";
 import { clearPendingApproval } from "./approval-bridge.js";
@@ -189,10 +187,6 @@ export async function handleAgentTopicDeleteEvent(
       // 清理 channel 侧以 conv_id 为 key 的内存态（对齐 clearContext 的清理面），
       // 避免残留导致该会话后续消息被 hasActiveTask/等待态误判。
       try {
-        const currentTaskId = getCurrentTaskId(convId);
-        if (currentTaskId) {
-          clearTurnInflight(convId, currentTaskId);
-        }
         // clearWaitState 单次只清一条，循环清空该会话的全部残留等待态
         while (clearWaitState(convId, "topic-delete")) {
           // keep draining
