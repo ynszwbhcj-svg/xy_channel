@@ -13,6 +13,8 @@ import { StreamAssembler } from "./stream-assembler.js";
 import { OutboundQueue } from "./outbound-queue.js";
 
 export interface TaskEntry {
+  /** Direct steer reuses the original run but changes the client issuing tool requests. */
+  steerClient?: { deviceType: string; appVer?: string; sdkApiVersion?: string };
   taskId: string;
   messageId: string;
   updatedAt: number;

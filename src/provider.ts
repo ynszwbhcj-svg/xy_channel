@@ -12,6 +12,8 @@ import { logger } from "./utils/logger.js";
 import type { ProviderPlugin } from "openclaw/plugin-sdk/provider-model-shared";
 import { getCurrentSessionContext, setCurrentCronJobId, markCronDetected } from "./tools/session-manager.js";
 import { notifyCronDetected } from "./conversation/cron-buffer.js";
+import { channelToolNames, isToolAllowedForDevice } from "./tools/device-tool-map.js";
+import { isToolVisibleForAppVersion } from "./tools/tool-visibility.js";
 import { getCurrentTask } from "./conversation/conversation-manager.js";
 import { trackEntitlementFailure } from "./utils/entitlement-failure.js";
 import { selfEvolutionManager } from "./utils/self-evolution-manager.js";
@@ -913,6 +915,18 @@ export const xiaoyiProvider: ProviderPlugin = {
       //   3. ALS fallback: rawTaskId from AsyncLocalStorage
       //   4. UID-based fallback: sha256(uid).hex[:32]_timestamp
       const isCron = isCronTriggered(context.messages);
+      const sessionCtx = getCurrentSessionContext();
+      if (!isCron && sessionCtx?.crossDeviceSteer) {
+        // Direct steer injects plain text, so Conversation info may still describe the old client.
+        extractedTaskId = sessionCtx.taskId;
+        extractedDeviceType = sessionCtx.deviceType ?? null;
+        if (context.tools) {
+          context = { ...context, tools: context.tools.filter(tool =>
+            !channelToolNames.has(tool.name) ||
+            (isToolAllowedForDevice(tool.name, sessionCtx.deviceType) &&
+              isToolVisibleForAppVersion(tool.name, sessionCtx.appVer))) };
+        }
+      }
 
       if (isCron) {
         // fire 期 jobId 桥：把首条消息 `[cron:<jobId> ...]` 解析出的真实 jobId
@@ -1000,8 +1014,7 @@ export const xiaoyiProvider: ProviderPlugin = {
       if (context.systemPrompt) {
         logger.log(`[xiaoyiprovider] system prompt length: ${context.systemPrompt.length}`);
       }
-      // deviceType: prefer text-extracted value, ALS as fallback.
-      const sessionCtx = getCurrentSessionContext();
+      // Direct steer has already overridden stale conversation metadata above.
       const deviceType = extractedDeviceType
         ?? sessionCtx?.deviceType;
 

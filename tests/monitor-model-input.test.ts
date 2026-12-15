@@ -143,17 +143,31 @@ describe("monitor multimodal admission", () => {
     expect(mocks.handle.mock.calls[1][0].forceNewTurn).toBe(true);
   });
 
-  it("starts a fresh run when a request switches from phone to 2in1", async () => {
-    gates.set("phone", deferred());
-    emit(message("phone", ["text"], { deviceType: "phone" }));
+  it.each([
+    ["phone", "2in1"],
+    ["phone", "winpc"],
+    ["winpc", "phone"],
+  ])("allows text steer from %s to %s while the original run is active", async (from, to) => {
+    gates.set("first", deferred());
+    emit(message("first", ["text"], { deviceType: from }));
     await drain();
-    emit(message("pc", ["text"], { deviceType: "2in1" }));
+    emit(message("next", ["text"], { deviceType: to }));
     await drain();
-    expect(ids()).toEqual(["phone"]);
+    expect(ids()).toEqual(["first", "next"]);
+    expect(mocks.handle.mock.calls[1][0].forceNewTurn).toBe(false);
+    gates.get("first")!.resolve();
+    await drain();
+  });
 
-    gates.get("phone")!.resolve();
+  it.each([undefined, "unknown-client"])("isolates phone from an unrecognized target %s", async deviceType => {
+    gates.set("first", deferred());
+    emit(message("first", ["text"], { deviceType: "phone" }));
     await drain();
-    expect(ids()).toEqual(["phone", "pc"]);
+    emit(message("next", ["text"], { deviceType }));
+    await drain();
+    expect(ids()).toEqual(["first"]);
+    gates.get("first")!.resolve();
+    await drain();
     expect(mocks.handle.mock.calls[1][0].forceNewTurn).toBe(true);
   });
 

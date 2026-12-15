@@ -164,6 +164,7 @@ import { releaseAppVersion } from "../src/utils/app-version.js";
 import {
   bindSessionKey,
   deleteSession,
+  getCurrentTask,
   getCurrentTaskId,
   getOrCreateSession,
   listSessions,
@@ -324,6 +325,7 @@ describe("bot steer fallback sequencing", () => {
     markTurnInflight(sessionId, "task-old");
     mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
     await handleXYMessage({ cfg: {}, runtime: {}, message, accountId: "default" });
+    expect(getCurrentTask(sessionId)?.steerClient?.deviceType).toBe("phone");
     mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("shared-run");
 
     await cancelTask("task-old");
