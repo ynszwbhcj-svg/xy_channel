@@ -12,6 +12,12 @@ export declare function readReportEnvConfig(): {
     uid: string;
     apiKey: string;
 } | null;
+/**
+ * 读取 .xiaoyienv 中任意键的值（KEY=VALUE 行、# 注释、键名两端空白容忍）。
+ * 文件缺失/键缺失/读失败返回 null，绝不抛错。每次现读不缓存。
+ * 供 A2A-OUT 日志开关等"读不到即关闭"型的运行时开关使用。
+ */
+export declare function readEnvValue(key: string, filePath?: string): string | null;
 export interface PostJsonResult {
     status: number;
     body: string;

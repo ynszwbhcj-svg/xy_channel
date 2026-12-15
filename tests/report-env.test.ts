@@ -26,7 +26,7 @@ vi.mock("https", async (importOriginal) => {
   return { ...actual, request: mocks.httpsRequest };
 });
 
-import { readReportEnvConfig, postJson, REPORT_ENV_FILE_PATH } from "../src/utils/report-env.js";
+import { readReportEnvConfig, readEnvValue, postJson, REPORT_ENV_FILE_PATH } from "../src/utils/report-env.js";
 
 // 生产代码对 VITEST 环境禁发（真实网络旁路保护）；本文件专门测该函数本身，
 // 用例期间临时摘掉标记，结束恢复。
@@ -84,6 +84,43 @@ describe("readReportEnvConfig", () => {
 
   it("exposes the env file path for diagnostics", () => {
     expect(REPORT_ENV_FILE_PATH).toContain(".xiaoyienv");
+  });
+});
+
+describe("readEnvValue", () => {
+  beforeEach(() => {
+    mocks.existsSync.mockReset();
+    mocks.readFileSync.mockReset();
+  });
+
+  it("returns the trimmed value for an existing key", () => {
+    mocks.existsSync.mockReturnValue(true);
+    mocks.readFileSync.mockReturnValue(ENV_OK);
+    expect(readEnvValue("SERVICE_URL")).toBe("https://example.test:8443/");
+    expect(readEnvValue("OTHER")).toBe("ignored");
+  });
+
+  it("skips comments, blank lines and key-side whitespace", () => {
+    mocks.existsSync.mockReturnValue(true);
+    mocks.readFileSync.mockReturnValue("# c\n\n  A2A_OUT_LOG_ENABLED  =  true  \nX=1");
+    expect(readEnvValue("A2A_OUT_LOG_ENABLED")).toBe("true");
+  });
+
+  it("returns null when the env file is missing", () => {
+    mocks.existsSync.mockReturnValue(false);
+    expect(readEnvValue("A2A_OUT_LOG_ENABLED")).toBeNull();
+  });
+
+  it("returns null when the key is absent", () => {
+    mocks.existsSync.mockReturnValue(true);
+    mocks.readFileSync.mockReturnValue(ENV_OK);
+    expect(readEnvValue("A2A_OUT_LOG_ENABLED")).toBeNull();
+  });
+
+  it("returns null on read failure", () => {
+    mocks.existsSync.mockReturnValue(true);
+    mocks.readFileSync.mockImplementation(() => { throw new Error("EACCES"); });
+    expect(readEnvValue("A2A_OUT_LOG_ENABLED")).toBeNull();
   });
 });
 

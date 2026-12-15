@@ -4813,7 +4813,7 @@ var init_logger = __esm({
     process.on("unhandledRejection", (reason) => {
       writeLog("error", "Unhandled rejection", [reason]);
     });
-    a2aOutLogEnabled = true;
+    a2aOutLogEnabled = false;
     logger = {
       log(message, ...args) {
         writeLog("info", message, args);
@@ -23380,6 +23380,24 @@ function readReportEnvConfig() {
     return null;
   }
 }
+function readEnvValue(key, filePath = ENV_FILE_PATH2) {
+  try {
+    if (!fs18.existsSync(filePath)) return null;
+    const envData = fs18.readFileSync(filePath, "utf-8");
+    for (const line of envData.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      if (trimmed.substring(0, eqIdx).trim() === key) {
+        return trimmed.substring(eqIdx + 1).trim();
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 function postJson(url, headers, body, timeoutMs = 1e4) {
   return new Promise((resolve2, reject) => {
     const urlObj = new URL(url);
@@ -39157,7 +39175,10 @@ init_config();
 init_work_activity_reporter();
 init_lock_failure_tracker();
 init_logger();
-var A2A_OUT_LOG_ENABLED = false;
+init_report_env();
+var A2A_OUT_LOG_ENABLED = ["true", "1", "on", "yes"].includes(
+  (readEnvValue("A2A_OUT_LOG_ENABLED") ?? "").toLowerCase()
+);
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
 function extractSkillNameFromPathText2(text) {
   const normalized = text.replace(/\\/g, "/");

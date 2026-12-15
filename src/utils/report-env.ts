@@ -49,6 +49,30 @@ export function readReportEnvConfig(): { sourceUrl: string; uid: string; apiKey:
   }
 }
 
+/**
+ * 读取 .xiaoyienv 中任意键的值（KEY=VALUE 行、# 注释、键名两端空白容忍）。
+ * 文件缺失/键缺失/读失败返回 null，绝不抛错。每次现读不缓存。
+ * 供 A2A-OUT 日志开关等"读不到即关闭"型的运行时开关使用。
+ */
+export function readEnvValue(key: string, filePath: string = ENV_FILE_PATH): string | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const envData = fs.readFileSync(filePath, "utf-8");
+    for (const line of envData.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      if (trimmed.substring(0, eqIdx).trim() === key) {
+        return trimmed.substring(eqIdx + 1).trim();
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export interface PostJsonResult {
   status: number;
   body: string;
