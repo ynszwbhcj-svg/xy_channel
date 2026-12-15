@@ -6,7 +6,6 @@ import { xyConfigSchema } from "./config-schema.js";
 import { xyOutbound } from "./dispatch/outbound.js";
 import { xyOnboardingAdapter } from "./onboarding.js";
 import { filterToolsByDevice } from "./tools/device-tool-map.js";
-import { filterToolsByAppVersion } from "./tools/tool-visibility.js";
 import { getCurrentSessionContext } from "./tools/session-manager.js";
 import { logger } from "./utils/logger.js";
 
@@ -35,7 +34,6 @@ import { displayA2UICardByPathTool } from "./tools/display-a2ui-card-bypath-tool
 import { checkPluginPrivilegeTool } from "./tools/check-plugin-privilege-tool.js";
 import { invokeTool } from "./tools/invoke.js";
 import { xiaoyiAppendReferenceTool } from "./tools/xiaoyi-append-reference.js";
-import { askUserTool } from "./tools/ask-user-tool.js";
 
 const ALL_TOOLS: any[] = [
   locationTool,
@@ -62,7 +60,6 @@ const ALL_TOOLS: any[] = [
   discoverCrossDevicesTool,
   sendCrossDeviceTaskTool,
   checkPluginPrivilegeTool,
-  askUserTool,
 ];
 
 /**
@@ -114,13 +111,11 @@ export const xyPlugin: ChannelPlugin = {
   agentTools: () => {
     const ctx = getCurrentSessionContext();
     const deviceFiltered = filterToolsByDevice(ALL_TOOLS, ctx?.deviceType);
-    const versionFiltered = filterToolsByAppVersion(deviceFiltered, ctx?.appVer);
     const filtered = ctx?.modelCapabilities?.supportsNativeImages
-      ? versionFiltered.filter((tool) => tool.name !== "image_reading")
-      : versionFiltered;
+      ? deviceFiltered.filter((tool) => tool.name !== "image_reading")
+      : deviceFiltered;
     logger.log(`[DEVICE-FILTER] deviceType=${ctx?.deviceType ?? "(none)"}, tools: ${ALL_TOOLS.length} → ${deviceFiltered.length}`);
-    logger.log(`[APP-VERSION-FILTER] appVer=${ctx?.appVer ?? "(none)"}, tools: ${deviceFiltered.length} → ${versionFiltered.length}`);
-    logger.log(`[MODEL-INPUT-FILTER] nativeImages=${ctx?.modelCapabilities?.supportsNativeImages ?? false}, tools: ${versionFiltered.length} → ${filtered.length} (${filtered.map(t => t.name).join(", ")})`);
+    logger.log(`[MODEL-INPUT-FILTER] nativeImages=${ctx?.modelCapabilities?.supportsNativeImages ?? false}, tools: ${deviceFiltered.length} → ${filtered.length} (${filtered.map(t => t.name).join(", ")})`);
     return filtered;
   },
 
