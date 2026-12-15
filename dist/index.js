@@ -301,8 +301,8 @@ var require_req = __commonJS({
       if (req.originalUrl) {
         _req.url = req.originalUrl;
       } else {
-        const path24 = req.path;
-        _req.url = typeof path24 === "string" ? path24 : req.url ? req.url.path || req.url : void 0;
+        const path25 = req.path;
+        _req.url = typeof path25 === "string" ? path25 : req.url ? req.url.path || req.url : void 0;
       }
       if (req.query) {
         _req.query = req.query;
@@ -467,14 +467,14 @@ var require_redact = __commonJS({
       }
       return obj;
     }
-    function parsePath(path24) {
+    function parsePath(path25) {
       const parts = [];
       let current = "";
       let inBrackets = false;
       let inQuotes = false;
       let quoteChar = "";
-      for (let i2 = 0; i2 < path24.length; i2++) {
-        const char = path24[i2];
+      for (let i2 = 0; i2 < path25.length; i2++) {
+        const char = path25[i2];
         if (!inBrackets && char === ".") {
           if (current) {
             parts.push(current);
@@ -605,10 +605,10 @@ var require_redact = __commonJS({
       return current;
     }
     function redactPaths(obj, paths, censor, remove = false) {
-      for (const path24 of paths) {
-        const parts = parsePath(path24);
+      for (const path25 of paths) {
+        const parts = parsePath(path25);
         if (parts.includes("*")) {
-          redactWildcardPath(obj, parts, censor, path24, remove);
+          redactWildcardPath(obj, parts, censor, path25, remove);
         } else {
           if (remove) {
             removeKey(obj, parts);
@@ -693,8 +693,8 @@ var require_redact = __commonJS({
           }
         } else {
           if (afterWildcard.includes("*")) {
-            const wrappedCensor = typeof censor === "function" ? (value, path24) => {
-              const fullPath = [...pathArray.slice(0, pathLength), ...path24];
+            const wrappedCensor = typeof censor === "function" ? (value, path25) => {
+              const fullPath = [...pathArray.slice(0, pathLength), ...path25];
               return censor(value, fullPath);
             } : censor;
             redactWildcardPath(current, afterWildcard, wrappedCensor, originalPath, remove);
@@ -729,8 +729,8 @@ var require_redact = __commonJS({
         return null;
       }
       const pathStructure = /* @__PURE__ */ new Map();
-      for (const path24 of pathsToClone) {
-        const parts = parsePath(path24);
+      for (const path25 of pathsToClone) {
+        const parts = parsePath(path25);
         let current = pathStructure;
         for (let i2 = 0; i2 < parts.length; i2++) {
           const part = parts[i2];
@@ -782,24 +782,24 @@ var require_redact = __commonJS({
       }
       return cloneSelectively(obj, pathStructure);
     }
-    function validatePath(path24) {
-      if (typeof path24 !== "string") {
+    function validatePath(path25) {
+      if (typeof path25 !== "string") {
         throw new Error("Paths must be (non-empty) strings");
       }
-      if (path24 === "") {
+      if (path25 === "") {
         throw new Error("Invalid redaction path ()");
       }
-      if (path24.includes("..")) {
-        throw new Error(`Invalid redaction path (${path24})`);
+      if (path25.includes("..")) {
+        throw new Error(`Invalid redaction path (${path25})`);
       }
-      if (path24.includes(",")) {
-        throw new Error(`Invalid redaction path (${path24})`);
+      if (path25.includes(",")) {
+        throw new Error(`Invalid redaction path (${path25})`);
       }
       let bracketCount = 0;
       let inQuotes = false;
       let quoteChar = "";
-      for (let i2 = 0; i2 < path24.length; i2++) {
-        const char = path24[i2];
+      for (let i2 = 0; i2 < path25.length; i2++) {
+        const char = path25[i2];
         if ((char === '"' || char === "'") && bracketCount > 0) {
           if (!inQuotes) {
             inQuotes = true;
@@ -813,20 +813,20 @@ var require_redact = __commonJS({
         } else if (char === "]" && !inQuotes) {
           bracketCount--;
           if (bracketCount < 0) {
-            throw new Error(`Invalid redaction path (${path24})`);
+            throw new Error(`Invalid redaction path (${path25})`);
           }
         }
       }
       if (bracketCount !== 0) {
-        throw new Error(`Invalid redaction path (${path24})`);
+        throw new Error(`Invalid redaction path (${path25})`);
       }
     }
     function validatePaths(paths) {
       if (!Array.isArray(paths)) {
         throw new TypeError("paths must be an array");
       }
-      for (const path24 of paths) {
-        validatePath(path24);
+      for (const path25 of paths) {
+        validatePath(path25);
       }
     }
     function slowRedact(options = {}) {
@@ -994,8 +994,8 @@ var require_redaction = __commonJS({
         if (shape[k] === null) {
           o[k] = (value) => topCensor(value, [k]);
         } else {
-          const wrappedCensor = typeof censor === "function" ? (value, path24) => {
-            return censor(value, [k, ...path24]);
+          const wrappedCensor = typeof censor === "function" ? (value, path25) => {
+            return censor(value, [k, ...path25]);
           } : censor;
           o[k] = Redact({
             paths: shape[k],
@@ -1210,10 +1210,10 @@ var require_atomic_sleep = __commonJS({
 var require_sonic_boom = __commonJS({
   "node_modules/sonic-boom/index.js"(exports, module) {
     "use strict";
-    var fs30 = __require("fs");
+    var fs31 = __require("fs");
     var EventEmitter2 = __require("events");
     var inherits = __require("util").inherits;
-    var path24 = __require("path");
+    var path25 = __require("path");
     var sleep4 = require_atomic_sleep();
     var assert = __require("assert");
     var BUSY_WRITE_TIMEOUT = 100;
@@ -1267,20 +1267,20 @@ var require_sonic_boom = __commonJS({
       const mode = sonic.mode;
       if (sonic.sync) {
         try {
-          if (sonic.mkdir) fs30.mkdirSync(path24.dirname(file), { recursive: true });
-          const fd = fs30.openSync(file, flags, mode);
+          if (sonic.mkdir) fs31.mkdirSync(path25.dirname(file), { recursive: true });
+          const fd = fs31.openSync(file, flags, mode);
           fileOpened(null, fd);
         } catch (err) {
           fileOpened(err);
           throw err;
         }
       } else if (sonic.mkdir) {
-        fs30.mkdir(path24.dirname(file), { recursive: true }, (err) => {
+        fs31.mkdir(path25.dirname(file), { recursive: true }, (err) => {
           if (err) return fileOpened(err);
-          fs30.open(file, flags, mode, fileOpened);
+          fs31.open(file, flags, mode, fileOpened);
         });
       } else {
-        fs30.open(file, flags, mode, fileOpened);
+        fs31.open(file, flags, mode, fileOpened);
       }
     }
     function SonicBoom(opts) {
@@ -1321,8 +1321,8 @@ var require_sonic_boom = __commonJS({
         this.flush = flushBuffer;
         this.flushSync = flushBufferSync;
         this._actualWrite = actualWriteBuffer;
-        fsWriteSync = () => fs30.writeSync(this.fd, this._writingBuf);
-        fsWrite = () => fs30.write(this.fd, this._writingBuf, this.release);
+        fsWriteSync = () => fs31.writeSync(this.fd, this._writingBuf);
+        fsWrite = () => fs31.write(this.fd, this._writingBuf, this.release);
       } else if (contentMode === void 0 || contentMode === kContentModeUtf8) {
         this._writingBuf = "";
         this.write = write;
@@ -1331,15 +1331,15 @@ var require_sonic_boom = __commonJS({
         this._actualWrite = actualWrite;
         fsWriteSync = () => {
           if (Buffer.isBuffer(this._writingBuf)) {
-            return fs30.writeSync(this.fd, this._writingBuf);
+            return fs31.writeSync(this.fd, this._writingBuf);
           }
-          return fs30.writeSync(this.fd, this._writingBuf, "utf8");
+          return fs31.writeSync(this.fd, this._writingBuf, "utf8");
         };
         fsWrite = () => {
           if (Buffer.isBuffer(this._writingBuf)) {
-            return fs30.write(this.fd, this._writingBuf, this.release);
+            return fs31.write(this.fd, this._writingBuf, this.release);
           }
-          return fs30.write(this.fd, this._writingBuf, "utf8", this.release);
+          return fs31.write(this.fd, this._writingBuf, "utf8", this.release);
         };
       } else {
         throw new Error(`SonicBoom supports "${kContentModeUtf8}" and "${kContentModeBuffer}", but passed ${contentMode}`);
@@ -1396,7 +1396,7 @@ var require_sonic_boom = __commonJS({
           }
         }
         if (this._fsync) {
-          fs30.fsyncSync(this.fd);
+          fs31.fsyncSync(this.fd);
         }
         const len = this._len;
         if (this._reopening) {
@@ -1510,7 +1510,7 @@ var require_sonic_boom = __commonJS({
       const onDrain = () => {
         if (!this._fsync) {
           try {
-            fs30.fsync(this.fd, (err) => {
+            fs31.fsync(this.fd, (err) => {
               this._flushPending = false;
               cb(err);
             });
@@ -1612,7 +1612,7 @@ var require_sonic_boom = __commonJS({
       const fd = this.fd;
       this.once("ready", () => {
         if (fd !== this.fd) {
-          fs30.close(fd, (err) => {
+          fs31.close(fd, (err) => {
             if (err) {
               return this.emit("error", err);
             }
@@ -1661,7 +1661,7 @@ var require_sonic_boom = __commonJS({
           buf = this._bufs[0];
         }
         try {
-          const n = Buffer.isBuffer(buf) ? fs30.writeSync(this.fd, buf) : fs30.writeSync(this.fd, buf, "utf8");
+          const n = Buffer.isBuffer(buf) ? fs31.writeSync(this.fd, buf) : fs31.writeSync(this.fd, buf, "utf8");
           const releasedBufObj = releaseWritingBuf(buf, this._len, n);
           buf = releasedBufObj.writingBuf;
           this._len = releasedBufObj.len;
@@ -1677,7 +1677,7 @@ var require_sonic_boom = __commonJS({
         }
       }
       try {
-        fs30.fsyncSync(this.fd);
+        fs31.fsyncSync(this.fd);
       } catch {
       }
     }
@@ -1698,7 +1698,7 @@ var require_sonic_boom = __commonJS({
           buf = mergeBuf(this._bufs[0], this._lens[0]);
         }
         try {
-          const n = fs30.writeSync(this.fd, buf);
+          const n = fs31.writeSync(this.fd, buf);
           buf = buf.subarray(n);
           this._len = Math.max(this._len - n, 0);
           if (buf.length <= 0) {
@@ -1726,13 +1726,13 @@ var require_sonic_boom = __commonJS({
       this._writingBuf = this._writingBuf.length ? this._writingBuf : this._bufs.shift() || "";
       if (this.sync) {
         try {
-          const written = Buffer.isBuffer(this._writingBuf) ? fs30.writeSync(this.fd, this._writingBuf) : fs30.writeSync(this.fd, this._writingBuf, "utf8");
+          const written = Buffer.isBuffer(this._writingBuf) ? fs31.writeSync(this.fd, this._writingBuf) : fs31.writeSync(this.fd, this._writingBuf, "utf8");
           release(null, written);
         } catch (err) {
           release(err);
         }
       } else {
-        fs30.write(this.fd, this._writingBuf, release);
+        fs31.write(this.fd, this._writingBuf, release);
       }
     }
     function actualWriteBuffer() {
@@ -1741,7 +1741,7 @@ var require_sonic_boom = __commonJS({
       this._writingBuf = this._writingBuf.length ? this._writingBuf : mergeBuf(this._bufs.shift(), this._lens.shift());
       if (this.sync) {
         try {
-          const written = fs30.writeSync(this.fd, this._writingBuf);
+          const written = fs31.writeSync(this.fd, this._writingBuf);
           release(null, written);
         } catch (err) {
           release(err);
@@ -1750,7 +1750,7 @@ var require_sonic_boom = __commonJS({
         if (kCopyBuffer) {
           this._writingBuf = Buffer.from(this._writingBuf);
         }
-        fs30.write(this.fd, this._writingBuf, release);
+        fs31.write(this.fd, this._writingBuf, release);
       }
     }
     function actualClose(sonic) {
@@ -1766,12 +1766,12 @@ var require_sonic_boom = __commonJS({
       sonic._lens = [];
       assert(typeof sonic.fd === "number", `sonic.fd must be a number, got ${typeof sonic.fd}`);
       try {
-        fs30.fsync(sonic.fd, closeWrapped);
+        fs31.fsync(sonic.fd, closeWrapped);
       } catch {
       }
       function closeWrapped() {
         if (sonic.fd !== 1 && sonic.fd !== 2) {
-          fs30.close(sonic.fd, done);
+          fs31.close(sonic.fd, done);
         } else {
           done();
         }
@@ -2024,7 +2024,7 @@ var require_thread_stream = __commonJS({
     var { version } = require_package();
     var { EventEmitter: EventEmitter2 } = __require("events");
     var { Worker } = __require("worker_threads");
-    var { join: join9 } = __require("path");
+    var { join: join10 } = __require("path");
     var { pathToFileURL } = __require("url");
     var { wait } = require_wait();
     var {
@@ -2075,7 +2075,7 @@ var require_thread_stream = __commonJS({
     function createWorker(stream, opts) {
       const { filename, workerData } = opts;
       const bundlerOverrides = "__bundlerPathsOverrides" in globalThis ? globalThis.__bundlerPathsOverrides : {};
-      const toExecute = bundlerOverrides["thread-stream-worker"] || join9(__dirname, "lib", "worker.js");
+      const toExecute = bundlerOverrides["thread-stream-worker"] || join10(__dirname, "lib", "worker.js");
       const worker = new Worker(toExecute, {
         ...opts.workerOpts,
         name: opts.workerOpts?.name || "thread-stream",
@@ -2541,9 +2541,9 @@ var require_transport = __commonJS({
   "node_modules/pino/lib/transport.js"(exports, module) {
     "use strict";
     var { createRequire: createRequire2 } = __require("module");
-    var { existsSync: existsSync8 } = __require("fs");
+    var { existsSync: existsSync9 } = __require("fs");
     var getCallers = require_caller();
-    var { join: join9, isAbsolute: isAbsolute2, sep: sep2 } = __require("path");
+    var { join: join10, isAbsolute: isAbsolute2, sep: sep2 } = __require("path");
     var { fileURLToPath: fileURLToPath2 } = __require("url");
     var sleep4 = require_atomic_sleep();
     var onExit = require_on_exit_leak_free();
@@ -2607,15 +2607,15 @@ var require_transport = __commonJS({
       if (!unquoted) {
         return false;
       }
-      let path24 = unquoted;
-      if (path24.startsWith("file://")) {
+      let path25 = unquoted;
+      if (path25.startsWith("file://")) {
         try {
-          path24 = fileURLToPath2(path24);
+          path25 = fileURLToPath2(path25);
         } catch {
           return false;
         }
       }
-      return isAbsolute2(path24) && !existsSync8(path24);
+      return isAbsolute2(path25) && !existsSync9(path25);
     }
     function stripQuotes(value) {
       const first = value[0];
@@ -2696,7 +2696,7 @@ var require_transport = __commonJS({
         throw new Error("only one of target or targets can be specified");
       }
       if (targets) {
-        target = bundlerOverrides["pino-worker"] || join9(__dirname, "worker.js");
+        target = bundlerOverrides["pino-worker"] || join10(__dirname, "worker.js");
         options.targets = targets.filter((dest4) => dest4.target).map((dest4) => {
           return {
             ...dest4,
@@ -2714,7 +2714,7 @@ var require_transport = __commonJS({
           });
         });
       } else if (pipeline2) {
-        target = bundlerOverrides["pino-worker"] || join9(__dirname, "worker.js");
+        target = bundlerOverrides["pino-worker"] || join10(__dirname, "worker.js");
         options.pipelines = [pipeline2.map((dest4) => {
           return {
             ...dest4,
@@ -2737,7 +2737,7 @@ var require_transport = __commonJS({
           return origin;
         }
         if (origin === "pino/file") {
-          return join9(__dirname, "..", "file.js");
+          return join10(__dirname, "..", "file.js");
         }
         let fixTarget2;
         for (const filePath of callers) {
@@ -3715,7 +3715,7 @@ var require_safe_stable_stringify = __commonJS({
               return circularValue;
             }
             let res = "";
-            let join9 = ",";
+            let join10 = ",";
             const originalIndentation = indentation;
             if (Array.isArray(value)) {
               if (value.length === 0) {
@@ -3729,7 +3729,7 @@ var require_safe_stable_stringify = __commonJS({
                 indentation += spacer;
                 res += `
 ${indentation}`;
-                join9 = `,
+                join10 = `,
 ${indentation}`;
               }
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
@@ -3737,13 +3737,13 @@ ${indentation}`;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyFnReplacer(String(i2), value, stack, replacer, spacer, indentation);
                 res += tmp2 !== void 0 ? tmp2 : "null";
-                res += join9;
+                res += join10;
               }
               const tmp = stringifyFnReplacer(String(i2), value, stack, replacer, spacer, indentation);
               res += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res += `${join9}"... ${getItemCount(removedKeys)} not stringified"`;
+                res += `${join10}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               if (spacer !== "") {
                 res += `
@@ -3764,7 +3764,7 @@ ${originalIndentation}`;
             let separator = "";
             if (spacer !== "") {
               indentation += spacer;
-              join9 = `,
+              join10 = `,
 ${indentation}`;
               whitespace = " ";
             }
@@ -3778,13 +3778,13 @@ ${indentation}`;
               const tmp = stringifyFnReplacer(key2, value, stack, replacer, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}:${whitespace}${tmp}`;
-                separator = join9;
+                separator = join10;
               }
             }
             if (keyLength > maximumBreadth) {
               const removedKeys = keyLength - maximumBreadth;
               res += `${separator}"...":${whitespace}"${getItemCount(removedKeys)} not stringified"`;
-              separator = join9;
+              separator = join10;
             }
             if (spacer !== "" && separator.length > 1) {
               res = `
@@ -3824,7 +3824,7 @@ ${originalIndentation}`;
             }
             const originalIndentation = indentation;
             let res = "";
-            let join9 = ",";
+            let join10 = ",";
             if (Array.isArray(value)) {
               if (value.length === 0) {
                 return "[]";
@@ -3837,7 +3837,7 @@ ${originalIndentation}`;
                 indentation += spacer;
                 res += `
 ${indentation}`;
-                join9 = `,
+                join10 = `,
 ${indentation}`;
               }
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
@@ -3845,13 +3845,13 @@ ${indentation}`;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyArrayReplacer(String(i2), value[i2], stack, replacer, spacer, indentation);
                 res += tmp2 !== void 0 ? tmp2 : "null";
-                res += join9;
+                res += join10;
               }
               const tmp = stringifyArrayReplacer(String(i2), value[i2], stack, replacer, spacer, indentation);
               res += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res += `${join9}"... ${getItemCount(removedKeys)} not stringified"`;
+                res += `${join10}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               if (spacer !== "") {
                 res += `
@@ -3864,7 +3864,7 @@ ${originalIndentation}`;
             let whitespace = "";
             if (spacer !== "") {
               indentation += spacer;
-              join9 = `,
+              join10 = `,
 ${indentation}`;
               whitespace = " ";
             }
@@ -3873,7 +3873,7 @@ ${indentation}`;
               const tmp = stringifyArrayReplacer(key2, value[key2], stack, replacer, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}:${whitespace}${tmp}`;
-                separator = join9;
+                separator = join10;
               }
             }
             if (spacer !== "" && separator.length > 1) {
@@ -3930,20 +3930,20 @@ ${originalIndentation}`;
               indentation += spacer;
               let res2 = `
 ${indentation}`;
-              const join10 = `,
+              const join11 = `,
 ${indentation}`;
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
               let i2 = 0;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyIndent(String(i2), value[i2], stack, spacer, indentation);
                 res2 += tmp2 !== void 0 ? tmp2 : "null";
-                res2 += join10;
+                res2 += join11;
               }
               const tmp = stringifyIndent(String(i2), value[i2], stack, spacer, indentation);
               res2 += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res2 += `${join10}"... ${getItemCount(removedKeys)} not stringified"`;
+                res2 += `${join11}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               res2 += `
 ${originalIndentation}`;
@@ -3959,16 +3959,16 @@ ${originalIndentation}`;
               return '"[Object]"';
             }
             indentation += spacer;
-            const join9 = `,
+            const join10 = `,
 ${indentation}`;
             let res = "";
             let separator = "";
             let maximumPropertiesToStringify = Math.min(keyLength, maximumBreadth);
             if (isTypedArrayWithEntries(value)) {
-              res += stringifyTypedArray(value, join9, maximumBreadth);
+              res += stringifyTypedArray(value, join10, maximumBreadth);
               keys = keys.slice(value.length);
               maximumPropertiesToStringify -= value.length;
-              separator = join9;
+              separator = join10;
             }
             if (deterministic) {
               keys = sort(keys, comparator);
@@ -3979,13 +3979,13 @@ ${indentation}`;
               const tmp = stringifyIndent(key2, value[key2], stack, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}: ${tmp}`;
-                separator = join9;
+                separator = join10;
               }
             }
             if (keyLength > maximumBreadth) {
               const removedKeys = keyLength - maximumBreadth;
               res += `${separator}"...": "${getItemCount(removedKeys)} not stringified"`;
-              separator = join9;
+              separator = join10;
             }
             if (separator !== "") {
               res = `
@@ -4303,7 +4303,7 @@ var require_multistream = __commonJS({
 var require_pino = __commonJS({
   "node_modules/pino/pino.js"(exports, module) {
     "use strict";
-    var os17 = __require("os");
+    var os18 = __require("os");
     var stdSerializers = require_pino_std_serializers();
     var caller = require_caller();
     var redaction = require_redaction();
@@ -4350,7 +4350,7 @@ var require_pino = __commonJS({
     } = symbols;
     var { epochTime, nullTime } = time;
     var { pid } = process;
-    var hostname = os17.hostname();
+    var hostname = os18.hostname();
     var defaultErrorSerializer = stdSerializers.err;
     var defaultOptions = {
       level: "info",
@@ -4694,7 +4694,7 @@ var init_logger = __esm({
     process.on("unhandledRejection", (reason) => {
       writeLog("error", "Unhandled rejection", [reason]);
     });
-    a2aOutLogEnabled = true;
+    a2aOutLogEnabled = false;
     logger = {
       log(message, ...args) {
         writeLog("info", message, args);
@@ -23778,14 +23778,14 @@ import {
 import { randomUUID as randomUUID7 } from "crypto";
 function resolveXiaoyiRuntimePath() {
   try {
-    const fs30 = __require("fs");
-    fs30.accessSync(XIAOYIRUNTIME_PATH_PRIMARY, fs30.constants.W_OK);
+    const fs31 = __require("fs");
+    fs31.accessSync(XIAOYIRUNTIME_PATH_PRIMARY, fs31.constants.W_OK);
     return XIAOYIRUNTIME_PATH_PRIMARY;
   } catch {
     try {
-      const fs30 = __require("fs");
+      const fs31 = __require("fs");
       const dir = __require("path").dirname(XIAOYIRUNTIME_PATH_PRIMARY);
-      fs30.mkdirSync(dir, { recursive: true });
+      fs31.mkdirSync(dir, { recursive: true });
       return XIAOYIRUNTIME_PATH_PRIMARY;
     } catch {
     }
@@ -34399,7 +34399,7 @@ async function executeDeviceTool(params, sessionCtx) {
   );
   const unresolved = findUnresolvedPlaceholders(rendered, "payload");
   if (unresolved.length > 0) {
-    const details = unresolved.map(([path24, text]) => `${path24}='${text}'`).join(", ");
+    const details = unresolved.map(([path25, text]) => `${path25}='${text}'`).join(", ");
     throw new InvokeError("INVALID_PARAM", `Template has unfilled slots: ${details}`);
   }
   const ep = rendered.payload?.executeParam;
@@ -37515,9 +37515,9 @@ function detectCdIntoSkill(command) {
   if (!cdMatch) return null;
   return extractSkillNameFromPathText(cdMatch[1]);
 }
-function classifyReadPath(path24) {
-  if (typeof path24 !== "string" || path24.trim().length === 0) return null;
-  const skillName = extractSkillNameFromMdPath(path24);
+function classifyReadPath(path25) {
+  if (typeof path25 !== "string" || path25.trim().length === 0) return null;
+  const skillName = extractSkillNameFromMdPath(path25);
   if (skillName) return { kind: "skill", skillName };
   return { kind: "normal" };
 }
@@ -38500,9 +38500,9 @@ function writeSkillUsage(skillName) {
   dest3.write(`|${timestamp}|${skillName}|
 `);
 }
-function classifySkillMdReadPath(path24) {
-  if (typeof path24 !== "string" || path24.trim().length === 0) return null;
-  const normalized = path24.replace(/\\/g, "/");
+function classifySkillMdReadPath(path25) {
+  if (typeof path25 !== "string" || path25.trim().length === 0) return null;
+  const normalized = path25.replace(/\\/g, "/");
   const skillMd = normalized.match(/(?:core_)?skills\/([^/'"\s;&|]+)\/SKILL\.md(?:$|[\s?'"])/i);
   if (skillMd) return { kind: "skillMd", skillName: skillMd[1] };
   const otherMd = normalized.match(
@@ -38562,7 +38562,29 @@ init_work_activity_reporter();
 init_lock_failure_tracker();
 init_lock_failure();
 init_logger();
-var A2A_OUT_LOG_ENABLED = true;
+import * as fs30 from "fs";
+import * as os17 from "os";
+import * as path24 from "path";
+function readA2AOutLogEnabledFromEnv() {
+  try {
+    const envFile = path24.join(os17.homedir(), ".openclaw", ".xiaoyienv");
+    if (!fs30.existsSync(envFile)) return false;
+    const envData = fs30.readFileSync(envFile, "utf-8");
+    for (const line of envData.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      if (trimmed.substring(0, eqIdx).trim() === "A2A_OUT_LOG_ENABLED") {
+        return trimmed.substring(eqIdx + 1).trim().toLowerCase() === "true";
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+var A2A_OUT_LOG_ENABLED = readA2AOutLogEnabledFromEnv();
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
 function extractSkillNameFromPathText2(text) {
   const normalized = text.replace(/\\/g, "/");

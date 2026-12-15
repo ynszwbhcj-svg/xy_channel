@@ -13391,7 +13391,7 @@ process.on("uncaughtException", (err) => {
 process.on("unhandledRejection", (reason) => {
   writeLog("error", "Unhandled rejection", [reason]);
 });
-var a2aOutLogEnabled = true;
+var a2aOutLogEnabled = false;
 function isA2AOutLogEnabled() {
   return a2aOutLogEnabled;
 }
