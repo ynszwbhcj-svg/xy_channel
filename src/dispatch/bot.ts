@@ -814,7 +814,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       taskId: parsed.taskId,
       messageId: parsed.messageId,
       accountId: route.accountId,
-      sessionKey: route.sessionKey,
       onIdleComplete: cleanup,
     });
 
