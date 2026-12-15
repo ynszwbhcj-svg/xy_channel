@@ -58,7 +58,7 @@ import {
   deleteSession,
   getOrCreateSession,
   listSessions,
-  markTurnInflight,
+  noteDispatcherTaskId,
   registerTask,
 } from "../src/conversation/conversation-manager.js";
 import {
@@ -87,7 +87,7 @@ function createDispatcher(sessionId: string, taskId: string, messageId: string) 
     messageId,
     accountId: "default",
   });
-  markTurnInflight(sessionId, taskId);
+  noteDispatcherTaskId(sessionId, taskId);
   return created;
 }
 

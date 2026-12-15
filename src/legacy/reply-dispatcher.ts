@@ -17,11 +17,10 @@ import {
   getCurrentMessageId,
   getOrCreateSession,
   setSessionState,
-  clearTurnInflight,
   isTurnCanceled,
   isTurnSuperseded,
 } from "../conversation/conversation-manager.js";
-import { startLegacyStatusHeartbeat, stopLegacyStatusHeartbeat, deliverLegacySubagentFinalResult } from "./keepalive.js";
+import { startLegacyStatusHeartbeat, stopLegacyStatusHeartbeat } from "./keepalive.js";
 import { StreamAssembler } from "../conversation/stream-assembler.js";
 import { computeBodyDelta, computeFinalBodyDelta, computeReasoningDelta, releaseDeltaTextTracker } from "../utils/delta-text-tracker.js";
 import { isLockFailure, LOCK_FAILURE_REPLY } from "../utils/lock-failure.js";
@@ -421,10 +420,6 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
 
         scopedLog().log(`[ON-IDLE] Reply idle, hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
 
-        // 🔑 本 turn 不再产生流式帧：清除在途标记，放行 subagent 终态帧的
-        // 时机门控（见 conversation-manager.deliverLegacySubagentFinalResult）。
-        clearTurnInflight(sessionId, taskId);
-
         // 取消的 turn 已由 tasks/cancel 回复 canceled；被新 dispatcher 接替的
         // 旧 turn 也不得发送失败/成功终帧，尤其不能动态挂到新 taskId。
         if (isOutputStale()) {
@@ -481,17 +476,6 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
           scopedLog().log(
             `[ON-IDLE] Subagent completions all arrived (${waitState.deliveredCompletions}/${waitState.expectedCompletions}), deferring final to parent-settled path`,
           );
-          // 🔑 父 turn 已 settle 时就地交付：finalize 可能因本 turn 当时在途
-          // 被时机门控推迟，而 parentSettled 早已被（旧 dispatcher 的）
-          // onSettled 标记 —— 那条路径不会再触发交付，必须由本分支收口。
-          // 本 turn 已 idle（在途标记已在入口清除），交付不会被门控拦截；
-          // deliverLegacySubagentFinalResult 幂等，重复触发为 no-op。
-          if (waitState.parentSettled) {
-            await deliverLegacySubagentFinalResult({
-              state: waitState,
-              reason: "parent-settled-completions-ready-at-idle",
-            });
-          }
           return;
         }
         // ── End subagent wait state check ─────────────────────────

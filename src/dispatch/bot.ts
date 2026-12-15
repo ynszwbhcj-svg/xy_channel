@@ -42,8 +42,7 @@ import {
   getWaitState,
   hasWaitState,
   markParentSettled,
-  markTurnInflight,
-  clearTurnInflight,
+  noteDispatcherTaskId,
   markTurnCanceled,
   isTurnCanceled,
   isTurnSuperseded,
@@ -601,7 +600,7 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
     // steer 回退等待结束：停保活心跳，正式注册第 N+1 轮任务（接管后续输出）。
     clearInterval(steerWaitKeepAliveTimer);
     // 独立派发同步接管输出与设备身份，再进入异步初始化。
-    markTurnInflight(parsed.sessionId, parsed.taskId);
+    noteDispatcherTaskId(parsed.sessionId, parsed.taskId);
     registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
     if (!isUpdate || ((steerFailReason === "no-active-run" || strictFullTurn) &&
         !hasWaitState(parsed.sessionId))) {
@@ -698,7 +697,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
     const lostOutputOwnership = () =>
       isTurnCanceled(parsed.sessionId, parsed.taskId) || isTurnSuperseded(parsed.sessionId, parsed.taskId);
     if (lostOutputOwnership()) {
-      clearTurnInflight(parsed.sessionId, parsed.taskId);
       completeTask(parsed.sessionId, isTurnSuperseded(parsed.sessionId, parsed.taskId) ? parsed.taskId : undefined);
       return;
     }
@@ -844,10 +842,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       onSettled: async () => {
         log.log(`[BOT] onSettled`);
 
-        // 🔑 兜底清除本 turn 在途标记（正常路径 onIdle 入口已清除；onIdle
-        // 未执行的异常路径靠此处，避免时机门控永久推迟 subagent 终态帧）。
-        clearTurnInflight(parsed.sessionId, parsed.taskId);
-
         if (
           isTurnSuperseded(parsed.sessionId, parsed.taskId) ||
           isTurnCanceled(parsed.sessionId, parsed.taskId)
@@ -858,9 +852,9 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
 
         // Subagent wait state: if parent has pending subagents, mark settled
         // and defer finalization. Cleanup is suppressed so the session stays alive.
-        const pendingWait = getWaitState(parsed.sessionId, parsed.taskId) ?? getWaitState(parsed.sessionId);
+        const pendingWait = getWaitState(parsed.sessionId, parsed.taskId);
         if (pendingWait && !pendingWait.parentSettled) {
-          const transition = markParentSettled(parsed.sessionId, pendingWait.taskId);
+          const transition = markParentSettled(parsed.sessionId, parsed.taskId);
           if (transition?.shouldFinalize) {
             // All completions arrived before parent settled → finalize now
             // 低版本链路走 legacy 交付（与合并前 0730 一致），新版本走主链路
@@ -882,20 +876,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
             log.log(`[BOT] Subagent wait active, preserving session context for completion`);
           }
           return;
-        }
-
-        // 🔑 安全网：等待态已就绪（父 settled + 全部完成）但尚未交付 ——
-        // 例如 finalize 因本 turn 当时在途被时机门控推迟，而本 turn 的
-        // onIdle 未走到 defer 分支（异常/竞态路径）。幂等，已交付时为 no-op。
-        if (
-          pendingWait &&
-          pendingWait.deliveredCompletions >= pendingWait.expectedCompletions
-        ) {
-          const { deliverSubagentFinalResult } = await import("../conversation/conversation-manager.js");
-          await deliverSubagentFinalResult({
-            state: pendingWait,
-            reason: "ready-at-onsettled",
-          });
         }
 
         // cleanup 已由 onIdleComplete 在 onIdle 的 finally 中执行。
@@ -960,11 +940,6 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
 
         // 清理 taskId
         completeTask(sessionId, isTurnSuperseded(sessionId, errTaskId) ? errTaskId : undefined);
-        // 清理在途标记（dispatch 中途异常时 onIdle/onSettled 可能未执行，
-        // 避免残留标记让 subagent 终态帧的时机门控永久推迟）
-        if (errTaskId) {
-          clearTurnInflight(sessionId, errTaskId);
-        }
 
         errLog.log(`[BOT] Cleanup completed after error`);
       }
@@ -1020,10 +995,6 @@ async function resetPinnedOpenclawSession(params: {
     log.error(`[CLEAR_CONTEXT] sessions.reset failed (context may not be isolated):`, err);
   } finally {
     try {
-      const currentTaskId = getCurrentTaskId(sessionId);
-      if (currentTaskId) {
-        clearTurnInflight(sessionId, currentTaskId);
-      }
       // clearWaitState 单次只清一条，循环清空该会话的全部残留等待态
       while (clearWaitState(sessionId, "clear-context")) {
         // keep draining
