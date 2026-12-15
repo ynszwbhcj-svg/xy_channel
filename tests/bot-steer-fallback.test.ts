@@ -169,7 +169,7 @@ import {
   listSessions,
   markTurnCanceled,
   isTurnCanceled,
-  markTurnInflight,
+  noteDispatcherTaskId,
   isTurnSuperseded,
   registerTask,
 } from "../src/conversation/conversation-manager.js";
@@ -267,7 +267,7 @@ describe("bot steer fallback sequencing", () => {
   }
 
   it("ignores a late cancel addressed to the previous device task", async () => {
-    markTurnInflight("session-steer", "task-new");
+    noteDispatcherTaskId("session-steer", "task-new");
     registerTask("session-steer", "task-new", "message-new");
     mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("new-run");
 
@@ -285,7 +285,7 @@ describe("bot steer fallback sequencing", () => {
     const oldTurn = createLegacyReplyDispatcher({
       cfg: {}, runtime: {}, sessionId, taskId: "task-old", messageId: "message-old", accountId: "default",
     });
-    markTurnInflight(sessionId, "task-old");
+    noteDispatcherTaskId(sessionId, "task-old");
     mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("old-run");
     mocks.abortAgentHarnessRun.mockReturnValue(false);
     await cancelTask("task-old");
@@ -321,7 +321,7 @@ describe("bot steer fallback sequencing", () => {
 
   it("cancel after direct steer targets the device task and aborts its original dispatcher", async () => {
     const sessionId = "session-steer";
-    markTurnInflight(sessionId, "task-old");
+    noteDispatcherTaskId(sessionId, "task-old");
     mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
     await handleXYMessage({ cfg: {}, runtime: {}, message, accountId: "default" });
     mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("shared-run");
@@ -337,7 +337,7 @@ describe("bot steer fallback sequencing", () => {
   it("supersedes the old owner before asynchronous model setup after the 70s fallback", async () => {
     vi.useFakeTimers();
     try {
-      markTurnInflight("session-steer", "task-old");
+      noteDispatcherTaskId("session-steer", "task-old");
       mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
       mocks.extractModelName.mockReturnValue("Auto-Model");
       let ownerAtModelSetup: boolean | undefined;

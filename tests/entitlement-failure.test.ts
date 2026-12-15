@@ -33,7 +33,7 @@ vi.mock("../src/utils/self-evolution-manager.js", () => ({
 import {
   deleteSession,
   getOrCreateSession,
-  markTurnInflight,
+  noteDispatcherTaskId,
   registerTask,
 } from "../src/conversation/conversation-manager.js";
 import { createXYReplyDispatcher } from "../src/dispatch/reply-dispatcher.js";
@@ -97,7 +97,7 @@ describe.each([
       messageId: currentTaskId,
       accountId: "default",
     });
-    markTurnInflight(sessionId, currentTaskId);
+    noteDispatcherTaskId(sessionId, currentTaskId);
     return turn;
   }
 

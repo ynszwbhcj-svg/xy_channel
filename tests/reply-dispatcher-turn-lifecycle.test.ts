@@ -58,7 +58,7 @@ import {
   getOrCreateSession,
   listSessions,
   markTurnCanceled,
-  markTurnInflight,
+  noteDispatcherTaskId,
   registerTask,
   rotateStreamingTextSegment,
 } from "../src/conversation/conversation-manager.js";
@@ -83,7 +83,7 @@ function createDispatcher(sessionId: string, taskId: string, messageId: string) 
     messageId,
     accountId: "default",
   });
-  markTurnInflight(sessionId, taskId);
+  noteDispatcherTaskId(sessionId, taskId);
   return created;
 }
 
