@@ -18628,7 +18628,6 @@ function createConversationSession(sessionId) {
     tasks: [],
     subagentWaits: [],
     outboundQueue: new OutboundQueue(sessionId),
-    inflightTurns: /* @__PURE__ */ new Set(),
     canceledTurnIds: /* @__PURE__ */ new Set(),
     lastActivityAt: Date.now()
   };
@@ -18645,7 +18644,6 @@ __export(conversation_manager_exports, {
   addCompletionText: () => addCompletionText,
   bindSessionKey: () => bindSessionKey,
   cacheXYConfig: () => cacheXYConfig,
-  clearTurnInflight: () => clearTurnInflight,
   clearWaitState: () => clearWaitState,
   completeTask: () => completeTask,
   deleteSession: () => deleteSession,
@@ -18669,8 +18667,8 @@ __export(conversation_manager_exports, {
   markSubagentEnded: () => markSubagentEnded,
   markSubagentSpawned: () => markSubagentSpawned,
   markTurnCanceled: () => markTurnCanceled,
-  markTurnInflight: () => markTurnInflight,
   maybeEnqueueBodyRoundStartCards: () => maybeEnqueueBodyRoundStartCards,
+  noteDispatcherTaskId: () => noteDispatcherTaskId,
   registerTask: () => registerTask,
   resolveBySessionKey: () => resolveBySessionKey,
   rotateStreamingTextForBodyStart: () => rotateStreamingTextForBodyStart,
@@ -19005,21 +19003,8 @@ function listActiveTaskBindings() {
   }
   return result;
 }
-function markTurnInflight(sessionId, taskId) {
-  const session = getOrCreateSession(sessionId);
-  if (!session.inflightTurns) {
-    session.inflightTurns = /* @__PURE__ */ new Set();
-  }
-  session.inflightTurns.add(taskId);
-  session.latestDispatchTaskId = taskId;
-}
-function clearTurnInflight(sessionId, taskId) {
-  const session = sessions.get(sessionId);
-  session?.inflightTurns?.delete(taskId);
-}
-function hasInflightTurn(sessionId) {
-  const session = sessions.get(sessionId);
-  return (session?.inflightTurns?.size ?? 0) > 0;
+function noteDispatcherTaskId(sessionId, taskId) {
+  getOrCreateSession(sessionId).latestDispatchTaskId = taskId;
 }
 function getCurrentDispatchTaskId(sessionId) {
   return sessions.get(sessionId)?.latestDispatchTaskId ?? null;
@@ -19264,14 +19249,6 @@ function clearWaitState(sessionId, reason, taskId) {
 async function deliverSubagentFinalResult(params) {
   const { state: state2, reason } = params;
   const log = logger.withContext(state2.sessionId, state2.taskId);
-  if (state2.finalDeliveryStarted) {
-    log.log(`[SUBAGENT-FINAL] Final delivery already started, skipping duplicate trigger, reason=${reason}`);
-    return;
-  }
-  if (hasInflightTurn(state2.sessionId)) {
-    log.log(`[SUBAGENT-FINAL] Deferring final delivery \u2014 turn still in flight, reason=${reason}`);
-    return;
-  }
   const config = getCachedXYConfig();
   if (!config) {
     log.error(`[SUBAGENT-FINAL] No cached XY config, cannot deliver final result`);
@@ -19280,15 +19257,13 @@ async function deliverSubagentFinalResult(params) {
   state2.finalDeliveryStarted = true;
   const finalText = state2.completionTexts.length > 0 ? state2.completionTexts.join("\n\n") : (params.text || void 0) ?? "\u5B50\u4EFB\u52A1\u5DF2\u5B8C\u6210";
   setSessionState(state2.sessionId, "completing");
-  const effectiveTaskId = getCurrentTaskId(state2.sessionId) ?? state2.taskId;
-  const effectiveMessageId = getCurrentMessageId(state2.sessionId) ?? state2.messageId;
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   const session = sessions.get(state2.sessionId);
   const sendMergedFinal = () => sendA2AResponse({
     config,
     sessionId: state2.sessionId,
-    taskId: effectiveTaskId,
-    messageId: effectiveMessageId,
+    taskId: state2.taskId,
+    messageId: state2.messageId,
     text: finalText,
     append: false,
     final: true,
@@ -19299,31 +19274,30 @@ async function deliverSubagentFinalResult(params) {
   });
   const drainTaskIds = Array.from(/* @__PURE__ */ new Set([
     state2.taskId,
-    effectiveTaskId,
     ...session?.tasks.map((entry) => entry.taskId) ?? []
   ]));
   const pendingReferences = drainTaskIds.flatMap((id) => drainPendingReferences(id));
   const sendPendingReferences = () => sendReference({
     config,
     sessionId: state2.sessionId,
-    taskId: effectiveTaskId,
-    messageId: effectiveMessageId,
+    taskId: state2.taskId,
+    messageId: state2.messageId,
     references: pendingReferences
   });
   const pendingFiles = drainTaskIds.flatMap((id) => drainPendingFiles(id));
   const sendPendingFiles = () => sendFileArtifacts({
     config,
     sessionId: state2.sessionId,
-    taskId: effectiveTaskId,
-    messageId: effectiveMessageId,
+    taskId: state2.taskId,
+    messageId: state2.messageId,
     files: pendingFiles
   });
   const sendTaskCardFinal = () => sendDisplayTaskCardData({
     config,
     sessionId: state2.sessionId,
-    taskId: effectiveTaskId,
-    messageId: effectiveMessageId,
-    index: getCurrentStatusCardSeq(effectiveTaskId),
+    taskId: state2.taskId,
+    messageId: state2.messageId,
+    index: getCurrentStatusCardSeq(state2.taskId),
     stepName: "\u4EFB\u52A1\u5904\u7406\u5DF2\u5B8C\u6210",
     isFinal: true
   });
@@ -19331,20 +19305,20 @@ async function deliverSubagentFinalResult(params) {
     maybeEnqueueBodyRoundStartCards({
       config,
       sessionId: state2.sessionId,
-      taskId: effectiveTaskId,
-      messageId: effectiveMessageId
+      taskId: state2.taskId,
+      messageId: state2.messageId
     });
     {
-      const openRoundCardIndex = takeOpenBodyRoundCardIndex(effectiveTaskId);
+      const openRoundCardIndex = takeOpenBodyRoundCardIndex(state2.taskId);
       if (openRoundCardIndex !== void 0) {
         session.outboundQueue.enqueue({
-          taskId: effectiveTaskId,
+          taskId: state2.taskId,
           label: "subagent-body-round-close",
           send: () => sendExecuteStatusCard({
             config,
             sessionId: state2.sessionId,
-            taskId: effectiveTaskId,
-            messageId: effectiveMessageId,
+            taskId: state2.taskId,
+            messageId: state2.messageId,
             text: "\u751F\u6210\u56DE\u590D\u5DF2\u5B8C\u6210",
             isFinal: true,
             taskUniqIndexId: openRoundCardIndex,
@@ -19356,25 +19330,25 @@ async function deliverSubagentFinalResult(params) {
     }
     if (pendingFiles.length > 0) {
       session.outboundQueue.enqueue({
-        taskId: effectiveTaskId,
+        taskId: state2.taskId,
         label: "subagent-files",
         send: sendPendingFiles
       });
     }
     if (pendingReferences.length > 0) {
       session.outboundQueue.enqueue({
-        taskId: effectiveTaskId,
+        taskId: state2.taskId,
         label: "subagent-references",
         send: sendPendingReferences
       });
     }
     session.outboundQueue.enqueue({
-      taskId: effectiveTaskId,
+      taskId: state2.taskId,
       label: "subagent-task-card-final",
       send: sendTaskCardFinal
     });
     session.outboundQueue.enqueue({
-      taskId: effectiveTaskId,
+      taskId: state2.taskId,
       label: "subagent-final",
       delayMs: terminalFrameDelayMs,
       send: sendMergedFinal
@@ -19391,9 +19365,9 @@ async function deliverSubagentFinalResult(params) {
     await sendMergedFinal();
   }
   clearWaitState(state2.sessionId, reason ?? "all-subagent-results-delivered", state2.taskId);
-  completeTask(state2.sessionId);
+  completeTask(state2.sessionId, state2.taskId);
   setSessionState(state2.sessionId, "completed");
-  log.log(`[SUBAGENT-FINAL] Subagent final delivered, reason=${reason}, effectiveTaskId=${effectiveTaskId}`);
+  log.log(`[SUBAGENT-FINAL] Subagent final delivered to original A2A task, reason=${reason}`);
 }
 var _g3, sessions, sessionKeyIndex, STATUS_KEEPALIVE_INTERVAL_MS, WAIT_TTL_MS;
 var init_conversation_manager = __esm({
@@ -20014,6 +19988,73 @@ var init_stream_assembler = __esm({
   }
 });
 
+// src/utils/lock-failure.ts
+function matchesLockFailureText(text) {
+  return LOCK_ERROR_NAME_RE.test(text) || LOCK_ERROR_CODE_RE.test(text) || LOCK_ERROR_MESSAGE_RES.some((pattern) => pattern.test(text));
+}
+function isLockFailure(input) {
+  return visit(input, 0, /* @__PURE__ */ new Set());
+}
+function visit(input, depth, seen) {
+  if (input == null || depth > MAX_ERROR_DEPTH) return false;
+  if (typeof input === "string") return matchesLockFailureText(input);
+  if (typeof input !== "object") return false;
+  if (seen.has(input)) return false;
+  seen.add(input);
+  const record = input;
+  for (const field of ["name", "code", "message", "errorMessage"]) {
+    const value = record[field];
+    if (typeof value === "string" && matchesLockFailureText(value)) return true;
+  }
+  for (const field of ["error", "cause"]) {
+    if (visit(record[field], depth + 1, seen)) return true;
+  }
+  return false;
+}
+var LOCK_FAILURE_REPLY, LOCK_ERROR_NAME_RE, LOCK_ERROR_CODE_RE, LOCK_ERROR_MESSAGE_RES, MAX_ERROR_DEPTH;
+var init_lock_failure = __esm({
+  "src/utils/lock-failure.ts"() {
+    LOCK_FAILURE_REPLY = "\u7CFB\u7EDF\u7E41\u5FD9\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002\u5982\u591A\u6B21\u91CD\u8BD5\u4ECD\u5931\u8D25\uFF0C\u53EF\u5C1D\u8BD5[\u91CD\u542F\u4E91\u7535\u8111](superlink://vassistant?startmode=rebootClawEnv)\u3002";
+    LOCK_ERROR_NAME_RE = /\b(?:SessionWriteLockTimeoutError|SessionWriteLockStaleError|[A-Za-z]*LockTimeoutError|[A-Za-z]*LockError)\b/;
+    LOCK_ERROR_CODE_RE = /\b(?:OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT|OPENCLAW_SESSION_WRITE_LOCK_STALE|ELOCKED|SQLITE_BUSY|SQLITE_LOCKED|file_lock_timeout|file_lock_stale)\b/i;
+    LOCK_ERROR_MESSAGE_RES = [
+      /\bsession file locked\b/i,
+      /\bsession file lock stale\b/i,
+      /\block(?: acquisition)?(?: timed out| timeout)\b/i,
+      /\block acquisition failed\b/i,
+      /\b(?:failed|unable|could not|cannot) to acquire (?:the )?lock\b/i,
+      /\b(?:failed|unable|could not|cannot) acquire (?:the )?lock\b/i,
+      /\bdatabase(?: table)? is locked\b/i
+    ];
+    MAX_ERROR_DEPTH = 4;
+  }
+});
+
+// src/conversation/lock-failure-tracker.ts
+function noteLockFailureLifecycleEvent(event) {
+  const evt = event;
+  if (evt?.stream !== "lifecycle" || evt.data?.phase !== "error") return false;
+  const sessionKey = typeof evt.sessionKey === "string" ? evt.sessionKey.trim() : "";
+  if (!sessionKey || !resolveBySessionKey(sessionKey) || !isLockFailure(evt.data.error)) return false;
+  pendingSessionKeys.add(sessionKey);
+  return true;
+}
+function consumePendingLockFailure(sessionKey) {
+  if (!sessionKey) return false;
+  return pendingSessionKeys.delete(sessionKey);
+}
+function clearPendingLockFailure(sessionKey) {
+  if (sessionKey) pendingSessionKeys.delete(sessionKey);
+}
+var pendingSessionKeys;
+var init_lock_failure_tracker = __esm({
+  "src/conversation/lock-failure-tracker.ts"() {
+    init_lock_failure();
+    init_conversation_manager();
+    pendingSessionKeys = /* @__PURE__ */ new Set();
+  }
+});
+
 // src/dispatch/reply-dispatcher.ts
 import fs14 from "fs/promises";
 import path12 from "path";
@@ -20107,7 +20148,8 @@ async function cleanupStaleTempFiles(tempDir = "/tmp/xy_channel") {
   }
 }
 function createXYReplyDispatcher(params) {
-  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete } = params;
+  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete, sessionKey } = params;
+  clearPendingLockFailure(sessionKey);
   const currentFallbackTaskId = taskId;
   const currentFallbackMessageId = messageId;
   const getActiveTaskId = () => {
@@ -20127,6 +20169,7 @@ function createXYReplyDispatcher(params) {
   };
   let hasSentResponse = false;
   let finalSent = false;
+  let lastDispatchError;
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler();
   session.assembler = assembler;
@@ -20151,6 +20194,7 @@ function createXYReplyDispatcher(params) {
     if (session.assembler === assembler) {
       session.assembler = void 0;
     }
+    clearPendingLockFailure(sessionKey);
     await onIdleComplete?.();
   };
   const { dispatcher, replyOptions, markDispatchIdle } = core.channel.reply.createReplyDispatcherWithTyping({
@@ -20174,7 +20218,8 @@ function createXYReplyDispatcher(params) {
           "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\uFF08\u5171 $1 \u6761\u6D88\u606F\uFF09\uFF0C\u8BF7\u7A0D\u5019\u2026"
         ).replace(/^🧹 Compacting context\.\.\.$/, "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\u2026").replace(/^🧹 Compaction complete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210").replace(/^🧹 Compaction incomplete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u672A\u5B8C\u6210").replace(/^🧹 Compaction not needed$/, "\u{1F9F9} \u65E0\u9700\u6574\u7406\u4E0A\u4E0B\u6587").replace(/^✅ Context compacted.*$/, "\u2705 \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210\uFF0C\u7EE7\u7EED\u4E4B\u524D\u7684\u5DE5\u4F5C\u3002");
       }
-      text = rewriteOpenclawFailureText(text);
+      const hasLifecycleLockFailure = info?.kind === "final" && consumePendingLockFailure(sessionKey);
+      text = hasLifecycleLockFailure || payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText(text);
       const entitlementReply = info?.kind === "final" && payload.isError ? selectEntitlementFailureReply(text, getCurrentTask(sessionId)) : void 0;
       text = entitlementReply ?? text;
       scopedLog().log(`[DELIVER] kind=${info?.kind}, text.length=${text.length}`);
@@ -20242,6 +20287,7 @@ function createXYReplyDispatcher(params) {
         scopedLog().log(`[ON-ERROR] Ignoring error from canceled/superseded turn: ${String(err)}`);
         return;
       }
+      lastDispatchError = err;
       runtime.error?.(`xy: ${info.kind} reply failed: ${String(err)}`);
       stopStatusInterval();
       if (!hasSentResponse) {
@@ -20262,7 +20308,6 @@ function createXYReplyDispatcher(params) {
     },
     onIdle: async () => {
       scopedLog().log(`[ON-IDLE] Reply idle, hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
-      clearTurnInflight(sessionId, taskId);
       liftSteerSuppression(sessionId);
       if (isOutputStale()) {
         const superseded = isTurnSuperseded(sessionId, taskId);
@@ -20273,7 +20318,7 @@ function createXYReplyDispatcher(params) {
         await finishIdle(superseded);
         return;
       }
-      const waitState = getWaitState(sessionId, taskId) ?? getWaitState(sessionId);
+      const waitState = getWaitState(sessionId, taskId);
       if (waitState && waitState.deliveredCompletions < waitState.expectedCompletions && !finalSent) {
         scopedLog().log(
           `[ON-IDLE] Waiting for subagent completions ${waitState.deliveredCompletions}/${waitState.expectedCompletions}, suppressing final:true`
@@ -20285,12 +20330,6 @@ function createXYReplyDispatcher(params) {
         scopedLog().log(
           `[ON-IDLE] Subagent completions all arrived (${waitState.deliveredCompletions}/${waitState.expectedCompletions}), deferring final to parent-settled path`
         );
-        if (waitState.parentSettled) {
-          await deliverSubagentFinalResult({
-            state: waitState,
-            reason: "parent-settled-completions-ready-at-idle"
-          });
-        }
         return;
       }
       try {
@@ -20437,6 +20476,8 @@ function createXYReplyDispatcher(params) {
           scopedLog().log(`[ON-IDLE] Skipping final message: hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
           const failureTaskId = getActiveTaskId();
           const failureMessageId = getActiveMessageId();
+          const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
+          const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5";
           setSessionState(sessionId, "failed");
           try {
             const runCrossTaskContext = getRunCrossTaskContext();
@@ -20489,7 +20530,7 @@ function createXYReplyDispatcher(params) {
                 sessionId,
                 taskId: failureTaskId,
                 messageId: failureMessageId,
-                text: "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5",
+                text: failureText,
                 append: false,
                 final: true,
                 errorCode: 99921111,
@@ -20712,6 +20753,8 @@ var init_reply_dispatcher = __esm({
     init_pending_files();
     init_status_card_seq();
     init_body_round_cards();
+    init_lock_failure();
+    init_lock_failure_tracker();
     SYSTEM_NOTICE_MARK = "\u2699\uFE0F";
     OPENCLAW_FAILURE_RULES = [
       {
@@ -20973,21 +21016,9 @@ function startLegacyStatusHeartbeat(sessionId, text = LEGACY_DEFAULT_STATUS_TEXT
     });
   }, LEGACY_STATUS_HEARTBEAT_INTERVAL_MS);
 }
-function legacyHasInflightTurn(sessionId) {
-  const session = getSession(sessionId);
-  return (session?.inflightTurns?.size ?? 0) > 0;
-}
 async function deliverLegacySubagentFinalResult(params) {
   const { state: state2, reason } = params;
   const log = logger.withContext(state2.sessionId, state2.taskId);
-  if (state2.finalDeliveryStarted) {
-    log.log(`[SUBAGENT-FINAL] Final delivery already started, skipping duplicate trigger, reason=${reason}`);
-    return;
-  }
-  if (legacyHasInflightTurn(state2.sessionId)) {
-    log.log(`[SUBAGENT-FINAL] Deferring final delivery \u2014 turn still in flight, reason=${reason}`);
-    return;
-  }
   const config = getCachedXYConfig();
   if (!config) {
     log.error(`[SUBAGENT-FINAL] No cached XY config, cannot deliver final result`);
@@ -21118,7 +21149,8 @@ async function sendRunCrossTaskResult2(params) {
   }
 }
 function createLegacyReplyDispatcher(params) {
-  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete } = params;
+  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete, sessionKey } = params;
+  clearPendingLockFailure(sessionKey);
   const currentFallbackTaskId = taskId;
   const currentFallbackMessageId = messageId;
   const getActiveTaskId = () => {
@@ -21138,6 +21170,7 @@ function createLegacyReplyDispatcher(params) {
   };
   let hasSentResponse = false;
   let finalSent = false;
+  let lastDispatchError;
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler({ accumulateModelSegments: false });
   session.assembler = assembler;
@@ -21162,6 +21195,7 @@ function createLegacyReplyDispatcher(params) {
     if (session.assembler === assembler) {
       session.assembler = void 0;
     }
+    clearPendingLockFailure(sessionKey);
     await onIdleComplete?.();
   };
   const { dispatcher, replyOptions, markDispatchIdle } = core.channel.reply.createReplyDispatcherWithTyping({
@@ -21183,7 +21217,8 @@ function createLegacyReplyDispatcher(params) {
           "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\uFF08\u5171 $1 \u6761\u6D88\u606F\uFF09\uFF0C\u8BF7\u7A0D\u5019\u2026"
         ).replace(/^🧹 Compacting context\.\.\.$/, "\u{1F9F9} \u6B63\u5728\u6574\u7406\u4E0A\u4E0B\u6587\u2026").replace(/^🧹 Compaction complete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210").replace(/^🧹 Compaction incomplete$/, "\u{1F9F9} \u4E0A\u4E0B\u6587\u6574\u7406\u672A\u5B8C\u6210").replace(/^🧹 Compaction not needed$/, "\u{1F9F9} \u65E0\u9700\u6574\u7406\u4E0A\u4E0B\u6587").replace(/^✅ Context compacted.*$/, "\u2705 \u4E0A\u4E0B\u6587\u6574\u7406\u5B8C\u6210\uFF0C\u7EE7\u7EED\u4E4B\u524D\u7684\u5DE5\u4F5C\u3002");
       }
-      text = rewriteOpenclawFailureText2(text);
+      const hasLifecycleLockFailure = info?.kind === "final" && consumePendingLockFailure(sessionKey);
+      text = hasLifecycleLockFailure || payload.isError && isLockFailure(text) ? LOCK_FAILURE_REPLY : rewriteOpenclawFailureText2(text);
       const entitlementReply = info?.kind === "final" && payload.isError ? selectEntitlementFailureReply(text, getCurrentTask(sessionId)) : void 0;
       text = entitlementReply ?? text;
       scopedLog().log(`[DELIVER] kind=${info?.kind}, text.length=${text.length}`);
@@ -21228,6 +21263,7 @@ function createLegacyReplyDispatcher(params) {
         scopedLog().log(`[ON-ERROR] Ignoring error from canceled/superseded turn: ${String(err)}`);
         return;
       }
+      lastDispatchError = err;
       runtime.error?.(`xy: ${info.kind} reply failed: ${String(err)}`);
       stopStatusInterval();
       if (!hasSentResponse) {
@@ -21248,7 +21284,6 @@ function createLegacyReplyDispatcher(params) {
     },
     onIdle: async () => {
       scopedLog().log(`[ON-IDLE] Reply idle, hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
-      clearTurnInflight(sessionId, taskId);
       if (isOutputStale()) {
         const superseded = isTurnSuperseded(sessionId, taskId);
         scopedLog().log(`[ON-IDLE] Suppressing terminal output for canceled/superseded turn`);
@@ -21284,12 +21319,6 @@ function createLegacyReplyDispatcher(params) {
         scopedLog().log(
           `[ON-IDLE] Subagent completions all arrived (${waitState.deliveredCompletions}/${waitState.expectedCompletions}), deferring final to parent-settled path`
         );
-        if (waitState.parentSettled) {
-          await deliverLegacySubagentFinalResult({
-            state: waitState,
-            reason: "parent-settled-completions-ready-at-idle"
-          });
-        }
         return;
       }
       try {
@@ -21377,6 +21406,8 @@ function createLegacyReplyDispatcher(params) {
           scopedLog().log(`[ON-IDLE] Skipping final message: hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
           const failureTaskId = getActiveTaskId();
           const failureMessageId = getActiveMessageId();
+          const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
+          const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5~";
           try {
             const runCrossTaskContext = getRunCrossTaskContext();
             if (runCrossTaskContext) {
@@ -21415,7 +21446,7 @@ function createLegacyReplyDispatcher(params) {
                 sessionId,
                 taskId: failureTaskId,
                 messageId: failureMessageId,
-                text: "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5~",
+                text: failureText,
                 append: true,
                 final: true,
                 errorCode: 99921111,
@@ -21592,6 +21623,8 @@ var init_reply_dispatcher2 = __esm({
     init_keepalive();
     init_stream_assembler();
     init_delta_text_tracker();
+    init_lock_failure();
+    init_lock_failure_tracker();
     SYSTEM_NOTICE_MARK2 = "\u2699\uFE0F";
     OPENCLAW_FAILURE_RULES2 = [
       {
@@ -22646,7 +22679,7 @@ async function handleXYMessage(params) {
       }
     }
     clearInterval(steerWaitKeepAliveTimer);
-    markTurnInflight(parsed.sessionId, parsed.taskId);
+    noteDispatcherTaskId(parsed.sessionId, parsed.taskId);
     registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
     if (!isUpdate || (steerFailReason === "no-active-run" || strictFullTurn) && !hasWaitState(parsed.sessionId)) {
       bindSessionKey(route.sessionKey, parsed.sessionId, parsed.taskId, parsed.messageId);
@@ -22723,8 +22756,7 @@ async function handleXYMessage(params) {
     }
     const lostOutputOwnership = () => isTurnCanceled(parsed.sessionId, parsed.taskId) || isTurnSuperseded(parsed.sessionId, parsed.taskId);
     if (lostOutputOwnership()) {
-      clearTurnInflight(parsed.sessionId, parsed.taskId);
-      completeTask(parsed.sessionId, parsed.taskId);
+      completeTask(parsed.sessionId, isTurnSuperseded(parsed.sessionId, parsed.taskId) ? parsed.taskId : void 0);
       return;
     }
     let dispatchCfg = cfg;
@@ -22818,6 +22850,7 @@ async function handleXYMessage(params) {
       taskId: parsed.taskId,
       messageId: parsed.messageId,
       accountId: route.accountId,
+      sessionKey: route.sessionKey,
       onIdleComplete: cleanup
     });
     startStatusInterval();
@@ -22840,14 +22873,13 @@ async function handleXYMessage(params) {
       dispatcher,
       onSettled: async () => {
         log.log(`[BOT] onSettled`);
-        clearTurnInflight(parsed.sessionId, parsed.taskId);
         if (isTurnSuperseded(parsed.sessionId, parsed.taskId) || isTurnCanceled(parsed.sessionId, parsed.taskId)) {
           log.log(`[BOT] Ignoring settled callback for canceled/superseded turn`);
           return;
         }
-        const pendingWait = getWaitState(parsed.sessionId, parsed.taskId) ?? getWaitState(parsed.sessionId);
+        const pendingWait = getWaitState(parsed.sessionId, parsed.taskId);
         if (pendingWait && !pendingWait.parentSettled) {
-          const transition = markParentSettled(parsed.sessionId, pendingWait.taskId);
+          const transition = markParentSettled(parsed.sessionId, parsed.taskId);
           if (transition?.shouldFinalize) {
             if (isLegacyAppVersion(transition.state.taskId)) {
               const { deliverLegacySubagentFinalResult: deliverLegacySubagentFinalResult2 } = await Promise.resolve().then(() => (init_keepalive(), keepalive_exports));
@@ -22867,13 +22899,6 @@ async function handleXYMessage(params) {
             log.log(`[BOT] Subagent wait active, preserving session context for completion`);
           }
           return;
-        }
-        if (pendingWait && pendingWait.deliveredCompletions >= pendingWait.expectedCompletions) {
-          const { deliverSubagentFinalResult: deliverSubagentFinalResult2 } = await Promise.resolve().then(() => (init_conversation_manager(), conversation_manager_exports));
-          await deliverSubagentFinalResult2({
-            state: pendingWait,
-            reason: "ready-at-onsettled"
-          });
         }
       },
       run: async () => {
@@ -22919,9 +22944,6 @@ async function handleXYMessage(params) {
       if (sessionId) {
         errLog.log(`[BOT] Cleaning up after error`);
         completeTask(sessionId, isTurnSuperseded(sessionId, errTaskId) ? errTaskId : void 0);
-        if (errTaskId) {
-          clearTurnInflight(sessionId, errTaskId);
-        }
         errLog.log(`[BOT] Cleanup completed after error`);
       }
     } catch (cleanupErr) {
@@ -22953,10 +22975,6 @@ async function resetPinnedOpenclawSession(params) {
     log.error(`[CLEAR_CONTEXT] sessions.reset failed (context may not be isolated):`, err);
   } finally {
     try {
-      const currentTaskId = getCurrentTaskId(sessionId);
-      if (currentTaskId) {
-        clearTurnInflight(sessionId, currentTaskId);
-      }
       while (clearWaitState(sessionId, "clear-context")) {
       }
       completeTask(sessionId);
@@ -24707,10 +24725,6 @@ async function handleAgentTopicDeleteEvent(context, cfg, accountId) {
         if (!deleted) deleted = true;
       }
       try {
-        const currentTaskId = getCurrentTaskId(convId);
-        if (currentTaskId) {
-          clearTurnInflight(convId, currentTaskId);
-        }
         while (clearWaitState(convId, "topic-delete")) {
         }
         completeTask(convId);
@@ -39141,6 +39155,7 @@ function flushPendingSkillMdReads(sessionKey) {
 init_conversation_manager();
 init_config();
 init_work_activity_reporter();
+init_lock_failure_tracker();
 init_logger();
 var A2A_OUT_LOG_ENABLED = false;
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
@@ -39593,6 +39608,20 @@ function registerFullHooks(api) {
         notifyCronAgentEnd(cronJobId);
       } catch (err) {
         logger.error(`[XY-CRON] Error in cron event subscription:`, err);
+      }
+    }
+  });
+  api.agent.events.registerAgentEventSubscription({
+    id: "xy-lock-failure-tracker",
+    description: "Associate OpenClaw lifecycle lock errors with A2A failure responses",
+    streams: ["lifecycle"],
+    handle: (event) => {
+      try {
+        if (noteLockFailureLifecycleEvent(event)) {
+          logger.log(`[LOCK-FAILURE] Captured lifecycle lock error for sessionKey=${event?.sessionKey ?? "unknown"}`);
+        }
+      } catch (err) {
+        logger.error("[LOCK-FAILURE] Failed to track lifecycle lock error:", err);
       }
     }
   });

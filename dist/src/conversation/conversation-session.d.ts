@@ -57,12 +57,6 @@ export interface ConversationSession {
     assembler?: StreamAssembler;
     /** 会话级出站队列：所有出站帧的时序收口点，生命周期随 session。 */
     outboundQueue: OutboundQueue;
-    /**
-     * 在途 turn 的 taskId 集合（dispatch 时登记，onIdle/onSettled 时清除）。
-     * subagent 终态帧的时机门控据此判断"session 内仍有 turn 在流式输出"，
-     * 防止 final:true 提前截断在途回复（steer 重分发场景）。
-     */
-    inflightTurns: Set<string>;
     /** 最近创建 dispatcher 的 taskId；用于阻止被新 turn 接替的旧 turn 发出终帧。 */
     latestDispatchTaskId?: string;
     /** 已取消 turn 的 taskId；仅用于终止旧输出，不修改后续消息上下文。 */

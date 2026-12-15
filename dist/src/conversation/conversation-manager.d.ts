@@ -148,13 +148,8 @@ export declare function listActiveTaskBindings(): Array<{
     currentMessageId: string;
     updatedAt: number;
 }>;
-/**
- * dispatch 时登记在途 turn（bot.ts 创建 dispatcher 后调用）。
- * 注意：steer 直接注入成功的路径不 dispatch，不得登记。
- */
-export declare function markTurnInflight(sessionId: string, taskId: string): void;
-/** turn 不再产生流式帧时清除在途标记（onIdle 入口 / onSettled 兜底）。 */
-export declare function clearTurnInflight(sessionId: string, taskId: string): void;
+/** dispatch 时记录最新创建 dispatcher 的 taskId；直接 steer 不创建 dispatcher，不会改写它。 */
+export declare function noteDispatcherTaskId(sessionId: string, taskId: string): void;
 /** 最近创建 dispatcher 的 taskId；直接 steer 不创建 dispatcher，不会改写它。 */
 export declare function getCurrentDispatchTaskId(sessionId: string): string | null;
 /** 旧 dispatcher 已被新 dispatcher 接替后，不得再发送正文或终态帧。 */
