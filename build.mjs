@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -49,3 +49,31 @@ for (const directory of ["safe_exec", "script"]) {
     cpSync(source, path.join(dist, directory), { recursive: true, force: true });
   }
 }
+
+// ── A2A-OUT 日志开关出厂检查（必须关闭，否则打包失败） ──────────────────
+// 开关唯一来源：index.ts 顶层常量 A2A_OUT_LOG_ENABLED，启动时经
+// setA2AOutLogEnabled 注入 logger（logger 模块默认值为 true，注入丢失即变开）。
+// 历史事故：打点清理的 sed 曾误删注入调用，bundle 默认开启而无人察觉
+// （见 5fbe0d2）。因此这里同时校验源码常量与 bundle 注入调用。
+// 注意：按打包文档约定，用 node 读文件字符串校验，不用 findstr/grep。
+const indexSrc = readFileSync(path.join(root, "index.ts"), "utf8");
+const indexBundle = readFileSync(path.join(dist, "index.js"), "utf8");
+
+const srcMatch = indexSrc.match(/const\s+A2A_OUT_LOG_ENABLED\s*=\s*(true|false)/);
+if (!srcMatch) {
+  console.error("[build] 校验失败：index.ts 中未找到 A2A_OUT_LOG_ENABLED 常量定义");
+  process.exit(1);
+}
+if (srcMatch[1] !== "false") {
+  console.error(`[build] 校验失败：A2A-OUT 日志开关必须为关闭状态，当前 index.ts 中 A2A_OUT_LOG_ENABLED = ${srcMatch[1]}`);
+  process.exit(1);
+}
+if (!indexBundle.includes("setA2AOutLogEnabled")) {
+  console.error("[build] 校验失败：dist/index.js 缺少 setA2AOutLogEnabled 注入调用（bundle 内 logger 默认开启，开关等于没关）");
+  process.exit(1);
+}
+if (/A2A_OUT_LOG_ENABLED\s*=\s*true/.test(indexBundle) || indexBundle.includes("setA2AOutLogEnabled(true)")) {
+  console.error("[build] 校验失败：dist/index.js 中 A2A-OUT 开关为开启状态");
+  process.exit(1);
+}
+console.log("[build] A2A-OUT 日志开关校验通过：关闭");
