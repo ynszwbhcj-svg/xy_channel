@@ -13784,7 +13784,7 @@ var XYWebSocketManager = class extends EventEmitter {
   getConnectionDiagnostics() {
     const cacheKey = `${this.config.apiKey}-${this.config.agentId}`;
     const connectionDiag = this.getConnectionDiagnostic();
-    const totalEventListeners = this.listenerCount("message") + this.listenerCount("connected") + this.listenerCount("disconnected") + this.listenerCount("error") + this.listenerCount("ready") + this.listenerCount("data-event") + this.listenerCount("ask-user-response") + this.listenerCount("gui-agent-response") + this.listenerCount("agent-as-skill-response");
+    const totalEventListeners = this.listenerCount("message") + this.listenerCount("connected") + this.listenerCount("disconnected") + this.listenerCount("error") + this.listenerCount("ready") + this.listenerCount("data-event") + this.listenerCount("gui-agent-response") + this.listenerCount("agent-as-skill-response");
     return {
       cacheKey,
       connection: connectionDiag,
@@ -13986,16 +13986,6 @@ var XYWebSocketManager = class extends EventEmitter {
     heartbeat.start();
     this.heartbeat = heartbeat;
   }
-  toAskUserResponse(item) {
-    if (item?.header?.namespace !== "AgentEvent" || item?.header?.name !== "InvokeRsp") {
-      return null;
-    }
-    const payload = item?.payload;
-    if (!payload || typeof payload.ask_user_id !== "string" || !payload.ask_user_id) {
-      return null;
-    }
-    return payload;
-  }
   toUploadExeDataEvent(item) {
     const outputs = item?.payload?.outputs ?? {};
     const payloadIntentName = typeof item?.payload?.intentName === "string" ? item.payload.intentName : "";
@@ -14144,11 +14134,8 @@ ${part.text}`
       if (Array.isArray(parsed.events)) {
         const eventSessionId = parsed.session?.sessionId || parsed.sessionId;
         for (const item of parsed.events) {
-          const askUserResponse = this.toAskUserResponse(item);
           const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(item, eventSessionId ?? "");
-          if (askUserResponse) {
-            this.emit("ask-user-response", askUserResponse);
-          } else if (crossDeviceTaskResult) {
+          if (crossDeviceTaskResult) {
             this.emit("cross-device-task-result", crossDeviceTaskResult);
           }
         }
@@ -14190,14 +14177,10 @@ ${part.text}`
             for (const item of events) {
               log.log(`[XY] Raw event: header=${JSON.stringify(item?.header)}, payloadKeys=${Object.keys(item?.payload ?? {}).join(",")}`);
               const dataEvent = this.toUploadExeDataEvent(item);
-              const askUserResponse = this.toAskUserResponse(item);
               const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(item, sessionId);
               if (dataEvent) {
                 log.log(`[XY] Emitting data-event, intentName: ${dataEvent.intentName}, status: ${dataEvent.status}, size: ${JSON.stringify(dataEvent).length} bytes`);
                 this.emit("data-event", dataEvent);
-              } else if (askUserResponse) {
-                log.log(`[XY] AgentEvent.InvokeRsp detected, emitting ask-user-response, askUserId=${askUserResponse.ask_user_id}`);
-                this.emit("ask-user-response", askUserResponse);
               } else if (crossDeviceTaskResult) {
                 this.emit("cross-device-task-result", crossDeviceTaskResult);
               } else if (item.header?.namespace === "ClawAgent" && item.header?.name === "InvokeJarvisGUIAgentResponse") {
@@ -14304,11 +14287,8 @@ ${part.text}`
           if (Array.isArray(parsedDetail.events)) {
             const eventSessionId = parsedDetail.session?.sessionId || inboundMsg.sessionId || parsedDetail.sessionId;
             for (const item of parsedDetail.events) {
-              const askUserResponse = this.toAskUserResponse(item);
               const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(item, eventSessionId ?? "");
-              if (askUserResponse) {
-                this.emit("ask-user-response", askUserResponse);
-              } else if (crossDeviceTaskResult) {
+              if (crossDeviceTaskResult) {
                 this.emit("cross-device-task-result", crossDeviceTaskResult);
               }
             }
@@ -14327,7 +14307,6 @@ ${part.text}`
               for (const item of events) {
                 log.log(`[XY] Raw event (wrapped): header=${JSON.stringify(item?.header)}, payloadKeys=${Object.keys(item?.payload ?? {}).join(",")}`);
                 const dataEvent = this.toUploadExeDataEvent(item);
-                const askUserResponse = this.toAskUserResponse(item);
                 const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(
                   item,
                   inboundMsg.sessionId || a2aRequest2.params?.sessionId
@@ -14335,9 +14314,6 @@ ${part.text}`
                 if (dataEvent) {
                   log.log(`[XY] Emitting data-event, intentName: ${dataEvent.intentName}, status: ${dataEvent.status}, size: ${JSON.stringify(dataEvent).length} bytes`);
                   this.emit("data-event", dataEvent);
-                } else if (askUserResponse) {
-                  log.log(`[XY] AgentEvent.InvokeRsp detected (wrapped), emitting ask-user-response, askUserId=${askUserResponse.ask_user_id}`);
-                  this.emit("ask-user-response", askUserResponse);
                 } else if (crossDeviceTaskResult) {
                   this.emit("cross-device-task-result", crossDeviceTaskResult);
                 } else if (item.header?.namespace === "ClawAgent" && item.header?.name === "InvokeJarvisGUIAgentResponse") {
