@@ -59,12 +59,6 @@ export function startLegacyStatusHeartbeat(sessionId: string, text: string = LEG
 /** 停止心跳（复用共享实现——它只是清 session.statusTimer，与帧内容无关）。 */
 export const stopLegacyStatusHeartbeat = stopStatusHeartbeat;
 
-/** session 内仍有 turn 在流式输出（e6a3aa1 hasInflightTurn 的等价实现）。 */
-function legacyHasInflightTurn(sessionId: string): boolean {
-  const session = getSession(sessionId);
-  return (session?.inflightTurns?.size ?? 0) > 0;
-}
-
 /**
  * 低版本链路的 subagent 最终交付（e6a3aa1 原样）：
  * completed 状态帧（"任务处理已完成~"）→ final:true 增量帧
@@ -77,18 +71,6 @@ export async function deliverLegacySubagentFinalResult(params: {
 }): Promise<void> {
   const { state, reason } = params;
   const log = logger.withContext(state.sessionId, state.taskId);
-
-  // 幂等 guard：终态交付只执行一次
-  if (state.finalDeliveryStarted) {
-    log.log(`[SUBAGENT-FINAL] Final delivery already started, skipping duplicate trigger, reason=${reason}`);
-    return;
-  }
-
-  // 时机门控：session 内仍有 turn 在流式输出时推迟交付
-  if (legacyHasInflightTurn(state.sessionId)) {
-    log.log(`[SUBAGENT-FINAL] Deferring final delivery — turn still in flight, reason=${reason}`);
-    return;
-  }
 
   const config = getCachedXYConfig() as XYChannelConfig | null;
   if (!config) {

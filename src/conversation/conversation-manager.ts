@@ -542,34 +542,12 @@ export function listActiveTaskBindings(): Array<{
   return result;
 }
 
-// ─── 在途 turn 跟踪（subagent 终态帧时机门控） ───────────────
-
-/**
- * dispatch 时登记在途 turn（bot.ts 创建 dispatcher 后调用）。
- * 注意：steer 直接注入成功的路径不 dispatch，不得登记。
- */
-export function markTurnInflight(sessionId: string, taskId: string): void {
-  const session = getOrCreateSession(sessionId);
-  if (!session.inflightTurns) {
-    session.inflightTurns = new Set();
-  }
-  session.inflightTurns.add(taskId);
-  session.latestDispatchTaskId = taskId;
-}
-
-/** turn 不再产生流式帧时清除在途标记（onIdle 入口 / onSettled 兜底）。 */
-export function clearTurnInflight(sessionId: string, taskId: string): void {
-  const session = sessions.get(sessionId);
-  session?.inflightTurns?.delete(taskId);
-}
-
-/** session 内是否仍有 turn 在流式输出（未 idle）。 */
-function hasInflightTurn(sessionId: string): boolean {
-  const session = sessions.get(sessionId);
-  return (session?.inflightTurns?.size ?? 0) > 0;
-}
-
 // ─── Turn 生命周期（取消 / 被新 dispatch 接替） ─────────────────
+
+/** dispatch 时记录最新创建 dispatcher 的 taskId；直接 steer 不创建 dispatcher，不会改写它。 */
+export function noteDispatcherTaskId(sessionId: string, taskId: string): void {
+  getOrCreateSession(sessionId).latestDispatchTaskId = taskId;
+}
 
 /** 最近创建 dispatcher 的 taskId；直接 steer 不创建 dispatcher，不会改写它。 */
 export function getCurrentDispatchTaskId(sessionId: string): string | null {
@@ -878,24 +856,6 @@ export async function deliverSubagentFinalResult(params: {
   const { state, reason } = params;
   const log = logger.withContext(state.sessionId, state.taskId);
 
-  // 🔑 幂等 guard：终态交付只执行一次。onIdle defer 分支 / onSettled 安全网 /
-  // subagent_ended hook 可能相继触发交付，重复调用为 no-op。
-  // （检查与下方 finalDeliveryStarted 置位之间无 await，不会并发穿透。）
-  if (state.finalDeliveryStarted) {
-    log.log(`[SUBAGENT-FINAL] Final delivery already started, skipping duplicate trigger, reason=${reason}`);
-    return;
-  }
-
-  // 🔑 时机门控：session 内仍有 turn 在流式输出（steer 重分发的新 turn 未
-  // idle）时推迟交付 —— 此时以最新 taskId 发 final:true 会提前截断在途
-  // 回复，且新 turn 之后还会再发一次 final（双重终态帧）。推迟期间
-  // waitState 完整保留（parentSettled、完成计数等就绪态不丢失），由在途
-  // turn 的 onIdle defer 分支或 onSettled 安全网就地交付，身份仍取任务链末尾。
-  if (hasInflightTurn(state.sessionId)) {
-    log.log(`[SUBAGENT-FINAL] Deferring final delivery — turn still in flight, reason=${reason}`);
-    return;
-  }
-
   const config = getCachedXYConfig() as XYChannelConfig | null;
   if (!config) {
     log.error(`[SUBAGENT-FINAL] No cached XY config, cannot deliver final result`);
@@ -916,12 +876,6 @@ export async function deliverSubagentFinalResult(params: {
   // 先收齐流式正文再收到 final（与 reply-dispatcher 的终态帧同一收口点）。
   // 终态帧延迟同 reply-dispatcher 的 terminalFrameDelayMs 治理：让已发出的
   // 长正文先穿过下游服务端慢速管道，保证终态帧最后到达。
-  // 解析下发帧所用的 A2A 身份：跟随任务链末尾的最新 taskId/messageId。
-  // steer 重分发场景下 state.taskId 为旧身份，取链尾可保证终态帧与
-  // 心跳/保活帧的 taskId 一致，客户端不会看到 taskId 跳跃。
-  const effectiveTaskId = getCurrentTaskId(state.sessionId) ?? state.taskId;
-  const effectiveMessageId = getCurrentMessageId(state.sessionId) ?? state.messageId;
-
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   const session = sessions.get(state.sessionId);
   // 合并终帧（lastChunk=true, final=true）：正文文本完成帧与空载终帧合并为
@@ -934,8 +888,8 @@ export async function deliverSubagentFinalResult(params: {
     sendA2AResponse({
       config,
       sessionId: state.sessionId,
-      taskId: effectiveTaskId,
-      messageId: effectiveMessageId,
+      taskId: state.taskId,
+      messageId: state.messageId,
       text: finalText,
       append: false,
       final: true,
@@ -944,13 +898,20 @@ export async function deliverSubagentFinalResult(params: {
   // 引用来源帧：工具攒批的引用在合并终帧之前下发；streamingTextId 由
   // sendReference 取 last-sent（与随后合并终帧同属一个正文段，id 一致）。
   // 与 reply-dispatcher 正常终态序列的落点一致。
-  const pendingReferences = drainPendingReferences(effectiveTaskId);
+  // drain 覆盖等待态/任务链全部 taskId：subagent 工具经 ALS 富化
+  // 解析的 taskId 与交付时链尾可能不同（steer），避免攒批的文件/引用漏发
+  // 或残留到 completeTask 才被释放。
+  const drainTaskIds = Array.from(new Set<string>([
+    state.taskId,
+    ...(session?.tasks.map((entry) => entry.taskId) ?? []),
+  ]));
+  const pendingReferences = drainTaskIds.flatMap((id) => drainPendingReferences(id));
   const sendPendingReferences = () =>
     sendReference({
       config,
       sessionId: state.sessionId,
-      taskId: effectiveTaskId,
-      messageId: effectiveMessageId,
+      taskId: state.taskId,
+      messageId: state.messageId,
       references: pendingReferences,
     });
   // 文件帧：工具攒批的文件统一在引用帧之前下发（协议时序要求），
@@ -960,8 +921,8 @@ export async function deliverSubagentFinalResult(params: {
     sendFileArtifacts({
       config,
       sessionId: state.sessionId,
-      taskId: effectiveTaskId,
-      messageId: effectiveMessageId,
+      taskId: state.taskId,
+      messageId: state.messageId,
       files: pendingFiles,
     });
   // DisplayTaskCardData final 帧收尾对话轮（起始卡在 bot.ts 下发）；
@@ -971,9 +932,9 @@ export async function deliverSubagentFinalResult(params: {
     sendDisplayTaskCardData({
       config,
       sessionId: state.sessionId,
-      taskId: effectiveTaskId,
-      messageId: effectiveMessageId,
-      index: getCurrentStatusCardSeq(effectiveTaskId),
+      taskId: state.taskId,
+      messageId: state.messageId,
+      index: getCurrentStatusCardSeq(state.taskId),
       stepName: "任务处理已完成",
       isFinal: true,
     });
@@ -983,24 +944,24 @@ export async function deliverSubagentFinalResult(params: {
     maybeEnqueueBodyRoundStartCards({
       config,
       sessionId: state.sessionId,
-      taskId: effectiveTaskId,
-      messageId: effectiveMessageId,
+      taskId: state.taskId,
+      messageId: state.messageId,
     });
     // 正文轮次收尾卡：最后一轮正文没有「下一轮正文」触发 close，由终态
     // 序列补发（index 复用其 open 卡槽位，isFinal=true，不带 thinkIndex
     // —— 最后一轮正文保持展开）。排在文件/引用帧之前。
     {
-      const openRoundCardIndex = takeOpenBodyRoundCardIndex(effectiveTaskId);
+      const openRoundCardIndex = takeOpenBodyRoundCardIndex(state.taskId);
       if (openRoundCardIndex !== undefined) {
         session.outboundQueue.enqueue({
-          taskId: effectiveTaskId,
+          taskId: state.taskId,
           label: "subagent-body-round-close",
           send: () =>
             sendExecuteStatusCard({
               config,
               sessionId: state.sessionId,
-              taskId: effectiveTaskId,
-              messageId: effectiveMessageId,
+              taskId: state.taskId,
+              messageId: state.messageId,
               text: "生成回复已完成",
               isFinal: true,
               taskUniqIndexId: openRoundCardIndex,
@@ -1012,25 +973,25 @@ export async function deliverSubagentFinalResult(params: {
     }
     if (pendingFiles.length > 0) {
       session.outboundQueue.enqueue({
-        taskId: effectiveTaskId,
+        taskId: state.taskId,
         label: "subagent-files",
         send: sendPendingFiles,
       });
     }
     if (pendingReferences.length > 0) {
       session.outboundQueue.enqueue({
-        taskId: effectiveTaskId,
+        taskId: state.taskId,
         label: "subagent-references",
         send: sendPendingReferences,
       });
     }
     session.outboundQueue.enqueue({
-      taskId: effectiveTaskId,
+      taskId: state.taskId,
       label: "subagent-task-card-final",
       send: sendTaskCardFinal,
     });
     session.outboundQueue.enqueue({
-      taskId: effectiveTaskId,
+      taskId: state.taskId,
       label: "subagent-final",
       delayMs: terminalFrameDelayMs,
       send: sendMergedFinal,
@@ -1048,8 +1009,7 @@ export async function deliverSubagentFinalResult(params: {
   }
 
   clearWaitState(state.sessionId, reason ?? "all-subagent-results-delivered", state.taskId);
-  // 清理整个任务链（无 expectedTaskId），避免 steer 引入的额外 taskId 残留。
-  completeTask(state.sessionId);
+  completeTask(state.sessionId, state.taskId);
   setSessionState(state.sessionId, "completed");
-  log.log(`[SUBAGENT-FINAL] Subagent final delivered, reason=${reason}, effectiveTaskId=${effectiveTaskId}`);
+  log.log(`[SUBAGENT-FINAL] Subagent final delivered to original A2A task, reason=${reason}`);
 }
