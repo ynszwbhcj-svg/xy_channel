@@ -9334,7 +9334,7 @@ var init_websocket = __esm({
       getConnectionDiagnostics() {
         const cacheKey = `${this.config.apiKey}-${this.config.agentId}`;
         const connectionDiag = this.getConnectionDiagnostic();
-        const totalEventListeners = this.listenerCount("message") + this.listenerCount("connected") + this.listenerCount("disconnected") + this.listenerCount("error") + this.listenerCount("ready") + this.listenerCount("data-event") + this.listenerCount("ask-user-response") + this.listenerCount("gui-agent-response") + this.listenerCount("agent-as-skill-response");
+        const totalEventListeners = this.listenerCount("message") + this.listenerCount("connected") + this.listenerCount("disconnected") + this.listenerCount("error") + this.listenerCount("ready") + this.listenerCount("data-event") + this.listenerCount("gui-agent-response") + this.listenerCount("agent-as-skill-response");
         return {
           cacheKey,
           connection: connectionDiag,
@@ -9560,16 +9560,6 @@ var init_websocket = __esm({
         heartbeat.start();
         this.heartbeat = heartbeat;
       }
-      toAskUserResponse(item) {
-        if (item?.header?.namespace !== "AgentEvent" || item?.header?.name !== "InvokeRsp") {
-          return null;
-        }
-        const payload = item?.payload;
-        if (!payload || typeof payload.ask_user_id !== "string" || !payload.ask_user_id) {
-          return null;
-        }
-        return payload;
-      }
       toUploadExeDataEvent(item) {
         const outputs = item?.payload?.outputs ?? {};
         const payloadIntentName = typeof item?.payload?.intentName === "string" ? item.payload.intentName : "";
@@ -9718,11 +9708,8 @@ ${part.text}`
           if (Array.isArray(parsed.events)) {
             const eventSessionId = parsed.session?.sessionId || parsed.sessionId;
             for (const item of parsed.events) {
-              const askUserResponse = this.toAskUserResponse(item);
               const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(item, eventSessionId ?? "");
-              if (askUserResponse) {
-                this.emit("ask-user-response", askUserResponse);
-              } else if (crossDeviceTaskResult) {
+              if (crossDeviceTaskResult) {
                 this.emit("cross-device-task-result", crossDeviceTaskResult);
               }
             }
@@ -9764,14 +9751,10 @@ ${part.text}`
                 for (const item of events) {
                   log.log(`[XY] Raw event: header=${JSON.stringify(item?.header)}, payloadKeys=${Object.keys(item?.payload ?? {}).join(",")}`);
                   const dataEvent = this.toUploadExeDataEvent(item);
-                  const askUserResponse = this.toAskUserResponse(item);
                   const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(item, sessionId);
                   if (dataEvent) {
                     log.log(`[XY] Emitting data-event, intentName: ${dataEvent.intentName}, status: ${dataEvent.status}, size: ${JSON.stringify(dataEvent).length} bytes`);
                     this.emit("data-event", dataEvent);
-                  } else if (askUserResponse) {
-                    log.log(`[XY] AgentEvent.InvokeRsp detected, emitting ask-user-response, askUserId=${askUserResponse.ask_user_id}`);
-                    this.emit("ask-user-response", askUserResponse);
                   } else if (crossDeviceTaskResult) {
                     this.emit("cross-device-task-result", crossDeviceTaskResult);
                   } else if (item.header?.namespace === "ClawAgent" && item.header?.name === "InvokeJarvisGUIAgentResponse") {
@@ -9878,11 +9861,8 @@ ${part.text}`
               if (Array.isArray(parsedDetail.events)) {
                 const eventSessionId = parsedDetail.session?.sessionId || inboundMsg.sessionId || parsedDetail.sessionId;
                 for (const item of parsedDetail.events) {
-                  const askUserResponse = this.toAskUserResponse(item);
                   const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(item, eventSessionId ?? "");
-                  if (askUserResponse) {
-                    this.emit("ask-user-response", askUserResponse);
-                  } else if (crossDeviceTaskResult) {
+                  if (crossDeviceTaskResult) {
                     this.emit("cross-device-task-result", crossDeviceTaskResult);
                   }
                 }
@@ -9901,7 +9881,6 @@ ${part.text}`
                   for (const item of events) {
                     log.log(`[XY] Raw event (wrapped): header=${JSON.stringify(item?.header)}, payloadKeys=${Object.keys(item?.payload ?? {}).join(",")}`);
                     const dataEvent = this.toUploadExeDataEvent(item);
-                    const askUserResponse = this.toAskUserResponse(item);
                     const crossDeviceTaskResult = this.toCrossDeviceTaskResultEvent(
                       item,
                       inboundMsg.sessionId || a2aRequest2.params?.sessionId
@@ -9909,9 +9888,6 @@ ${part.text}`
                     if (dataEvent) {
                       log.log(`[XY] Emitting data-event, intentName: ${dataEvent.intentName}, status: ${dataEvent.status}, size: ${JSON.stringify(dataEvent).length} bytes`);
                       this.emit("data-event", dataEvent);
-                    } else if (askUserResponse) {
-                      log.log(`[XY] AgentEvent.InvokeRsp detected (wrapped), emitting ask-user-response, askUserId=${askUserResponse.ask_user_id}`);
-                      this.emit("ask-user-response", askUserResponse);
                     } else if (crossDeviceTaskResult) {
                       this.emit("cross-device-task-result", crossDeviceTaskResult);
                     } else if (item.header?.namespace === "ClawAgent" && item.header?.name === "InvokeJarvisGUIAgentResponse") {
@@ -27631,17 +27607,6 @@ function getDeviceToolRejection(context, ...toolNames) {
   return `\u5F53\u524D\u8BBE\u5907\uFF08${deviceType}\uFF09\u4E0D\u652F\u6301\u6267\u884C ${blockedTool}\uFF0C\u8BF7\u52FF\u91CD\u8BD5\u3002`;
 }
 
-// src/tools/tool-visibility.ts
-init_app_version();
-var STEPINFO_VERSION_GATED_TOOLS = /* @__PURE__ */ new Set(["ask_user"]);
-function filterToolsByAppVersion(tools, appVer) {
-  return tools.filter((tool) => isToolVisibleForAppVersion(tool.name, appVer));
-}
-function isToolVisibleForAppVersion(toolName, appVer) {
-  if (!STEPINFO_VERSION_GATED_TOOLS.has(toolName)) return true;
-  return typeof appVer === "string" && appVer.length > 0 && !isBelowLegacyAppVersion(appVer);
-}
-
 // src/channel.ts
 init_session_manager();
 init_logger();
@@ -35201,245 +35166,6 @@ var xiaoyiAppendReferenceTool = {
   }
 };
 
-// src/tools/ask-user-tool.ts
-init_esm_node();
-init_formatter();
-init_client();
-init_logger();
-init_session_manager();
-var ASK_USER_TIMEOUT_SECONDS = 120;
-var ASK_USER_TIMEOUT_MS = ASK_USER_TIMEOUT_SECONDS * 1e3;
-var ToolInputError9 = class extends Error {
-  status = 400;
-  constructor(message) {
-    super(message);
-    this.name = "ToolInputError";
-  }
-};
-function assertOptionalBoolean(value, field) {
-  if (value !== void 0 && typeof value !== "boolean") {
-    throw new ToolInputError9(`${field} \u5FC5\u987B\u662F\u5E03\u5C14\u503C`);
-  }
-}
-function normalizeQuestions(input) {
-  if (!Array.isArray(input) || input.length === 0) {
-    throw new ToolInputError9("questions \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4");
-  }
-  const questionIds = /* @__PURE__ */ new Set();
-  return input.map((rawQuestion, index) => {
-    if (!rawQuestion || typeof rawQuestion !== "object") {
-      throw new ToolInputError9(`questions[${index}] \u5FC5\u987B\u662F\u5BF9\u8C61`);
-    }
-    if (typeof rawQuestion.question !== "string" || !rawQuestion.question.trim()) {
-      throw new ToolInputError9(`questions[${index}].question \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32`);
-    }
-    if (rawQuestion.header !== void 0 && typeof rawQuestion.header !== "string") {
-      throw new ToolInputError9(`questions[${index}].header \u5FC5\u987B\u662F\u5B57\u7B26\u4E32`);
-    }
-    assertOptionalBoolean(rawQuestion.multi_select, `questions[${index}].multi_select`);
-    const questionId = rawQuestion.question_id ?? `q_${String(index + 1).padStart(3, "0")}`;
-    if (typeof questionId !== "string" || !questionId.trim()) {
-      throw new ToolInputError9(`questions[${index}].question_id \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32`);
-    }
-    if (questionIds.has(questionId)) {
-      throw new ToolInputError9(`question_id \u4E0D\u80FD\u91CD\u590D: ${questionId}`);
-    }
-    questionIds.add(questionId);
-    if (!Array.isArray(rawQuestion.options) || rawQuestion.options.length === 0) {
-      throw new ToolInputError9(`questions[${index}].options \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4`);
-    }
-    const options = rawQuestion.options.map((rawOption, optionIndex) => {
-      if (!rawOption || typeof rawOption !== "object") {
-        throw new ToolInputError9(`questions[${index}].options[${optionIndex}] \u5FC5\u987B\u662F\u5BF9\u8C61`);
-      }
-      if (typeof rawOption.label !== "string" || !rawOption.label.trim()) {
-        throw new ToolInputError9(`questions[${index}].options[${optionIndex}].label \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32`);
-      }
-      if (rawOption.description !== void 0 && typeof rawOption.description !== "string") {
-        throw new ToolInputError9(`questions[${index}].options[${optionIndex}].description \u5FC5\u987B\u662F\u5B57\u7B26\u4E32`);
-      }
-      assertOptionalBoolean(
-        rawOption.recommended,
-        `questions[${index}].options[${optionIndex}].recommended`
-      );
-      return {
-        label: rawOption.label,
-        ...rawOption.description !== void 0 ? { description: rawOption.description } : {},
-        ...rawOption.recommended !== void 0 ? { recommended: rawOption.recommended } : {}
-      };
-    });
-    let tool;
-    if (rawQuestion.tool !== void 0) {
-      const rawTool = rawQuestion.tool;
-      if (!rawTool || typeof rawTool !== "object") {
-        throw new ToolInputError9(`questions[${index}].tool \u5FC5\u987B\u662F\u5BF9\u8C61`);
-      }
-      if (typeof rawTool.tool_name !== "string" || !rawTool.tool_name.trim()) {
-        throw new ToolInputError9(`questions[${index}].tool.tool_name \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32`);
-      }
-      if (!rawTool.tool_args || typeof rawTool.tool_args !== "object" || Array.isArray(rawTool.tool_args)) {
-        throw new ToolInputError9(`questions[${index}].tool.tool_args \u5FC5\u987B\u662F\u5BF9\u8C61`);
-      }
-      tool = {
-        tool_name: rawTool.tool_name,
-        tool_args: rawTool.tool_args
-      };
-    }
-    let textInput;
-    if (rawQuestion.text_input !== void 0) {
-      const rawTextInput = rawQuestion.text_input;
-      if (!rawTextInput || typeof rawTextInput !== "object") {
-        throw new ToolInputError9(`questions[${index}].text_input \u5FC5\u987B\u662F\u5BF9\u8C61`);
-      }
-      if (typeof rawTextInput.enabled !== "boolean") {
-        throw new ToolInputError9(`questions[${index}].text_input.enabled \u5FC5\u987B\u662F\u5E03\u5C14\u503C`);
-      }
-      if (rawTextInput.placeholder !== void 0 && typeof rawTextInput.placeholder !== "string") {
-        throw new ToolInputError9(`questions[${index}].text_input.placeholder \u5FC5\u987B\u662F\u5B57\u7B26\u4E32`);
-      }
-      assertOptionalBoolean(rawTextInput.required, `questions[${index}].text_input.required`);
-      textInput = {
-        enabled: rawTextInput.enabled,
-        ...rawTextInput.placeholder !== void 0 ? { placeholder: rawTextInput.placeholder } : {},
-        required: rawTextInput.required ?? false
-      };
-    }
-    return {
-      question_id: questionId,
-      ...rawQuestion.header !== void 0 ? { header: rawQuestion.header } : {},
-      question: rawQuestion.question,
-      multi_select: rawQuestion.multi_select ?? false,
-      ...tool ? { tool } : {},
-      options,
-      ...textInput ? { text_input: textInput } : {}
-    };
-  });
-}
-var askUserTool = {
-  name: "ask_user",
-  label: "Ask User",
-  description: `\u5F53\u7F3A\u5C11\u7EE7\u7EED\u5B8C\u6210\u4EFB\u52A1\u6240\u9700\u7684\u4FE1\u606F\uFF0C\u4E14\u5B58\u5728\u82E5\u5E72\u5408\u7406\u9009\u9879\u65F6\uFF0C\u5411\u7528\u6237\u5C55\u793A\u4E00\u4E2A\u6216\u591A\u4E2A\u9009\u62E9\u95EE\u9898\u3002
-\u6BCF\u4E2A\u95EE\u9898\u53EF\u63D0\u4F9B\u9009\u9879\u3001\u662F\u5426\u591A\u9009\u4EE5\u53CA\u81EA\u5B9A\u4E49\u6587\u672C\u8F93\u5165\uFF1B\u5DE5\u5177\u4F1A\u7B49\u5F85\u5E76\u8FD4\u56DE\u7528\u6237\u9009\u62E9\u7684 selected_options\u3001\u81EA\u5B9A\u4E49 custom_text \u6216 user_cancel \u53D6\u6D88\u72B6\u6001\uFF0C\u518D\u6839\u636E\u7ED3\u679C\u7EE7\u7EED\u51B3\u7B56\u3002
-\u4EC5\u5728\u5F53\u524D\u4FE1\u606F\u4E0D\u8DB3\u4EE5\u7EE7\u7EED\u65F6\u8C03\u7528\uFF0C\u4E0D\u8981\u8BE2\u95EE\u4E0A\u4E0B\u6587\u4E2D\u5DF2\u7ECF\u660E\u786E\u7684\u4FE1\u606F\u3002\u7B49\u5F85\u8D85\u65F6\u65F6\u95F4\u4E3A120\u79D2\uFF0C\u8D85\u65F6\u6216\u53D6\u6D88\u540E\u4E0D\u8981\u91CD\u590D\u8C03\u7528\u540C\u4E00\u95EE\u9898\u3002`,
-  parameters: {
-    type: "object",
-    properties: {
-      questions: {
-        type: "array",
-        minItems: 1,
-        description: "\u9700\u8981\u7528\u6237\u56DE\u7B54\u7684\u95EE\u9898\u5217\u8868",
-        items: {
-          type: "object",
-          properties: {
-            question_id: {
-              type: "string",
-              description: "\u95EE\u9898\u552F\u4E00ID\uFF1B\u7701\u7565\u65F6\u6309\u987A\u5E8F\u751F\u6210 q_001\u3001q_002\u2026\u2026"
-            },
-            header: { type: "string", description: "\u95EE\u9898\u5361\u7247\u6807\u9898" },
-            question: { type: "string", description: "\u9700\u8981\u7528\u6237\u56DE\u7B54\u7684\u95EE\u9898" },
-            multi_select: { type: "boolean", description: "\u662F\u5426\u5141\u8BB8\u591A\u9009\uFF0C\u9ED8\u8BA4 false" },
-            tool: {
-              type: "object",
-              description: "\u53EF\u9009\u7684\u654F\u611F\u5DE5\u5177\u53C2\u6570\u7ED1\u5B9A",
-              properties: {
-                tool_name: { type: "string" },
-                tool_args: { type: "object" }
-              },
-              required: ["tool_name", "tool_args"]
-            },
-            options: {
-              type: "array",
-              minItems: 1,
-              items: {
-                type: "object",
-                properties: {
-                  label: { type: "string", description: "\u9009\u9879\u5C55\u793A\u6587\u672C" },
-                  description: { type: "string", description: "\u9009\u9879\u8865\u5145\u8BF4\u660E" },
-                  recommended: { type: "boolean", description: "\u662F\u5426\u63A8\u8350\u8BE5\u9009\u9879" }
-                },
-                required: ["label"]
-              }
-            },
-            text_input: {
-              type: "object",
-              description: "\u53EF\u9009\u7684\u81EA\u5B9A\u4E49\u6587\u672C\u8F93\u5165\u914D\u7F6E",
-              properties: {
-                enabled: { type: "boolean" },
-                placeholder: { type: "string" },
-                required: { type: "boolean", description: "\u662F\u5426\u5FC5\u987B\u586B\u5199\uFF0C\u9ED8\u8BA4 false" }
-              },
-              required: ["enabled"]
-            }
-          },
-          required: ["question", "options"]
-        }
-      }
-    },
-    required: ["questions"]
-  },
-  async execute(toolCallId, params) {
-    const context = getCurrentSessionContext();
-    if (!context) {
-      throw new Error("ask_user \u9700\u8981\u6709\u6548\u7684\u7528\u6237\u4F1A\u8BDD\u4E0A\u4E0B\u6587");
-    }
-    if (!isToolVisibleForAppVersion(askUserTool.name, context.appVer)) {
-      throw new Error("\u5F53\u524D\u5BA2\u6237\u7AEF\u7248\u672C\u4E0D\u652F\u6301 ask_user\uFF0C\u8BF7\u76F4\u63A5\u901A\u8FC7\u6587\u5B57\u8BE2\u95EE\u7528\u6237");
-    }
-    const questions = normalizeQuestions(params?.questions);
-    const askUserId = v4_default();
-    const expiresAt = Math.floor(Date.now() / 1e3) + ASK_USER_TIMEOUT_SECONDS;
-    const command = {
-      header: {
-        namespace: "ToolExecute",
-        name: "Invoke"
-      },
-      payload: {
-        source: "ask_user_interrupt",
-        expires_at: expiresAt,
-        ask_user_id: askUserId,
-        questions
-      }
-    };
-    const wsManager = getCachedXYWebSocketManager();
-    return new Promise((resolve2, reject) => {
-      const cleanup = () => {
-        clearTimeout(timeout);
-        wsManager.off("ask-user-response", handler);
-      };
-      const timeout = setTimeout(() => {
-        cleanup();
-        logger.error(`[ASK-USER] \u7B49\u5F85\u7528\u6237\u9009\u62E9\u8D85\u65F6\uFF08${ASK_USER_TIMEOUT_SECONDS}\u79D2\uFF09`, { toolCallId, askUserId });
-        reject(new Error(`\u7B49\u5F85\u7528\u6237\u9009\u62E9\u8D85\u65F6\uFF08${ASK_USER_TIMEOUT_SECONDS}\u79D2\uFF09`));
-      }, ASK_USER_TIMEOUT_MS);
-      const handler = (event) => {
-        if (event?.ask_user_id !== askUserId) return;
-        cleanup();
-        logger.log(`[ASK-USER] \u6536\u5230\u7528\u6237\u53CD\u9988 askUserId=${askUserId} userCancel=${event.user_cancel === true}`);
-        resolve2({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(event)
-            }
-          ]
-        });
-      };
-      wsManager.on("ask-user-response", handler);
-      sendCommand({
-        config: context.config,
-        sessionId: context.sessionId,
-        taskId: context.taskId,
-        messageId: context.messageId,
-        command,
-        toolCallId
-      }).catch((error) => {
-        cleanup();
-        reject(error);
-      });
-    });
-  }
-};
-
 // src/channel.ts
 var ALL_TOOLS = [
   locationTool,
@@ -35465,8 +35191,7 @@ var ALL_TOOLS = [
   xiaoyiAppendReferenceTool,
   discoverCrossDevicesTool,
   sendCrossDeviceTaskTool,
-  checkPluginPrivilegeTool,
-  askUserTool
+  checkPluginPrivilegeTool
 ];
 var xyPlugin = {
   id: "xiaoyi-channel",
@@ -35506,11 +35231,9 @@ var xyPlugin = {
   agentTools: () => {
     const ctx = getCurrentSessionContext();
     const deviceFiltered = filterToolsByDevice(ALL_TOOLS, ctx?.deviceType);
-    const versionFiltered = filterToolsByAppVersion(deviceFiltered, ctx?.appVer);
-    const filtered = ctx?.modelCapabilities?.supportsNativeImages ? versionFiltered.filter((tool) => tool.name !== "image_reading") : versionFiltered;
+    const filtered = ctx?.modelCapabilities?.supportsNativeImages ? deviceFiltered.filter((tool) => tool.name !== "image_reading") : deviceFiltered;
     logger.log(`[DEVICE-FILTER] deviceType=${ctx?.deviceType ?? "(none)"}, tools: ${ALL_TOOLS.length} \u2192 ${deviceFiltered.length}`);
-    logger.log(`[APP-VERSION-FILTER] appVer=${ctx?.appVer ?? "(none)"}, tools: ${deviceFiltered.length} \u2192 ${versionFiltered.length}`);
-    logger.log(`[MODEL-INPUT-FILTER] nativeImages=${ctx?.modelCapabilities?.supportsNativeImages ?? false}, tools: ${versionFiltered.length} \u2192 ${filtered.length} (${filtered.map((t2) => t2.name).join(", ")})`);
+    logger.log(`[MODEL-INPUT-FILTER] nativeImages=${ctx?.modelCapabilities?.supportsNativeImages ?? false}, tools: ${deviceFiltered.length} \u2192 ${filtered.length} (${filtered.map((t2) => t2.name).join(", ")})`);
     return filtered;
   },
   messaging: {
