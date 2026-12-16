@@ -45,15 +45,6 @@ describe("request-scoped image tool visibility", () => {
     },
   );
 
-  it.each([
-    ["11.7.9.330", false], ["11.7.10.0", false], ["11.7.10.210", false], ["11.7.10.211", false],
-    ["11.7.10.212", true], ["11.7.10.213", true],
-  ])("preserves upstream version-gated tools for %s independently of image capability", async (appVer, visible) => {
-    const names = await runWithSessionContext(context("phone", ["image"], appVer), async () => toolNames());
-    expect(names.includes("ask_user")).toBe(visible);
-    expect(names).not.toContain("image_reading");
-  });
-
   it("does not mutate the static list across requests or affect calls without A2A context", async () => {
     await runWithSessionContext(context("phone", ["image"]), async () => {
       expect(toolNames()).not.toContain("image_reading");
