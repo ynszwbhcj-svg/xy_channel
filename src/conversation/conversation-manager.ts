@@ -915,8 +915,9 @@ export async function deliverSubagentFinalResult(params: {
       references: pendingReferences,
     });
   // 文件帧：工具攒批的文件统一在引用帧之前下发（协议时序要求），
-  // 与 reply-dispatcher 终态序列的落点一致。
-  const pendingFiles = drainPendingFiles(effectiveTaskId);
+  // 与 reply-dispatcher 终态序列的落点一致。drain 键同上覆盖全链 taskId
+  // （含 sendMedia 在 subagent 等待期间的延迟攒批，保证图片也在 final 之前）。
+  const pendingFiles = drainTaskIds.flatMap((id) => drainPendingFiles(id));
   const sendPendingFiles = () =>
     sendFileArtifacts({
       config,

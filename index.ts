@@ -25,6 +25,7 @@ import {
   markSubagentSpawned,
   markSubagentEnded,
   deliverSubagentFinalResult,
+  resolveBySessionKey,
 } from "./src/conversation/conversation-manager.js";
 import { noteLockFailureLifecycleEvent } from "./src/conversation/lock-failure-tracker.js";
 import { isLockFailure } from "./src/utils/lock-failure.js";
