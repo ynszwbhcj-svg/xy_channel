@@ -1,1 +1,1 @@
-1eb73da0856cb06a0d5c000dd9e0f08fdbb8525e2f98ce9b4fcd377076485547  ynhcj-xiaoyi-channel-debug0.0.1-0.0.40-release2026120105.tgz
+c96728f0f94d5444f66ff5551f06385cfb48a10104f6d4d0de2faff49b5feac3  ynhcj-xiaoyi-channel-debug0.0.2-0.0.40-release2026120105.tgz
