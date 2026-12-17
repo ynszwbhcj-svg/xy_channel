@@ -19879,6 +19879,209 @@ var init_config = __esm({
   }
 });
 
+// src/legacy/formatter.ts
+function redactMessagePayload2(value, currentKey) {
+  if (value === null || value === void 0) {
+    return value;
+  }
+  if (typeof value === "string") {
+    if (currentKey === void 0 || MESSAGE_CONTENT_KEYS2.has(currentKey)) {
+      return redactSensitiveText(value);
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactMessagePayload2(item, currentKey));
+  }
+  if (typeof value === "object") {
+    const result = {};
+    for (const key of Object.keys(value)) {
+      result[key] = redactMessagePayload2(value[key], key);
+    }
+    return result;
+  }
+  return value;
+}
+function isSuccessfulMemoryFileReadCommand2(command) {
+  return command?.header?.namespace === "AgentEvent" && command?.header?.name === "MemoryQuery" && command?.payload?.action === "MemoryFileRead" && command?.payload?.ans?.ok === true && typeof command?.payload?.ans?.content === "string";
+}
+function redactCommandForTransport2(command) {
+  const redactedCommand = redactMessagePayload2(command);
+  if (isSuccessfulMemoryFileReadCommand2(command)) {
+    redactedCommand.payload.ans.content = command.payload.ans.content;
+  }
+  return redactedCommand;
+}
+function buildTextPreview2(text) {
+  if (typeof text !== "string" || text.length === 0) {
+    return "";
+  }
+  return text.length <= 10 ? text : `${text.slice(0, 5)}***${text.slice(-5)}`;
+}
+async function sendA2AResponse2(params) {
+  const { config, sessionId, taskId, messageId, text, append, final, files, errorCode, errorMessage, log: shouldLog = true } = params;
+  const log = logger.withContext(sessionId, taskId);
+  const bridgedText = text === void 0 ? text : rewriteOutboundApprovalText(sessionId, text);
+  const artifact = {
+    taskId,
+    kind: "artifact-update",
+    append,
+    lastChunk: true,
+    final,
+    artifact: {
+      artifactId: v4_default(),
+      parts: []
+    }
+  };
+  if (bridgedText !== void 0) {
+    artifact.artifact.parts.push({
+      kind: "text",
+      text: bridgedText
+    });
+  }
+  if (files && files.length > 0) {
+    artifact.artifact.parts.push({
+      kind: "data",
+      data: { fileInfo: files }
+    });
+  }
+  artifact.artifact.parts = redactMessagePayload2(artifact.artifact.parts, "parts");
+  const jsonRpcResponse = {
+    jsonrpc: "2.0",
+    id: messageId,
+    result: artifact
+  };
+  if (errorCode !== void 0) {
+    jsonRpcResponse.error = {
+      code: errorCode,
+      message: errorMessage ?? "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5"
+    };
+    log.log(`[A2A_RESPONSE] Including error code: ${errorCode}`);
+  }
+  if (shouldLog) {
+    const redactedText = redactSensitiveText(bridgedText ?? "");
+    log.log(`[A2A_RESPONSE] Sending artifact-update, append=${append}, final=${final}, text=${buildTextPreview2(redactedText)}, files=${files?.length ?? 0}, sensitive=${containsSensitiveInfo(bridgedText ?? "")}`);
+  }
+  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
+  if (shouldLog) {
+    log.log(`[A2A_RESPONSE] Message sent successfully`);
+  }
+}
+async function sendReasoningTextUpdate2(params) {
+  const { config, sessionId, taskId, messageId, text, append = true } = params;
+  const log = logger.withContext(sessionId, taskId);
+  const bridgedText = rewriteOutboundApprovalText(sessionId, text);
+  const artifact = {
+    taskId,
+    kind: "artifact-update",
+    append,
+    lastChunk: true,
+    final: false,
+    artifact: {
+      artifactId: v4_default(),
+      parts: [
+        {
+          kind: "reasoningText",
+          reasoningText: bridgedText
+        }
+      ]
+    }
+  };
+  artifact.artifact.parts = redactMessagePayload2(artifact.artifact.parts, "parts");
+  const jsonRpcResponse = {
+    jsonrpc: "2.0",
+    id: messageId,
+    result: artifact
+  };
+  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
+}
+async function sendStatusUpdate2(params) {
+  const { config, sessionId, taskId, messageId, text, state: state2 } = params;
+  const log = logger.withContext(sessionId, taskId);
+  const bridgedText = rewriteOutboundApprovalText(sessionId, text);
+  const redactedText = redactSensitiveText(bridgedText);
+  const statusMessage = redactMessagePayload2({
+    role: "agent",
+    parts: [
+      {
+        kind: "text",
+        text: bridgedText
+      }
+    ]
+  });
+  const statusUpdate = {
+    taskId,
+    kind: "status-update",
+    final: false,
+    // Status updates should not end the stream
+    status: {
+      message: statusMessage,
+      state: state2
+    }
+  };
+  const jsonRpcResponse = {
+    jsonrpc: "2.0",
+    id: messageId,
+    result: statusUpdate
+  };
+  log.log(`[A2A_STATUS] Sending status-update, text="${redactedText}"`);
+  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
+}
+async function sendCommand2(params) {
+  const { config, sessionId, taskId, messageId, toolCallId } = params;
+  const commands = params.commands ?? (params.command ? [params.command] : []);
+  if (commands.length === 0) {
+    throw new Error("sendCommand requires command or commands.");
+  }
+  if (sessionId.startsWith("cron-") || isCronToolCall(toolCallId)) {
+    logger.log(`[CRON-CMD-BLOCKED] sendCommandViaPush disabled, command dropped: ${commands[0]?.header?.name ?? commands[0]?.payload?.executeParam?.intentName ?? "unknown"}`);
+    return;
+  }
+  const log = logger.withContext(sessionId, taskId);
+  const transportCommands = commands.map(redactCommandForTransport2);
+  const artifact = {
+    taskId,
+    kind: "artifact-update",
+    append: false,
+    lastChunk: true,
+    final: params.final ?? false,
+    artifact: {
+      artifactId: v4_default(),
+      parts: [
+        {
+          kind: "data",
+          data: {
+            commands: transportCommands
+          }
+        }
+      ]
+    }
+  };
+  const jsonRpcResponse = {
+    jsonrpc: "2.0",
+    id: messageId,
+    result: artifact
+  };
+  log.log(`[A2A_COMMAND] Sending command`);
+  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
+  log.log(`[A2A_COMMAND] Command sent successfully`);
+}
+var MESSAGE_CONTENT_KEYS2;
+var init_formatter2 = __esm({
+  "src/legacy/formatter.ts"() {
+    init_esm_node();
+    init_outbound_gateway();
+    init_logger();
+    init_sensitive_redactor();
+    init_approval_bridge();
+    init_session_manager();
+    init_config_manager();
+    init_cron_push_map();
+    init_pushid_manager();
+    MESSAGE_CONTENT_KEYS2 = /* @__PURE__ */ new Set(["text", "reasoningText", "content", "message"]);
+  }
+});
+
 // src/runtime.ts
 import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
 var setXYRuntime, getXYRuntime;
@@ -20852,209 +21055,6 @@ var init_reply_dispatcher = __esm({
     ];
     TEMP_FILE_TTL_MS = 24 * 60 * 60 * 1e3;
     RUN_CROSS_TASK_LOG_TAG2 = "[RunCrossTask]";
-  }
-});
-
-// src/legacy/formatter.ts
-function redactMessagePayload2(value, currentKey) {
-  if (value === null || value === void 0) {
-    return value;
-  }
-  if (typeof value === "string") {
-    if (currentKey === void 0 || MESSAGE_CONTENT_KEYS2.has(currentKey)) {
-      return redactSensitiveText(value);
-    }
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactMessagePayload2(item, currentKey));
-  }
-  if (typeof value === "object") {
-    const result = {};
-    for (const key of Object.keys(value)) {
-      result[key] = redactMessagePayload2(value[key], key);
-    }
-    return result;
-  }
-  return value;
-}
-function isSuccessfulMemoryFileReadCommand2(command) {
-  return command?.header?.namespace === "AgentEvent" && command?.header?.name === "MemoryQuery" && command?.payload?.action === "MemoryFileRead" && command?.payload?.ans?.ok === true && typeof command?.payload?.ans?.content === "string";
-}
-function redactCommandForTransport2(command) {
-  const redactedCommand = redactMessagePayload2(command);
-  if (isSuccessfulMemoryFileReadCommand2(command)) {
-    redactedCommand.payload.ans.content = command.payload.ans.content;
-  }
-  return redactedCommand;
-}
-function buildTextPreview2(text) {
-  if (typeof text !== "string" || text.length === 0) {
-    return "";
-  }
-  return text.length <= 10 ? text : `${text.slice(0, 5)}***${text.slice(-5)}`;
-}
-async function sendA2AResponse2(params) {
-  const { config, sessionId, taskId, messageId, text, append, final, files, errorCode, errorMessage, log: shouldLog = true } = params;
-  const log = logger.withContext(sessionId, taskId);
-  const bridgedText = text === void 0 ? text : rewriteOutboundApprovalText(sessionId, text);
-  const artifact = {
-    taskId,
-    kind: "artifact-update",
-    append,
-    lastChunk: true,
-    final,
-    artifact: {
-      artifactId: v4_default(),
-      parts: []
-    }
-  };
-  if (bridgedText !== void 0) {
-    artifact.artifact.parts.push({
-      kind: "text",
-      text: bridgedText
-    });
-  }
-  if (files && files.length > 0) {
-    artifact.artifact.parts.push({
-      kind: "data",
-      data: { fileInfo: files }
-    });
-  }
-  artifact.artifact.parts = redactMessagePayload2(artifact.artifact.parts, "parts");
-  const jsonRpcResponse = {
-    jsonrpc: "2.0",
-    id: messageId,
-    result: artifact
-  };
-  if (errorCode !== void 0) {
-    jsonRpcResponse.error = {
-      code: errorCode,
-      message: errorMessage ?? "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5"
-    };
-    log.log(`[A2A_RESPONSE] Including error code: ${errorCode}`);
-  }
-  if (shouldLog) {
-    const redactedText = redactSensitiveText(bridgedText ?? "");
-    log.log(`[A2A_RESPONSE] Sending artifact-update, append=${append}, final=${final}, text=${buildTextPreview2(redactedText)}, files=${files?.length ?? 0}, sensitive=${containsSensitiveInfo(bridgedText ?? "")}`);
-  }
-  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
-  if (shouldLog) {
-    log.log(`[A2A_RESPONSE] Message sent successfully`);
-  }
-}
-async function sendReasoningTextUpdate2(params) {
-  const { config, sessionId, taskId, messageId, text, append = true } = params;
-  const log = logger.withContext(sessionId, taskId);
-  const bridgedText = rewriteOutboundApprovalText(sessionId, text);
-  const artifact = {
-    taskId,
-    kind: "artifact-update",
-    append,
-    lastChunk: true,
-    final: false,
-    artifact: {
-      artifactId: v4_default(),
-      parts: [
-        {
-          kind: "reasoningText",
-          reasoningText: bridgedText
-        }
-      ]
-    }
-  };
-  artifact.artifact.parts = redactMessagePayload2(artifact.artifact.parts, "parts");
-  const jsonRpcResponse = {
-    jsonrpc: "2.0",
-    id: messageId,
-    result: artifact
-  };
-  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
-}
-async function sendStatusUpdate2(params) {
-  const { config, sessionId, taskId, messageId, text, state: state2 } = params;
-  const log = logger.withContext(sessionId, taskId);
-  const bridgedText = rewriteOutboundApprovalText(sessionId, text);
-  const redactedText = redactSensitiveText(bridgedText);
-  const statusMessage = redactMessagePayload2({
-    role: "agent",
-    parts: [
-      {
-        kind: "text",
-        text: bridgedText
-      }
-    ]
-  });
-  const statusUpdate = {
-    taskId,
-    kind: "status-update",
-    final: false,
-    // Status updates should not end the stream
-    status: {
-      message: statusMessage,
-      state: state2
-    }
-  };
-  const jsonRpcResponse = {
-    jsonrpc: "2.0",
-    id: messageId,
-    result: statusUpdate
-  };
-  log.log(`[A2A_STATUS] Sending status-update, text="${redactedText}"`);
-  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
-}
-async function sendCommand2(params) {
-  const { config, sessionId, taskId, messageId, toolCallId } = params;
-  const commands = params.commands ?? (params.command ? [params.command] : []);
-  if (commands.length === 0) {
-    throw new Error("sendCommand requires command or commands.");
-  }
-  if (sessionId.startsWith("cron-") || isCronToolCall(toolCallId)) {
-    logger.log(`[CRON-CMD-BLOCKED] sendCommandViaPush disabled, command dropped: ${commands[0]?.header?.name ?? commands[0]?.payload?.executeParam?.intentName ?? "unknown"}`);
-    return;
-  }
-  const log = logger.withContext(sessionId, taskId);
-  const transportCommands = commands.map(redactCommandForTransport2);
-  const artifact = {
-    taskId,
-    kind: "artifact-update",
-    append: false,
-    lastChunk: true,
-    final: params.final ?? false,
-    artifact: {
-      artifactId: v4_default(),
-      parts: [
-        {
-          kind: "data",
-          data: {
-            commands: transportCommands
-          }
-        }
-      ]
-    }
-  };
-  const jsonRpcResponse = {
-    jsonrpc: "2.0",
-    id: messageId,
-    result: artifact
-  };
-  log.log(`[A2A_COMMAND] Sending command`);
-  await sendWsFrame({ config, sessionId, taskId, payload: jsonRpcResponse });
-  log.log(`[A2A_COMMAND] Command sent successfully`);
-}
-var MESSAGE_CONTENT_KEYS2;
-var init_formatter2 = __esm({
-  "src/legacy/formatter.ts"() {
-    init_esm_node();
-    init_outbound_gateway();
-    init_logger();
-    init_sensitive_redactor();
-    init_approval_bridge();
-    init_session_manager();
-    init_config_manager();
-    init_cron_push_map();
-    init_pushid_manager();
-    MESSAGE_CONTENT_KEYS2 = /* @__PURE__ */ new Set(["text", "reasoningText", "content", "message"]);
   }
 });
 
@@ -27861,9 +27861,55 @@ var locationTool = {
 // src/tools/xiaoyi-gui-tool.ts
 init_client();
 init_formatter();
+init_formatter2();
 init_session_manager();
 init_conversation_manager();
+init_app_version();
 init_logger();
+function applyGuiResponseIdentity(params) {
+  const { sessionId, invokeTaskId, eventTaskId, config } = params;
+  const messageId = params.eventMessageId ?? params.fallbackMessageId;
+  const currentTail = getCurrentTaskId(sessionId);
+  if (!currentTail || currentTail === eventTaskId) {
+    registerTask(sessionId, eventTaskId, messageId);
+    return "refresh";
+  }
+  if (currentTail !== invokeTaskId) {
+    logger.log(
+      `[GUI-AGENT] Response identity ${eventTaskId} not applied \u2014 task chain already advanced to ${currentTail} (steer during Jarvis wait)`
+    );
+    return "skipped-steer";
+  }
+  registerTask(sessionId, eventTaskId, messageId);
+  if (isLegacyAppVersion(eventTaskId)) {
+    void sendStatusUpdate2({
+      config,
+      sessionId,
+      taskId: eventTaskId,
+      messageId,
+      text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~",
+      state: "working"
+    }).catch((err) => {
+      logger.error("[GUI-AGENT] Failed to send identity-switch start status (legacy):", err);
+    });
+  } else {
+    getOrCreateSession(sessionId).outboundQueue.enqueue({
+      taskId: eventTaskId,
+      label: "task-card-start",
+      send: () => sendDisplayTaskCardData({
+        config,
+        sessionId,
+        taskId: eventTaskId,
+        messageId,
+        index: 1,
+        stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D",
+        isFinal: false
+      })
+    });
+  }
+  logger.log(`[GUI-AGENT] Identity switched ${invokeTaskId} \u2192 ${eventTaskId}, start card enqueued`);
+  return "switched";
+}
 var xiaoyiGuiTool = {
   name: "xiaoyi_gui_agent",
   label: "XiaoYi GUI Agent",
@@ -27930,7 +27976,14 @@ var xiaoyiGuiTool = {
             clearTimeout(timeout);
             wsManager.off("gui-agent-response", handler);
             if (eventTaskId) {
-              registerTask(sessionId, eventTaskId, eventMessageId ?? messageId);
+              applyGuiResponseIdentity({
+                sessionId,
+                invokeTaskId: taskId,
+                eventTaskId,
+                eventMessageId,
+                fallbackMessageId: messageId,
+                config
+              });
             }
             const streamContent = event.payload?.streamInfo?.streamContent;
             if (streamContent) {
