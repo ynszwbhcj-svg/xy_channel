@@ -189,12 +189,13 @@ process.on("unhandledRejection", (reason) => {
 });
 
 // ── A2A-OUT 日志开关 ──
-// 开关值唯一来源：入口 index.ts 的常量 A2A_OUT_LOG_ENABLED，启动时经
-// setA2AOutLogEnabled 注入（不读环境变量；本模块是叶子模块，不能反向
-// import 入口文件，否则循环依赖）。
+// 开关值唯一来源：入口 index.ts 读取 ~/.openclaw/.xiaoyienv 的
+// A2A_OUT_LOG_ENABLED 配置项，启动时经 setA2AOutLogEnabled 注入
+//（本模块是叶子模块，不能反向 import 入口文件，否则循环依赖）。
+// 模块默认 false：读不到配置/值为 false/注入未执行，一律关闭。
 // 所有 [A2A-OUT] 日志在 writeLog 统一拦截（兜底，含未来新增调用点）；
 // 调用方也可用 isA2AOutLogEnabled() 提前判断，跳过组日志字符串的开销。
-let a2aOutLogEnabled = true;
+let a2aOutLogEnabled = false;
 
 export function setA2AOutLogEnabled(v: boolean): void {
   a2aOutLogEnabled = v;

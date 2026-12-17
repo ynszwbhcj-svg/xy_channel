@@ -37,11 +37,16 @@ import type { XYChannelConfig } from "./src/types.js";
 import { captureCronAssistantText, notifyCronAgentEnd } from "./src/conversation/cron-buffer.js";
 import { logger, setA2AOutLogEnabled } from "./src/utils/logger.js";
 import { writeSkillUsage } from "./src/utils/skills-logger.js";
+import { readEnvValue } from "./src/utils/report-env.js";
 
-/** A2A-OUT 出站帧日志开关：true 打印 / false 关闭（唯一开关位置，改这里）。
+/** A2A-OUT 出站帧日志开关：读取 ~/.openclaw/.xiaoyienv 的 A2A_OUT_LOG_ENABLED
+ *  配置项，仅显式为 true/1/on/yes（大小写不敏感）时开启；读不到、值为 false
+ *  或任何其他取值一律关闭（默认关闭）。
  *  关闭后所有 [A2A-OUT] 日志被 writeLog 统一拦截丢弃，调用点同步跳过
  *  组日志字符串的开销（见 src/utils/logger.ts、conversation/outbound-gateway.ts）。 */
-const A2A_OUT_LOG_ENABLED = false;
+const A2A_OUT_LOG_ENABLED = ["true", "1", "on", "yes"].includes(
+  (readEnvValue("A2A_OUT_LOG_ENABLED") ?? "").toLowerCase(),
+);
 setA2AOutLogEnabled(A2A_OUT_LOG_ENABLED);
 
 /** 从路径/文本中提取技能名：.../skills/<name> 或 .../core_skills/<name>。
