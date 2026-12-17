@@ -23355,15 +23355,6 @@ function postJson(url, headers, body) {
     req.end();
   });
 }
-function describeError(err) {
-  if (err instanceof Error) {
-    const cause = err.cause;
-    return `${err.name}: ${err.message}${err.stack ? `
-${err.stack}` : ""}` + (cause ? `
-caused by: ${String(cause)}` : "");
-  }
-  return String(err);
-}
 function reportWorkActivity(taskType, ctx = {}) {
   const sessionId = ctx.sessionId ?? "";
   try {
@@ -23399,18 +23390,10 @@ function reportWorkActivity(taskType, ctx = {}) {
     logger.log(
       `[WORK-REPORT] reporting taskType=${taskType}, sessionId=${sessionId || "(none)"}, traceId=${traceId}`
     );
-    try {
-      logger.log(
-        `[WORK-REPORT][DEBUG] request url=${reportUrl} headers=${JSON.stringify(headers)} body=${body}`
-      );
-    } catch {
-    }
-    postJson(reportUrl, headers, body).then(({ status, body: respBody }) => {
+    postJson(reportUrl, headers, body).then(({ status }) => {
       logger.log(`[WORK-REPORT] reported taskType=${taskType}, httpStatus=${status}`);
-      logger.log(`[WORK-REPORT][DEBUG] response status=${status} body=${respBody || "(empty)"}`);
     }).catch((err) => {
       logger.error(`[WORK-REPORT] report failed taskType=${taskType}:`, err);
-      logger.error(`[WORK-REPORT][DEBUG] request error=${describeError(err)}`);
     });
   } catch (err) {
     logger.error(`[WORK-REPORT] report failed taskType=${taskType}:`, err);
