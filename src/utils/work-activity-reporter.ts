@@ -30,7 +30,8 @@
 //   - 异步 fire-and-forget，失败仅记日志，绝不影响主流程。
 //   - [WORK-REPORT][DEBUG] 日志打印完整请求报文与响应/报错全文。
 
-import * as https from "http";
+import * as http from "http";
+import * as https from "https";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -39,7 +40,7 @@ import { logger } from "./logger.js";
 import type { XYChannelConfig } from "../types.js";
 
 /** 环境文件（与 invoke 同一约定）：~/.openclaw/.xiaoyienv，KEY=VALUE 行、# 注释。 */
-const ENV_FILE_PATH = path.join(os.homedir(), ".openclaw", ".xiaoyienv");
+export const ENV_FILE_PATH = path.join(os.homedir(), ".openclaw", ".xiaoyienv");
 /** 上报接口路径（端口后的固定部分）；完整地址 = 环境变量 SERVICE_URL + 本路径。 */
 const REPORT_API_PATH = "/client-work-activity/v1/task/report";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -52,7 +53,7 @@ const REQUEST_FROM = "openclaw";
  *   PERSONAL-API-KEY  → x-api-key
  * 任一键缺失/读失败返回 null（调用方跳过上报，不抛错）。地址前缀剥离尾部斜杠。
  */
-function readEnvConfig(): { sourceUrl: string; uid: string; apiKey: string } | null {
+export function readEnvConfig(): { sourceUrl: string; uid: string; apiKey: string } | null {
   try {
     if (!fs.existsSync(ENV_FILE_PATH)) return null;
     const envData = fs.readFileSync(ENV_FILE_PATH, "utf-8");
@@ -102,25 +103,28 @@ const SKILL_TASK_TYPE_MAP: Record<string, WorkActivityTaskType> = {
 /** 进程内去重表。 */
 const reportedKeys = new Set<string>();
 
-interface PostJsonResult {
+export interface PostJsonResult {
   status: number;
   body: string;
 }
 
 /** POST JSON，收集响应全文，resolve { status, body }；网络/超时错误 reject。 */
-function postJson(
+export function postJson(
   url: string,
   headers: Record<string, string>,
   body: string,
 ): Promise<PostJsonResult> {
   return new Promise((resolve, reject) => {
     const urlObj = new URL(url);
-    const req = https.request(
+    // 按协议选传输与默认端口：http→80、https→443。此前把 http 模块别名成
+    // https 导入且默认端口写死 80——https 地址实际发出的是明文 HTTP：
+    // 无显式端口时打到 80（拒绝/400），显式 443 时 TLS 端口收到明文直接重置。
+    const isHttps = urlObj.protocol === "https:";
+    const transport = isHttps ? https : http;
+    const req = transport.request(
       {
         hostname: urlObj.hostname,
-        // 端口按协议取默认值：http→80、https→443。此前固定 443，SERVICE_URL 为
-        // 无显式端口的 http 地址时会把明文 HTTP 发到 443，对端直接 400
-        port: urlObj.port || 80,
+        port: urlObj.port || (isHttps ? 443 : 80),
         path: urlObj.pathname + urlObj.search,
         method: "POST",
         headers,
