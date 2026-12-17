@@ -1,10 +1,12 @@
 // XiaoYi GUI tool implementation - simulates phone screen interactions
 import { getCachedXYWebSocketManager } from "../transport/client.js";
-import { sendCommand } from "../formatter.js";
+import { sendCommand, sendDisplayTaskCardData } from "../formatter.js";
 import type { SessionContext } from "./session-manager.js";
 
 import { isCronToolCall, getCurrentSessionContext } from './session-manager.js';
-import { registerTask } from "../conversation/conversation-manager.js";
+import { registerTask, getCurrentTaskId, markTurnCanceled, getOrCreateSession } from "../conversation/conversation-manager.js";
+import { isLegacyAppVersion } from "../utils/app-version.js";
+import { sendStatusUpdate as legacySendStatusUpdate } from "../legacy/formatter.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -102,9 +104,54 @@ export const xiaoyiGuiTool = {
             clearTimeout(timeout);
             wsManager.off("gui-agent-response", handler);
 
-            // 用响应事件携带的 taskId/messageId 替换当前 session 的最新 taskId
+            // 事件切换守卫：贾维斯响应走事件通道（不经 bot.ts steer 入口），
+            // 任务链切换须自补三件事——
+            //   1. steer 校验：等待期间链尾已被插话推进时，事件身份属旧轮，
+            //      禁止回退任务链（否则 N+1 内容被错挂回旧交互身份）；
+            //   2. 切换时对当前链尾记 markTurnCanceled，旧身份直发帧被
+            //      isOutputStale()（isTurnCanceled || isTurnSuperseded）拦下；
+            //   3. 以新身份补发起始卡（与 bot.ts task-card-start 同构），
+            //      恢复"先 DisplayTaskCard 再思考"时序。
             if (eventTaskId) {
-              registerTask(sessionId, eventTaskId, eventMessageId ?? messageId);
+              const currentTaskId = getCurrentTaskId(sessionId);
+              if (currentTaskId !== eventTaskId && currentTaskId && currentTaskId !== taskId) {
+                logger.withContext(sessionId, eventTaskId).log(
+                  `[GUI-AGENT] 跳过过期任务切换：链尾已被插话推进 current=${currentTaskId}，事件身份 event=${eventTaskId}`,
+                );
+              } else if (currentTaskId !== eventTaskId) {
+                if (currentTaskId) markTurnCanceled(sessionId, currentTaskId);
+                registerTask(sessionId, eventTaskId, eventMessageId ?? messageId);
+                const cardMessageId = eventMessageId ?? messageId;
+                if (isLegacyAppVersion(eventTaskId)) {
+                  void legacySendStatusUpdate({
+                    config,
+                    sessionId,
+                    taskId: eventTaskId,
+                    messageId: cardMessageId,
+                    text: "任务正在处理中，请稍候~",
+                    state: "working",
+                  }).catch((err) => {
+                    logger.error("Failed to send Jarvis-switch start status update (legacy):", err);
+                  });
+                } else {
+                  getOrCreateSession(sessionId).outboundQueue.enqueue({
+                    taskId: eventTaskId,
+                    label: "task-card-start",
+                    send: () =>
+                      sendDisplayTaskCardData({
+                        config,
+                        sessionId,
+                        taskId: eventTaskId,
+                        messageId: cardMessageId,
+                        index: 1,
+                        stepName: "任务正在处理中",
+                        isFinal: false,
+                      }),
+                  });
+                }
+              } else {
+                registerTask(sessionId, eventTaskId, eventMessageId ?? messageId);
+              }
             }
 
             const streamContent = event.payload?.streamInfo?.streamContent;
