@@ -18604,6 +18604,13 @@ var init_outbound_queue = __esm({
       /** 当前 drain 循环的 Promise；空闲时为已 resolve 的 Promise。 */
       drainPromise = Promise.resolve();
       destroyed = false;
+      /** Check the dispatcher owner after any queue delay, just before transport. */
+      forDispatcher(isStale) {
+        return {
+          enqueue: (frame) => this.enqueue({ ...frame, isStale }),
+          whenIdle: () => this.whenIdle()
+        };
+      }
       enqueue(frame) {
         if (this.destroyed) {
           logger.withContext(this.sessionId, frame.taskId).log(
@@ -18655,6 +18662,7 @@ var init_outbound_queue = __esm({
               await sleep2(frame.delayMs);
             }
             try {
+              if (this.destroyed || frame.isStale?.(frame.taskId)) continue;
               await frame.send();
             } catch (err) {
               logger.withContext(this.sessionId, frame.taskId).error(
@@ -18790,8 +18798,8 @@ function registerTask(sessionId, taskId, messageId) {
 function completeTask(sessionId, expectedTaskId) {
   const session = sessions.get(sessionId);
   if (!session) return;
-  releaseSteerSuppression(sessionId);
   if (!expectedTaskId) {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId`);
     for (const entry of session.tasks) {
       releaseStreamingTextId(entry.taskId);
@@ -18821,6 +18829,7 @@ function completeTask(sessionId, expectedTaskId) {
   if (nextTasks.length > 0) {
     logger.log(`[TASK_MANAGER] Removed taskId ${expectedTaskId}, restored current taskId ${nextTasks[nextTasks.length - 1].taskId}`);
   } else {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId (last task ${expectedTaskId})`);
   }
 }
@@ -20234,7 +20243,10 @@ function createXYReplyDispatcher(params) {
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler();
   session.assembler = assembler;
-  const outboundQueue = session.outboundQueue;
+  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
+  const outboundQueue = session.outboundQueue.forDispatcher(
+    (deliveryTaskId) => isOutputStale() || deliveryTaskId !== getActiveTaskId()
+  );
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   let streamChain = Promise.resolve();
   const initialRunCrossTaskContext = getCurrentSessionContext()?.runCrossTaskContext;
@@ -20247,7 +20259,6 @@ function createXYReplyDispatcher(params) {
   const stopStatusInterval = () => {
     stopStatusHeartbeat(sessionId);
   };
-  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
   const finishIdle = async (preserveHeartbeat) => {
     if (!preserveHeartbeat) {
       stopStatusInterval();
@@ -20369,7 +20380,6 @@ function createXYReplyDispatcher(params) {
     },
     onIdle: async () => {
       scopedLog().log(`[ON-IDLE] Reply idle, hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
-      liftSteerSuppression(sessionId);
       if (isOutputStale()) {
         const superseded = isTurnSuperseded(sessionId, taskId);
         scopedLog().log(`[ON-IDLE] Suppressing terminal output for canceled/superseded turn`);
@@ -20379,6 +20389,7 @@ function createXYReplyDispatcher(params) {
         await finishIdle(superseded);
         return;
       }
+      liftSteerSuppression(sessionId);
       const waitState = getWaitState(sessionId, taskId);
       if (waitState && waitState.deliveredCompletions < waitState.expectedCompletions && !finalSent) {
         scopedLog().log(
@@ -20521,6 +20532,7 @@ function createXYReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             if (waitState) {
               clearWaitState(sessionId, "main-final-delivered", taskId);
@@ -20598,6 +20610,7 @@ function createXYReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             setSessionState(sessionId, "failed");
             scopedLog().log(`[ON-IDLE] Sent error response, code=99921111`);
@@ -20629,7 +20642,7 @@ function createXYReplyDispatcher(params) {
         scopedLog().log(`[TOOL-RESULT] Tool result, text.length: ${text.length}`);
       },
       onAssistantMessageStart: () => {
-        if (!isSteerSuppressed(sessionId)) return;
+        if (isOutputStale() || !isSteerSuppressed(sessionId)) return;
         const activeTaskId = getActiveTaskId();
         closeReasoningSegment(activeTaskId);
         cutReasoningSegment(activeTaskId);
@@ -20682,6 +20695,7 @@ function createXYReplyDispatcher(params) {
         }
       },
       onReasoningEnd: async () => {
+        if (isOutputStale()) return;
         const endTaskId = getActiveTaskId();
         markReasoningFinished(endTaskId);
         scopedLog().log(`[REASONING-END] Reasoning finished, taskId=${endTaskId}`);
@@ -21233,7 +21247,10 @@ function createLegacyReplyDispatcher(params) {
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler({ accumulateModelSegments: false });
   session.assembler = assembler;
-  const outboundQueue = session.outboundQueue;
+  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
+  const outboundQueue = session.outboundQueue.forDispatcher(
+    (deliveryTaskId) => isOutputStale() || deliveryTaskId !== getActiveTaskId()
+  );
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   let streamChain = Promise.resolve();
   const initialRunCrossTaskContext = getCurrentSessionContext()?.runCrossTaskContext;
@@ -21246,7 +21263,6 @@ function createLegacyReplyDispatcher(params) {
   const stopStatusInterval = () => {
     stopLegacyStatusHeartbeat(sessionId);
   };
-  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
   const finishIdle = async (preserveHeartbeat) => {
     if (!preserveHeartbeat) {
       stopStatusInterval();
