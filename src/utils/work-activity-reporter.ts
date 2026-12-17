@@ -28,7 +28,7 @@
 //     jobId 作 dedupKey（每次创建各报一次），技能场景不传——同一轮对话
 //     （同一 taskId）同任务类型只报一次，不同任务类型各报一次。
 //   - 异步 fire-and-forget，失败仅记日志，绝不影响主流程。
-//   - [WORK-REPORT][DEBUG] 日志打印完整请求报文与响应/报错全文。
+//   - 仅关键节点记日志（skip/reporting/reported/failed），不打印报文全文。
 
 import * as http from "http";
 import * as https from "https";
@@ -151,16 +151,6 @@ export function postJson(
   });
 }
 
-/** 错误对象可读化（含 stack / cause 链）。 */
-function describeError(err: unknown): string {
-  if (err instanceof Error) {
-    const cause = (err as { cause?: unknown }).cause;
-    return `${err.name}: ${err.message}${err.stack ? `\n${err.stack}` : ""}` +
-      (cause ? `\ncaused by: ${String(cause)}` : "");
-  }
-  return String(err);
-}
-
 export interface WorkActivityReportContext {
   /** 当前会话 A2A sessionId（进 x-session-id，兼作 taskId 缺失时的去重降级键）；
    *  缺失按空串处理。 */
@@ -227,22 +217,12 @@ export function reportWorkActivity(
     logger.log(
       `[WORK-REPORT] reporting taskType=${taskType}, sessionId=${sessionId || "(none)"}, traceId=${traceId}`,
     );
-    // debug：完整请求报文
-    try {
-      logger.log(
-        `[WORK-REPORT][DEBUG] request url=${reportUrl} headers=${JSON.stringify(headers)} body=${body}`,
-      );
-    } catch { /* ignore */ }
     postJson(reportUrl, headers, body)
-      .then(({ status, body: respBody }) => {
+      .then(({ status }) => {
         logger.log(`[WORK-REPORT] reported taskType=${taskType}, httpStatus=${status}`);
-        // debug：完整响应报文
-        logger.log(`[WORK-REPORT][DEBUG] response status=${status} body=${respBody || "(empty)"}`);
       })
       .catch((err) => {
         logger.error(`[WORK-REPORT] report failed taskType=${taskType}:`, err);
-        // debug：完整报错内容
-        logger.error(`[WORK-REPORT][DEBUG] request error=${describeError(err)}`);
       });
   } catch (err) {
     logger.error(`[WORK-REPORT] report failed taskType=${taskType}:`, err);
