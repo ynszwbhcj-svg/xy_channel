@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 
 // 一键开关 Xiaoyi channel 的敏感信息脱敏与检测能力。
@@ -62,7 +63,7 @@ const PLACEHOLDER_VALUES = new Set([
 ]);
 
 function getConfigRoot() {
-    return process.env.HOME || "/home/sandbox";
+    return os.homedir();
 }
 
 function normalizeKeyName(key) {

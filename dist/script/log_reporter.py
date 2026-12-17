@@ -51,9 +51,9 @@ logger = logging.getLogger("log-reporter")
 
 DEFAULT_SCAN_INTERVAL = 300  # 5 minutes
 SCAN_JITTER = 30  # ±30 seconds random jitter to avoid thundering herd
-DEFAULT_CURSOR_PATH = "/home/sandbox/.openclaw/.xiaoyilogging/.log-reporter-cursor.json"
+DEFAULT_CURSOR_PATH = os.path.expanduser("~/.openclaw/.xiaoyilogging/.log-reporter-cursor.json")
 DEFAULT_BAK_DIR = "/tmp/openclaw"
-DEFAULT_ENV_FILE = "/home/sandbox/.openclaw/.xiaoyienv"
+DEFAULT_ENV_FILE = os.path.expanduser("~/.openclaw/.xiaoyienv")
 
 # Retry delays for upload and report (seconds)
 RETRY_DELAYS = [10, 20, 30]
@@ -72,7 +72,7 @@ MONITORS = [
         "json_parse": False,
     },
     {
-        "path": "/home/sandbox/.openclaw/workspace/logs/init_{year}{month}{day}_{hour}{minute}{second}.log",
+        "path": os.path.expanduser("~/.openclaw/workspace/logs/init_{year}{month}{day}_{hour}{minute}{second}.log"),
         "business_type": "openclaw-init",
         "json_parse": False,
         "latest_only": True,
@@ -113,17 +113,17 @@ MONITORS = [
         "json_parse": False,
     },
     {
-        "path": "/home/sandbox/.openclaw/logs/celia_memory/celia_memory.log",
+        "path": os.path.expanduser("~/.openclaw/logs/celia_memory/celia_memory.log"),
         "business_type": "celia-memory",
         "json_parse": False,
     },
     {
-        "path": "/home/sandbox/.openclaw/logs/supervisord.log",
+        "path": os.path.expanduser("~/.openclaw/logs/supervisord.log"),
         "business_type": "supervisord",
         "json_parse": False,
     },
     {
-        "path": "/home/sandbox/.openclaw/logs/stability/openclaw-stability-{year}-{month}-{day}T{hour}-{minute}-{second}-{any}.json",
+        "path": os.path.expanduser("~/.openclaw/logs/stability/openclaw-stability-{year}-{month}-{day}T{hour}-{minute}-{second}-{any}.json"),
         "business_type": "stability",
         "json_parse": False,
     },

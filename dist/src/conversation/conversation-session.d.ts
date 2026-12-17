@@ -24,6 +24,14 @@ export interface SubagentWaitState {
      * 置位后到达的 sendText 不再捕获（等待态随即清除，回退 push 兜底）。
      */
     finalDeliveryStarted: boolean;
+    /**
+     * subagent 文本流专用 streamingTextId（高版本链路）：subagent 进程启动时
+     * 下发 start 帧建立文本流，后续捕获的完成文本帧与合并终帧复用同一 id
+     * —— subagent 场景不允许只发一个 final 帧。创建等待态时生成。
+     */
+    streamingTextId?: string;
+    /** start 帧是否已下发（补发/重复 spawn 不重复下发）。 */
+    startFrameSent?: boolean;
 }
 export interface SubagentWaitTransition {
     state: SubagentWaitState;
@@ -49,12 +57,6 @@ export interface ConversationSession {
     assembler?: StreamAssembler;
     /** 会话级出站队列：所有出站帧的时序收口点，生命周期随 session。 */
     outboundQueue: OutboundQueue;
-    /**
-     * 在途 turn 的 taskId 集合（dispatch 时登记，onIdle/onSettled 时清除）。
-     * subagent 终态帧的时机门控据此判断"session 内仍有 turn 在流式输出"，
-     * 防止 final:true 提前截断在途回复（steer 重分发场景）。
-     */
-    inflightTurns: Set<string>;
     /** 最近创建 dispatcher 的 taskId；用于阻止被新 turn 接替的旧 turn 发出终帧。 */
     latestDispatchTaskId?: string;
     /** 已取消 turn 的 taskId；仅用于终止旧输出，不修改后续消息上下文。 */

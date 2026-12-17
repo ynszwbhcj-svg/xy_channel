@@ -1,4 +1,4 @@
-export declare const MEMORY_FILE_ROOT = "/home/sandbox/.openclaw/workspace/memory/celia_memory";
+export declare const MEMORY_FILE_ROOT: string;
 type MemoryFileErrorCode = "INVALID_REQUEST" | "INVALID_PATH" | "NOT_FOUND" | "IO_ERROR";
 type MemoryFileFailure = {
     ok: false;
