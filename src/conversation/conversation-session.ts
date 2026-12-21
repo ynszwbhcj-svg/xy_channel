@@ -52,6 +52,18 @@ export interface SubagentWaitState {
   streamingTextId?: string;
   /** start 帧是否已下发（补发/重复 spawn 不重复下发）。 */
   startFrameSent?: boolean;
+  /** 首次 sessions_yield 回合的 runId；仅高版本 yield 等待态使用。 */
+  parentYieldRunId?: string;
+  /** 当前活跃的父续跑 runId；续跑 end/error 后清除。 */
+  parentContinuationRunId?: string;
+  /** 原子任务已就绪、等待父续跑收口时才创建的延迟终态状态。 */
+  yieldFinalWait?: {
+    reason: string;
+    readyAt: number;
+    generation: number;
+    startTimer?: NodeJS.Timeout;
+    finalTimer?: NodeJS.Timeout;
+  };
 }
 
 export interface SubagentWaitTransition {

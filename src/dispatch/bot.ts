@@ -52,6 +52,7 @@ import {
   getCurrentTaskId,
   getCurrentMessageId,
   clearWaitState,
+  tryDeferYieldFinalization,
 } from "../conversation/conversation-manager.js";
 import { clearPendingApproval } from "../approval-bridge.js";
 import type { A2AJsonRpcRequest, XYChannelConfig } from "../types.js";
@@ -871,10 +872,12 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
                 reason: "all-subagent-results-delivered-before-parent-settled",
               });
             } else {
+              const reason = "all-subagent-results-delivered-before-parent-settled";
+              if (tryDeferYieldFinalization(transition.state, reason)) return;
               const { deliverSubagentFinalResult } = await import("../conversation/conversation-manager.js");
               await deliverSubagentFinalResult({
                 state: transition.state,
-                reason: "all-subagent-results-delivered-before-parent-settled",
+                reason,
               });
             }
             log.log(`[BOT] Subagent wait complete on parent settled; final response delivered`);

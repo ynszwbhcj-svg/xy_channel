@@ -36,6 +36,9 @@ import {
   resolveBySessionKey,
   getCachedXYConfig,
   getCurrentTaskId,
+  noteSubagentParentLifecycle,
+  noteSubagentYieldToolResult,
+  tryDeferYieldFinalization,
 } from "./src/conversation/conversation-manager.js";
 import { resolveXYConfig } from "./src/config.js";
 import { reportSkillInvocation, reportWorkActivity } from "./src/utils/work-activity-reporter.js";
@@ -621,6 +624,15 @@ function registerSubagentHooks(api: OpenClawPluginApi) {
   // 不命中此分支，仍由 subagent_spawned hook 负责，不会重复计数。
   api.on("after_tool_call", async (event, ctx) => {
     try {
+      if (event?.toolName === "sessions_yield") {
+        noteSubagentYieldToolResult({
+          sessionKey: ctx?.sessionKey ?? "",
+          runId: event?.runId ?? ctx?.runId,
+          result: event?.result,
+          error: event?.error,
+        });
+        return;
+      }
       if (event?.toolName !== "sessions_spawn" || event?.error) return;
       const childKey = extractAcceptedAcpChildSessionKey(event?.result);
       if (!childKey) return;
@@ -649,6 +661,8 @@ function registerSubagentHooks(api: OpenClawPluginApi) {
       logger.log(`[XY-SUBAGENT-END] ended, targetSessionKey=${event?.targetSessionKey?.slice(0, 30)}, outcome=${event?.outcome}, complete=${transition?.isComplete ?? false}, shouldFinalize=${transition?.shouldFinalize ?? false}, transition=${!!transition}`);
 
       if (transition?.shouldFinalize) {
+        const reason = "all-subagents-ended-after-parent-settled";
+        if (tryDeferYieldFinalization(transition.state, reason)) return;
         logger.log(`[XY-SUBAGENT-END] Starting finalization...`);
         // Grace: announce 投递的 sendText 与 subagent_ended hook 并发到达
         // （实测 sendText 可能先于 hook 约 1s，也可能晚于 hook；长文本还会
@@ -658,7 +672,7 @@ function registerSubagentHooks(api: OpenClawPluginApi) {
         // 最终交付由对话管理层统一负责（含 config 解析、final 帧、清理）
         await deliverSubagentFinalResult({
           state: transition.state,
-          reason: "all-subagents-ended-after-parent-settled",
+          reason,
         });
         logger.log(`[XY-SUBAGENT-END] Finalized A2A session after all subagents ended`);
       }
@@ -671,6 +685,26 @@ function registerSubagentHooks(api: OpenClawPluginApi) {
 function registerFullHooks(api: OpenClawPluginApi) {
   // SUBAGENT HOOKS: track subagent spawn/end lifecycle for session keep-alive
   registerSubagentHooks(api);
+
+  // sessions_yield 父续跑跟踪：只在已绑定的高版本 subagent 等待态内生效。
+  // 首次 yield end 记录 runId；后续不同 runId 的 start/end 驱动延迟终态。
+  api.agent.events.registerAgentEventSubscription({
+    id: "xy-subagent-yield-tracker",
+    description: "Defer yielded subagent finalization until parent continuation ends",
+    streams: ["lifecycle"],
+    handle: (event) => {
+      try {
+        noteSubagentParentLifecycle({
+          sessionKey: typeof event?.sessionKey === "string" ? event.sessionKey : "",
+          runId: typeof event?.runId === "string" ? event.runId : undefined,
+          phase: typeof event?.data?.phase === "string" ? event.data.phase : undefined,
+          yielded: event?.data?.yielded === true,
+        });
+      } catch (err) {
+        logger.error(`[SUBAGENT-YIELD] Error in parent lifecycle subscription:`, err);
+      }
+    },
+  });
 
   // CRON AGGREGATION: 通过 agent 事件总线收集 cron isolated run 的每轮
   // assistant 正文并感知结束。announce 只携带最后一条 assistant 文本，正文后

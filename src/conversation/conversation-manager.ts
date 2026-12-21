@@ -79,6 +79,7 @@ export function getSession(sessionId: string): ConversationSession | null {
 
 export function deleteSession(sessionId: string): void {
   const session = sessions.get(sessionId);
+  for (const state of session?.subagentWaits ?? []) clearYieldFinalWait(state);
   session?.outboundQueue.destroy();
   // 会话销毁：释放其任务链上所有 turn 的 streamingTextId、状态卡序号、
   // 正文轮次卡片状态、App 版本标记、正文首帧标记、思考分段状态、待下发引用与待下发文件
@@ -665,6 +666,9 @@ export function markTurnInflight(sessionId: string, taskId: string): void {
     session.inflightTurns = new Set();
   }
   session.inflightTurns.add(taskId);
+  for (const state of session.subagentWaits) {
+    if (state.taskId !== taskId) cancelYieldFinalWait(state, "new-dispatch-owner");
+  }
   session.latestDispatchTaskId = taskId;
 }
 
@@ -697,6 +701,8 @@ export function isTurnSuperseded(sessionId: string, taskId: string): boolean {
 export function markTurnCanceled(sessionId: string, taskId: string): void {
   const session = getOrCreateSession(sessionId);
   session.canceledTurnIds.add(taskId);
+  const state = getWaitState(sessionId, taskId);
+  if (state) cancelYieldFinalWait(state, "turn-canceled");
   session.lastActivityAt = Date.now();
   logger.withContext(sessionId, taskId).log(`[TURN-CANCELED] Marked turn as canceled`);
 }
@@ -793,6 +799,224 @@ export function stopStatusHeartbeat(sessionId: string): void {
 // ─── Subagent 等待态（吸收自原 subagent-wait-state.ts） ───────
 
 const WAIT_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const YIELD_CONTINUATION_START_TIMEOUT_MS = 120 * 1000;
+const YIELD_CONTINUATION_FINAL_GRACE_MS = 3 * 1000;
+
+function clearYieldFinalWait(state: SubagentWaitState): void {
+  const wait = state.yieldFinalWait;
+  if (!wait) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  if (wait.finalTimer) clearTimeout(wait.finalTimer);
+  state.yieldFinalWait = undefined;
+}
+
+function cancelYieldFinalWait(state: SubagentWaitState, reason: string): void {
+  if (!state.yieldFinalWait) return;
+  logger.withContext(state.sessionId, state.taskId).log(
+    `[SUBAGENT-YIELD] Pending finalization cancelled, reason=${reason}`,
+  );
+  clearYieldFinalWait(state);
+}
+
+function isCurrentYieldWait(
+  state: SubagentWaitState,
+  wait: NonNullable<SubagentWaitState["yieldFinalWait"]>,
+  generation: number,
+): boolean {
+  if (state.yieldFinalWait !== wait || wait.generation !== generation) return false;
+  const session = sessions.get(state.sessionId);
+  return session?.subagentWaits.includes(state) ?? false;
+}
+
+function isReadyForYieldFinalization(state: SubagentWaitState): boolean {
+  return state.parentSettled && isComplete(state) && state.finalizationClaimed && !state.finalDeliveryStarted;
+}
+
+function deliverYieldFinalResult(
+  state: SubagentWaitState,
+  reason: string,
+): void {
+  void deliverSubagentFinalResult({ state, reason }).catch((err) => {
+    logger.withContext(state.sessionId, state.taskId).error(
+      `[SUBAGENT-YIELD] Failed to deliver deferred final result:`, err,
+    );
+  });
+}
+
+function armYieldContinuationStartTimer(state: SubagentWaitState): void {
+  const wait = state.yieldFinalWait;
+  if (!wait || state.parentContinuationRunId) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  const generation = ++wait.generation;
+  wait.startTimer = setTimeout(() => {
+    wait.startTimer = undefined;
+    if (!isCurrentYieldWait(state, wait, generation)) return;
+    if (state.parentContinuationRunId) return;
+    if (isTurnCanceled(state.sessionId, state.taskId) || isTurnSuperseded(state.sessionId, state.taskId)) {
+      clearYieldFinalWait(state);
+      return;
+    }
+    const reason = wait.reason;
+    logger.withContext(state.sessionId, state.taskId).warn(
+      `[SUBAGENT-YIELD] parent continuation start timeout; falling back to legacy final delivery`,
+    );
+    clearYieldFinalWait(state);
+    deliverYieldFinalResult(state, reason);
+  }, YIELD_CONTINUATION_START_TIMEOUT_MS);
+  wait.startTimer.unref?.();
+}
+
+function scheduleYieldContinuationFinal(state: SubagentWaitState, runId: string): void {
+  const wait = state.yieldFinalWait;
+  if (!wait) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  wait.startTimer = undefined;
+  if (wait.finalTimer) clearTimeout(wait.finalTimer);
+  const generation = ++wait.generation;
+  wait.finalTimer = setTimeout(() => {
+    wait.finalTimer = undefined;
+    if (!isCurrentYieldWait(state, wait, generation)) return;
+    if (!isReadyForYieldFinalization(state)) return;
+    if (isTurnCanceled(state.sessionId, state.taskId) || isTurnSuperseded(state.sessionId, state.taskId)) {
+      clearYieldFinalWait(state);
+      return;
+    }
+    const reason = wait.reason;
+    clearYieldFinalWait(state);
+    logger.withContext(state.sessionId, state.taskId).log(
+      `[SUBAGENT-YIELD] Delivering final after parent continuation, runId=${runId}`,
+    );
+    deliverYieldFinalResult(state, reason);
+  }, YIELD_CONTINUATION_FINAL_GRACE_MS);
+  wait.finalTimer.unref?.();
+}
+
+/**
+ * 仅在“高版本 + 明确 sessions_yield + 原子任务终态就绪 + 原 turn 仍拥有输出”时
+ * 延迟终态。返回值 true 表示调用方不得再执行原有即时/3 秒交付路径。
+ */
+export function tryDeferYieldFinalization(state: SubagentWaitState, reason: string): boolean {
+  if (isLegacyAppVersion(state.taskId) || !state.parentYieldRunId) return false;
+  if (!isReadyForYieldFinalization(state)) return false;
+  if (isTurnCanceled(state.sessionId, state.taskId) || isTurnSuperseded(state.sessionId, state.taskId)) {
+    cancelYieldFinalWait(state, "turn-no-longer-owning-output");
+    return false;
+  }
+  if (state.yieldFinalWait) return true;
+
+  state.yieldFinalWait = {
+    reason,
+    readyAt: Date.now(),
+    generation: 0,
+  };
+  setSessionState(state.sessionId, "waiting-subagent");
+  logger.withContext(state.sessionId, state.taskId).log(
+    `[SUBAGENT-YIELD] finalization deferred, runId=${state.parentYieldRunId}, continuationRunId=${state.parentContinuationRunId ?? "-"}`,
+  );
+  if (!state.parentContinuationRunId) armYieldContinuationStartTimer(state);
+  return true;
+}
+
+/** 在工具信封、JSON 字符串或 details 中查找明确的 status=yielded。 */
+function containsSuccessfulYieldStatus(value: unknown, depth = 0): boolean {
+  if (depth > 5 || value == null) return false;
+  if (typeof value === "string") {
+    try {
+      return containsSuccessfulYieldStatus(JSON.parse(value), depth + 1);
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsSuccessfulYieldStatus(item, depth + 1));
+  }
+  if (typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  if (record.status === "yielded") return true;
+  return Object.values(record).some((item) => containsSuccessfulYieldStatus(item, depth + 1));
+}
+
+/**
+ * 直接从成功的 sessions_yield 工具结果建立首轮标记。部分运行包不会把
+ * yielded 元数据传到全局 lifecycle 订阅，工具结果是与实际调用同序的可靠信号。
+ */
+export function noteSubagentYieldToolResult(params: {
+  sessionKey: string;
+  runId?: string;
+  result?: unknown;
+  error?: string;
+}): boolean {
+  if (params.error || !params.sessionKey || !params.runId) return false;
+  if (!containsSuccessfulYieldStatus(params.result)) return false;
+  noteSubagentParentLifecycle({
+    sessionKey: params.sessionKey,
+    runId: params.runId,
+    phase: "end",
+    yielded: true,
+  });
+  return true;
+}
+
+/** 消费 embedded agent lifecycle；其他会话、低版本和非 yield 等待态均为 no-op。 */
+export function noteSubagentParentLifecycle(params: {
+  sessionKey: string;
+  runId?: string;
+  phase?: string;
+  yielded?: boolean;
+}): void {
+  const { sessionKey, runId, phase } = params;
+  if (!sessionKey || !runId) return;
+  const mapped = resolveBySessionKey(sessionKey);
+  if (!mapped) return;
+  const state = getWaitState(mapped.sessionId, mapped.taskId);
+  if (!state || isLegacyAppVersion(state.taskId)) return;
+  const log = logger.withContext(state.sessionId, state.taskId);
+
+  if (phase === "end" && params.yielded === true) {
+    if (state.parentYieldRunId === runId) return;
+    state.parentYieldRunId = runId;
+    state.parentContinuationRunId = undefined;
+    const wait = state.yieldFinalWait;
+    if (wait) {
+      if (wait.finalTimer) clearTimeout(wait.finalTimer);
+      wait.finalTimer = undefined;
+      wait.generation += 1;
+      armYieldContinuationStartTimer(state);
+    }
+    log.log(`[SUBAGENT-YIELD] parent yielded, runId=${runId}`);
+    return;
+  }
+
+  if (!state.parentYieldRunId || state.parentYieldRunId === runId) return;
+
+  if (phase === "start") {
+    if (state.parentContinuationRunId === runId) return;
+    state.parentContinuationRunId = runId;
+    const wait = state.yieldFinalWait;
+    if (wait) {
+      if (wait.startTimer) clearTimeout(wait.startTimer);
+      if (wait.finalTimer) clearTimeout(wait.finalTimer);
+      wait.startTimer = undefined;
+      wait.finalTimer = undefined;
+      wait.generation += 1;
+    }
+    log.log(`[SUBAGENT-YIELD] parent continuation started, runId=${runId}`);
+    return;
+  }
+
+  if (state.parentContinuationRunId !== runId) return;
+  if (phase === "error") {
+    state.parentContinuationRunId = undefined;
+    log.warn(`[SUBAGENT-YIELD] parent continuation error, waiting for retry, runId=${runId}`);
+    armYieldContinuationStartTimer(state);
+    return;
+  }
+  if (phase !== "end") return;
+
+  state.parentContinuationRunId = undefined;
+  log.log(`[SUBAGENT-YIELD] parent continuation ended, runId=${runId}`);
+  scheduleYieldContinuationFinal(state, runId);
+}
 
 function isExpired(state: SubagentWaitState): boolean {
   return Date.now() - state.startedAt > WAIT_TTL_MS;
@@ -814,6 +1038,7 @@ function getStatesArray(sessionId: string): SubagentWaitState[] {
   if (!session) return [];
   const active = session.subagentWaits.filter((s) => {
     if (!isExpired(s)) return true;
+    clearYieldFinalWait(s);
     stopStatusHeartbeat(sessionId);
     logger.withContext(sessionId, s.taskId).log(
       `[SUBAGENT-WAIT] Expired wait state cleared, expected=${s.expectedCompletions}, delivered=${s.deliveredCompletions}`,
@@ -862,6 +1087,10 @@ export function markSubagentSpawned(sessionKey: string): number {
   }
 
   state.expectedCompletions = Math.max(1, state.expectedCompletions + 1);
+  if (state.yieldFinalWait) {
+    cancelYieldFinalWait(state, "new-subagent-spawned");
+    state.finalizationClaimed = false;
+  }
   session.subagentWaits = states;
 
   // subagent 进程已启动：下发 start 帧建立文本流（高版本链路）—— 后续捕获
@@ -1010,6 +1239,7 @@ export function clearWaitState(sessionId: string, reason: string, taskId?: strin
   }
 
   const [state] = states.splice(index, 1);
+  clearYieldFinalWait(state);
   stopStatusHeartbeat(sessionId);
   session.subagentWaits = states;
 
