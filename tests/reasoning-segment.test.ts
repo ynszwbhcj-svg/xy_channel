@@ -310,13 +310,53 @@ describe("tool-card thinkIndex carry（工具卡捎带旧一轮思考块）", ()
     expect(takeToolCardThinkIndex(taskId)).toBeUndefined(); // 取一次消费一次
   });
 
-  it("keeps only the latest closed reasoning block (旧一轮覆盖更早轮)", () => {
+  it("keeps earlier armed block when a newer block registers (队列语义，不再覆盖)", () => {
     noteReasoningBlockClosedForToolCarry(taskId, 1);
     noteReasoningCloseFrameSentForToolCarry(taskId);
-    noteReasoningMessageSentForToolCarry(taskId); // 块1 已可携带但未及消费
-    // 块2 收尾：只捎带"旧一轮"（块2），块1 由配对卡 thinkIndex 覆盖
+    noteReasoningMessageSentForToolCarry(taskId); // 块1 两段确认完成
+    // 块2 收尾登记：不覆盖块1（队列语义）——块1 已就绪可先消费
     noteReasoningBlockClosedForToolCarry(taskId, 2);
-    expect(takeToolCardThinkIndex(taskId)).toBeUndefined(); // 块2 收尾帧未发
+    expect(takeToolCardThinkIndex(taskId)).toEqual(["1"]);
+    // 块1 已消费；块2 收尾帧未发仍不就绪
+    expect(takeToolCardThinkIndex(taskId)).toBeUndefined();
+    // 块2 收尾帧发出 + 新一轮思考发出后携带 [2]
+    noteReasoningCloseFrameSentForToolCarry(taskId);
+    noteReasoningMessageSentForToolCarry(taskId);
+    expect(takeToolCardThinkIndex(taskId)).toEqual(["2"]);
+  });
+
+  it("carries all ready slots at once when consecutive blocks closed (连续闭合一次带全)", () => {
+    noteReasoningBlockClosedForToolCarry(taskId, 1);
+    noteReasoningCloseFrameSentForToolCarry(taskId);
+    noteReasoningMessageSentForToolCarry(taskId);
+    // 块1 未消费时块2 也完成两段确认
+    noteReasoningBlockClosedForToolCarry(taskId, 2);
+    noteReasoningCloseFrameSentForToolCarry(taskId);
+    noteReasoningMessageSentForToolCarry(taskId);
+    // 第一张就绪卡一次携带全部已闭合块（升序），并全部消费
+    expect(takeToolCardThinkIndex(taskId)).toEqual(["1", "2"]);
+    expect(takeToolCardThinkIndex(taskId)).toBeUndefined();
+  });
+
+  it("dedupes repeated registration of the same slot (同槽位重复登记去重)", () => {
+    noteReasoningBlockClosedForToolCarry(taskId, 1);
+    noteReasoningCloseFrameSentForToolCarry(taskId);
+    noteReasoningMessageSentForToolCarry(taskId);
+    // 同一 seq 再次登记（同一块经两个决策点收尾）：不产生第二个条目
+    noteReasoningBlockClosedForToolCarry(taskId, 1);
+    noteReasoningCloseFrameSentForToolCarry(taskId);
+    expect(takeToolCardThinkIndex(taskId)).toEqual(["1"]);
+    expect(takeToolCardThinkIndex(taskId)).toBeUndefined();
+  });
+
+  it("arms only entries whose close frame already drained (逐条目两段确认)", () => {
+    noteReasoningBlockClosedForToolCarry(taskId, 1);
+    noteReasoningCloseFrameSentForToolCarry(taskId);
+    // 块2 先登记（收尾帧未发）：此时过程帧发出只 arm 块1，不 arm 块2
+    noteReasoningBlockClosedForToolCarry(taskId, 2);
+    noteReasoningMessageSentForToolCarry(taskId);
+    expect(takeToolCardThinkIndex(taskId)).toEqual(["1"]);
+    // 块2 收尾帧发出后，下一帧过程帧将其 arm
     noteReasoningCloseFrameSentForToolCarry(taskId);
     noteReasoningMessageSentForToolCarry(taskId);
     expect(takeToolCardThinkIndex(taskId)).toEqual(["2"]);
