@@ -91,17 +91,16 @@ describe("xiaoyi_gui_agent Jarvis 事件切换守卫", () => {
     mocks.legacySendStatusUpdate.mockResolvedValue(undefined);
   });
 
-  it("正常切换：旧链尾记 canceled → 换任务链 → 以新身份补发起始卡", async () => {
+  it("正常切换：旧链尾不记 canceled → 换任务链 → 以新身份补发起始卡", async () => {
     mocks.getCurrentTaskId.mockReturnValue("T-current");
     const result = await executeAndFire(makeWrapper("T-event", "M-event"));
 
     expect(result.content[0].text).toBe("gui-done");
-    // 旧身份记 canceled，且先于 registerTask
-    expect(mocks.markTurnCanceled).toHaveBeenCalledWith("session-gui", "T-current");
+    // 旧身份不记 canceled：本 turn 的 run 仍在继续（模型要基于 Jarvis 结果
+    // 续写），直发帧身份经 getActiveTaskId 动态解析为新身份，旧身份已入队帧
+    // 由出站队列新鲜度复查拦截（记 cancel 会把承担输出的 dispatcher 整体静默）
+    expect(mocks.markTurnCanceled).not.toHaveBeenCalled();
     expect(mocks.registerTask).toHaveBeenCalledWith("session-gui", "T-event", "M-event");
-    expect(mocks.markTurnCanceled.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.registerTask.mock.invocationCallOrder[0],
-    );
     // 起始卡以新身份入队（先卡后思考）
     expect(mocks.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: "T-event", label: "task-card-start" }),
