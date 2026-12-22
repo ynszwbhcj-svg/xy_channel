@@ -11,20 +11,11 @@ var __require = /* @__PURE__ */ ((x2) => typeof require !== "undefined" ? requir
   if (typeof require !== "undefined") return require.apply(this, arguments);
   throw Error('Dynamic require of "' + x2 + '" is not supported');
 });
-var __esm = (fn, res, err) => function __init() {
-  if (err) throw err[0];
-  try {
-    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-  } catch (e2) {
-    throw err = [e2], e2;
-  }
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
 };
 var __commonJS = (cb, mod) => function __require2() {
-  try {
-    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-  } catch (e2) {
-    throw mod = 0, e2;
-  }
+  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -108,8 +99,8 @@ var require_err_helpers = __commonJS({
 var require_err_proto = __commonJS({
   "node_modules/pino-std-serializers/lib/err-proto.js"(exports, module) {
     "use strict";
-    var seen = /* @__PURE__ */ Symbol("circular-ref-tag");
-    var rawSymbol = /* @__PURE__ */ Symbol("pino-raw-err-ref");
+    var seen = Symbol("circular-ref-tag");
+    var rawSymbol = Symbol("pino-raw-err-ref");
     var pinoErrProto = Object.create({}, {
       type: {
         enumerable: true,
@@ -246,7 +237,7 @@ var require_req = __commonJS({
       mapHttpRequest,
       reqSerializer
     };
-    var rawSymbol = /* @__PURE__ */ Symbol("pino-raw-req-ref");
+    var rawSymbol = Symbol("pino-raw-req-ref");
     var pinoReqProto = Object.create({}, {
       id: {
         enumerable: true,
@@ -341,7 +332,7 @@ var require_res = __commonJS({
       mapHttpResponse,
       resSerializer
     };
-    var rawSymbol = /* @__PURE__ */ Symbol("pino-raw-res-ref");
+    var rawSymbol = Symbol("pino-raw-res-ref");
     var pinoResProto = Object.create({}, {
       statusCode: {
         enumerable: true,
@@ -423,15 +414,10 @@ var require_pino_std_serializers = __commonJS({
 var require_caller = __commonJS({
   "node_modules/pino/lib/caller.js"(exports, module) {
     "use strict";
-    var util = __require("node:util");
-    var getCallSites = util.getCallSites ?? util.getCallSite;
     function noOpPrepareStackTrace(_, stack) {
       return stack;
     }
     module.exports = function getCallers() {
-      if (getCallSites) {
-        return getCallSites().slice(2).map((callSite) => callSite.scriptName);
-      }
       const originalPrepare = Error.prepareStackTrace;
       Error.prepareStackTrace = noOpPrepareStackTrace;
       const stack = new Error().stack;
@@ -588,7 +574,7 @@ var require_redact = __commonJS({
       }
       return true;
     }
-    var PATH_NOT_FOUND = /* @__PURE__ */ Symbol("PATH_NOT_FOUND");
+    var PATH_NOT_FOUND = Symbol("PATH_NOT_FOUND");
     function getValueIfExists(obj, parts) {
       let current = obj;
       for (const part of parts) {
@@ -889,38 +875,37 @@ var require_redact = __commonJS({
 var require_symbols = __commonJS({
   "node_modules/pino/lib/symbols.js"(exports, module) {
     "use strict";
-    var setLevelSym = /* @__PURE__ */ Symbol("pino.setLevel");
-    var getLevelSym = /* @__PURE__ */ Symbol("pino.getLevel");
-    var levelValSym = /* @__PURE__ */ Symbol("pino.levelVal");
-    var levelCompSym = /* @__PURE__ */ Symbol("pino.levelComp");
-    var useLevelLabelsSym = /* @__PURE__ */ Symbol("pino.useLevelLabels");
-    var useOnlyCustomLevelsSym = /* @__PURE__ */ Symbol("pino.useOnlyCustomLevels");
-    var mixinSym = /* @__PURE__ */ Symbol("pino.mixin");
-    var lsCacheSym = /* @__PURE__ */ Symbol("pino.lsCache");
-    var chindingsSym = /* @__PURE__ */ Symbol("pino.chindings");
-    var asJsonSym = /* @__PURE__ */ Symbol("pino.asJson");
-    var writeSym = /* @__PURE__ */ Symbol("pino.write");
-    var redactFmtSym = /* @__PURE__ */ Symbol("pino.redactFmt");
-    var timeSym = /* @__PURE__ */ Symbol("pino.time");
-    var timeSliceIndexSym = /* @__PURE__ */ Symbol("pino.timeSliceIndex");
-    var streamSym = /* @__PURE__ */ Symbol("pino.stream");
-    var stringifySym = /* @__PURE__ */ Symbol("pino.stringify");
-    var stringifySafeSym = /* @__PURE__ */ Symbol("pino.stringifySafe");
-    var stringifiersSym = /* @__PURE__ */ Symbol("pino.stringifiers");
-    var endSym = /* @__PURE__ */ Symbol("pino.end");
-    var formatOptsSym = /* @__PURE__ */ Symbol("pino.formatOpts");
-    var messageKeySym = /* @__PURE__ */ Symbol("pino.messageKey");
-    var errorKeySym = /* @__PURE__ */ Symbol("pino.errorKey");
-    var nestedKeySym = /* @__PURE__ */ Symbol("pino.nestedKey");
-    var nestedKeyStrSym = /* @__PURE__ */ Symbol("pino.nestedKeyStr");
-    var mixinMergeStrategySym = /* @__PURE__ */ Symbol("pino.mixinMergeStrategy");
-    var msgPrefixSym = /* @__PURE__ */ Symbol("pino.msgPrefix");
-    var wildcardFirstSym = /* @__PURE__ */ Symbol("pino.wildcardFirst");
-    var serializersSym = /* @__PURE__ */ Symbol.for("pino.serializers");
-    var formattersSym = /* @__PURE__ */ Symbol.for("pino.formatters");
-    var hooksSym = /* @__PURE__ */ Symbol.for("pino.hooks");
-    var needsMetadataGsym = /* @__PURE__ */ Symbol.for("pino.metadata");
-    var transportUsesMultistreamSym = /* @__PURE__ */ Symbol.for("pino.transport.usesMultistream");
+    var setLevelSym = Symbol("pino.setLevel");
+    var getLevelSym = Symbol("pino.getLevel");
+    var levelValSym = Symbol("pino.levelVal");
+    var levelCompSym = Symbol("pino.levelComp");
+    var useLevelLabelsSym = Symbol("pino.useLevelLabels");
+    var useOnlyCustomLevelsSym = Symbol("pino.useOnlyCustomLevels");
+    var mixinSym = Symbol("pino.mixin");
+    var lsCacheSym = Symbol("pino.lsCache");
+    var chindingsSym = Symbol("pino.chindings");
+    var asJsonSym = Symbol("pino.asJson");
+    var writeSym = Symbol("pino.write");
+    var redactFmtSym = Symbol("pino.redactFmt");
+    var timeSym = Symbol("pino.time");
+    var timeSliceIndexSym = Symbol("pino.timeSliceIndex");
+    var streamSym = Symbol("pino.stream");
+    var stringifySym = Symbol("pino.stringify");
+    var stringifySafeSym = Symbol("pino.stringifySafe");
+    var stringifiersSym = Symbol("pino.stringifiers");
+    var endSym = Symbol("pino.end");
+    var formatOptsSym = Symbol("pino.formatOpts");
+    var messageKeySym = Symbol("pino.messageKey");
+    var errorKeySym = Symbol("pino.errorKey");
+    var nestedKeySym = Symbol("pino.nestedKey");
+    var nestedKeyStrSym = Symbol("pino.nestedKeyStr");
+    var mixinMergeStrategySym = Symbol("pino.mixinMergeStrategy");
+    var msgPrefixSym = Symbol("pino.msgPrefix");
+    var wildcardFirstSym = Symbol("pino.wildcardFirst");
+    var serializersSym = Symbol.for("pino.serializers");
+    var formattersSym = Symbol.for("pino.formatters");
+    var hooksSym = Symbol.for("pino.hooks");
+    var needsMetadataGsym = Symbol.for("pino.metadata");
     module.exports = {
       setLevelSym,
       getLevelSym,
@@ -952,8 +937,7 @@ var require_symbols = __commonJS({
       hooksSym,
       nestedKeyStrSym,
       mixinMergeStrategySym,
-      msgPrefixSym,
-      transportUsesMultistreamSym
+      msgPrefixSym
     };
   }
 });
@@ -999,10 +983,10 @@ var require_redaction = __commonJS({
         }
         o[ns].push(nextPath);
         return o;
-      }, /* @__PURE__ */ Object.create(null));
-      const result = Object.assign(/* @__PURE__ */ Object.create(null), {
+      }, {});
+      const result = {
         [redactFmtSym]: Redact({ paths, censor, serialize, strict, remove })
-      });
+      };
       const topCensor = (...args) => {
         return typeof censor === "function" ? serialize(censor(...args)) : serialize(censor);
       };
@@ -1110,7 +1094,6 @@ var require_quick_format_unescaped = __commonJS({
           lastPos = lastPos > -1 ? lastPos : 0;
           switch (f3.charCodeAt(i2 + 1)) {
             case 100:
-            // 'd'
             case 102:
               if (a >= argLen)
                 break;
@@ -1132,9 +1115,7 @@ var require_quick_format_unescaped = __commonJS({
               i2++;
               break;
             case 79:
-            // 'O'
             case 111:
-            // 'o'
             case 106:
               if (a >= argLen)
                 break;
@@ -1911,7 +1892,7 @@ var require_package = __commonJS({
   "node_modules/thread-stream/package.json"(exports, module) {
     module.exports = {
       name: "thread-stream",
-      version: "4.2.1",
+      version: "4.2.0",
       description: "A streaming way to send data to a Node.js Worker Thread",
       main: "index.js",
       types: "index.d.ts",
@@ -1922,7 +1903,7 @@ var require_package = __commonJS({
         "real-require": "^1.0.0"
       },
       devDependencies: {
-        "@types/node": "^26.1.1",
+        "@types/node": "^25.0.2",
         "@yao-pkg/pkg": "^6.0.0",
         borp: "^1.0.0",
         desm: "^1.3.0",
@@ -1932,20 +1913,15 @@ var require_package = __commonJS({
         "pino-elasticsearch": "^9.0.0",
         "sonic-boom": "^5.0.0",
         "ts-node": "^10.8.0",
-        tsd: "^0.33.0",
         typescript: "~5.7.3"
       },
       scripts: {
         build: "tsc --noEmit",
         lint: "eslint",
-        test: 'npm run lint && npm run build && npm run test:types && npm run transpile && borp --expose-gc --pattern "test/*.test.{js,mjs}"',
-        "test:ci": 'npm run lint && npm run test:types && npm run transpile && borp --expose-gc --pattern "test/*.test.{js,mjs}"',
-        "test:types": "tsd",
-        "test:yarn": 'npm run transpile && borp --expose-gc --pattern "test/*.test.js"',
+        test: 'npm run lint && npm run build && npm run transpile && borp --pattern "test/*.test.{js,mjs}"',
+        "test:ci": 'npm run lint && npm run transpile && borp --pattern "test/*.test.{js,mjs}"',
+        "test:yarn": 'npm run transpile && borp --pattern "test/*.test.js"',
         transpile: "sh ./test/ts/transpile.sh"
-      },
-      tsd: {
-        directory: "test/types"
       },
       repository: {
         type: "git",
@@ -1974,14 +1950,10 @@ var require_wait = __commonJS({
     var WAIT_MS = 1e4;
     function wait(state2, index, expected, timeout, done) {
       const max = timeout === Infinity ? Infinity : Date.now() + timeout;
-      const check = (previous) => {
+      const check = () => {
         const current = Atomics.load(state2, index);
-        if (current >= expected) {
+        if (current === expected) {
           done(null, "ok");
-          return;
-        }
-        if (previous !== void 0 && current !== previous) {
-          done(null, "not-equal");
           return;
         }
         if (max !== Infinity && Date.now() > max) {
@@ -1991,16 +1963,9 @@ var require_wait = __commonJS({
         const remaining = max === Infinity ? WAIT_MS : Math.min(WAIT_MS, Math.max(1, max - Date.now()));
         const result = Atomics.waitAsync(state2, index, current, remaining);
         if (result.async) {
-          result.value.then((res) => {
-            if (res === "ok") {
-              const latest = Atomics.load(state2, index);
-              done(null, latest >= expected ? "ok" : "not-equal");
-              return;
-            }
-            check(current);
-          });
+          result.value.then(check);
         } else {
-          setImmediate(done, null, "not-equal");
+          setImmediate(check);
         }
       };
       check();
@@ -2069,7 +2034,7 @@ var require_thread_stream = __commonJS({
     } = require_indexes();
     var buffer = __require("buffer");
     var assert = __require("assert");
-    var kImpl = /* @__PURE__ */ Symbol("kImpl");
+    var kImpl = Symbol("kImpl");
     var MAX_STRING = buffer.constants.MAX_STRING_LENGTH;
     function noop2() {
     }
@@ -2084,7 +2049,6 @@ var require_thread_stream = __commonJS({
         Atomics.store(stream[kImpl].state, READ_INDEX, 0);
         Atomics.store(stream[kImpl].state, WRITE_INDEX, 0);
       });
-      Atomics.notify(stream[kImpl].state, READ_INDEX);
     }
     var FakeWeakRef = class {
       constructor(value) {
@@ -2144,9 +2108,6 @@ var require_thread_stream = __commonJS({
     function nextFlush(stream) {
       while (true) {
         const writeIndex = Atomics.load(stream[kImpl].state, WRITE_INDEX);
-        if (stream.destroyed || writeIndex < 0) {
-          return;
-        }
         const leftover = stream[kImpl].data.length - writeIndex;
         if (leftover > 0) {
           if (stream[kImpl].bufLen === 0) {
@@ -2190,9 +2151,7 @@ var require_thread_stream = __commonJS({
       }
       switch (msg.code) {
         case "READY":
-          if (!stream[kImpl].ending) {
-            this.stream = new WeakRef2(stream);
-          }
+          this.stream = new WeakRef2(stream);
           waitForRead(stream, () => {
             stream[kImpl].ready = true;
             stream.emit("ready");
@@ -2263,8 +2222,6 @@ var require_thread_stream = __commonJS({
         this[kImpl].bufLen = 0;
         this[kImpl].flushCallbacks = /* @__PURE__ */ new Map();
         this[kImpl].nextFlushId = 0;
-        this[kImpl].flushRetainCount = 0;
-        this[kImpl].userRef = true;
         this.worker = createWorker(this, opts);
         this.on("message", (message, transferList) => {
           this.worker.postMessage(message, transferList);
@@ -2312,32 +2269,16 @@ var require_thread_stream = __commonJS({
           return;
         }
         this[kImpl].ending = true;
-        this.worker.stream = new FakeWeakRef(this);
         end(this);
       }
       flush(cb) {
-        const userCb = typeof cb === "function" ? cb : null;
-        cb = userCb || noop2;
-        if (userCb) {
-          retainWorkerForPendingFlush(this);
-        }
-        let finished = false;
-        const done = (err) => {
-          if (finished) {
-            return;
-          }
-          finished = true;
-          if (userCb) {
-            releaseWorkerForPendingFlush(this);
-          }
-          cb(err);
-        };
+        cb = typeof cb === "function" ? cb : noop2;
         flushBuffer(this, (err) => {
           if (err) {
-            process.nextTick(done, err);
+            process.nextTick(cb, err);
             return;
           }
-          requestWorkerFlush(this, done);
+          requestWorkerFlush(this, cb);
         });
       }
       flushSync() {
@@ -2348,13 +2289,9 @@ var require_thread_stream = __commonJS({
         flushSync(this);
       }
       unref() {
-        this[kImpl].userRef = false;
-        if (this[kImpl].flushRetainCount === 0) {
-          this.worker.unref();
-        }
+        this.worker.unref();
       }
       ref() {
-        this[kImpl].userRef = true;
         this.worker.ref();
       }
       get ready() {
@@ -2410,21 +2347,6 @@ var require_thread_stream = __commonJS({
         }
         cb();
       });
-    }
-    function retainWorkerForPendingFlush(stream) {
-      if (stream[kImpl].flushRetainCount === 0) {
-        stream.worker.ref();
-      }
-      stream[kImpl].flushRetainCount++;
-    }
-    function releaseWorkerForPendingFlush(stream) {
-      if (stream[kImpl].flushRetainCount === 0) {
-        return;
-      }
-      stream[kImpl].flushRetainCount--;
-      if (stream[kImpl].flushRetainCount === 0 && !stream[kImpl].userRef) {
-        stream.worker.unref();
-      }
     }
     function requestWorkerFlush(stream, cb) {
       if (stream[kImpl].destroyed) {
@@ -2578,9 +2500,6 @@ var require_thread_stream = __commonJS({
       stream[kImpl].flushing = false;
       while (stream[kImpl].bufLen !== 0) {
         const writeIndex = Atomics.load(stream[kImpl].state, WRITE_INDEX);
-        if (writeIndex < 0) {
-          throw new Error("_writeSync failed");
-        }
         const leftover = stream[kImpl].data.length - writeIndex;
         if (leftover === 0) {
           flushSync(stream);
@@ -2622,14 +2541,13 @@ var require_transport = __commonJS({
   "node_modules/pino/lib/transport.js"(exports, module) {
     "use strict";
     var { createRequire: createRequire2 } = __require("module");
-    var { existsSync: existsSync9 } = __require("node:fs");
+    var { existsSync: existsSync9 } = __require("fs");
     var getCallers = require_caller();
-    var { join: join10, isAbsolute: isAbsolute2, sep: sep2 } = __require("node:path");
-    var { fileURLToPath: fileURLToPath2 } = __require("node:url");
+    var { join: join10, isAbsolute: isAbsolute2, sep: sep2 } = __require("path");
+    var { fileURLToPath: fileURLToPath2 } = __require("url");
     var sleep4 = require_atomic_sleep();
     var onExit = require_on_exit_leak_free();
     var ThreadStream = require_thread_stream();
-    var { transportUsesMultistreamSym } = require_symbols();
     function setupOnExit(stream) {
       onExit.register(stream, autoEnd);
       onExit.registerBeforeExit(stream, flush);
@@ -2771,7 +2689,6 @@ var require_transport = __commonJS({
       const options = {
         ...fullOptions.options
       };
-      let usesMultistream = false;
       const callers = typeof caller === "string" ? [caller] : caller;
       const bundlerOverrides = typeof globalThis === "object" && Object.prototype.hasOwnProperty.call(globalThis, "__bundlerPathsOverrides") && globalThis.__bundlerPathsOverrides && typeof globalThis.__bundlerPathsOverrides === "object" ? globalThis.__bundlerPathsOverrides : /* @__PURE__ */ Object.create(null);
       let target = fullOptions.target;
@@ -2796,9 +2713,6 @@ var require_transport = __commonJS({
             };
           });
         });
-        const targetsHaveLevel = options.targets.some((t2) => t2.level != null);
-        const pipelinesHaveLevel = options.pipelines.some((p) => p.some((t2) => t2.level != null));
-        usesMultistream = options.targets.length + options.pipelines.length > 1 || targetsHaveLevel || pipelinesHaveLevel;
       } else if (pipeline2) {
         target = bundlerOverrides["pino-worker"] || join10(__dirname, "worker.js");
         options.pipelines = [pipeline2.map((dest4) => {
@@ -2816,11 +2730,7 @@ var require_transport = __commonJS({
       }
       options.pinoWillSendConfig = true;
       const name = targets || pipeline2 ? "pino.transport" : target;
-      const stream = buildStream(fixTarget(target), options, worker, sync, name);
-      if (usesMultistream) {
-        stream[transportUsesMultistreamSym] = true;
-      }
-      return stream;
+      return buildStream(fixTarget(target), options, worker, sync, name);
       function fixTarget(origin) {
         origin = bundlerOverrides[origin] || origin;
         if (isAbsolute2(origin) || origin.indexOf("file://") === 0) {
@@ -2853,7 +2763,7 @@ var require_transport = __commonJS({
 var require_tools = __commonJS({
   "node_modules/pino/lib/tools.js"(exports, module) {
     "use strict";
-    var diagChan = __require("node:diagnostics_channel");
+    var diagChan = __require("diagnostics_channel");
     var format = require_quick_format_unescaped();
     var { mapHttpRequest, mapHttpResponse } = require_pino_std_serializers();
     var SonicBoom = require_sonic_boom();
@@ -2984,7 +2894,6 @@ var require_tools = __commonJS({
               if (Number.isFinite(value) === false) {
                 value = null;
               }
-            // this case explicitly falls through to the next one
             case "boolean":
               if (stringifier) value = stringifier(value);
               break;
@@ -3010,7 +2919,6 @@ var require_tools = __commonJS({
             if (Number.isFinite(value) === false) {
               value = null;
             }
-          // this case explicitly falls through to the next one
           case "boolean":
             if (stringifier) value = stringifier(value);
             msgStr = ',"' + messageKey + '":' + value;
@@ -3047,7 +2955,7 @@ var require_tools = __commonJS({
           value = serializers[key] ? serializers[key](value) : value;
           value = (stringifiers[key] || wildcardStringifier || stringify2)(value, stringifySafe);
           if (value === void 0) continue;
-          data += "," + asString(key) + ":" + value;
+          data += ',"' + key + '":' + value;
         }
       }
       return data;
@@ -3117,7 +3025,7 @@ var require_tools = __commonJS({
           stream = transport({ caller, ...opts.transport, levels: customLevels });
         }
         opts = Object.assign({}, defaultOptions, opts);
-        opts.serializers = Object.assign(/* @__PURE__ */ Object.create(null), defaultOptions.serializers, opts.serializers);
+        opts.serializers = Object.assign({}, defaultOptions.serializers, opts.serializers);
         opts.formatters = Object.assign({}, defaultOptions.formatters, opts.formatters);
         if (opts.prettyPrint) {
           throw new Error("prettyPrint option is no longer supported, see the pino-pretty package (https://github.com/pinojs/pino-pretty)");
@@ -3397,7 +3305,7 @@ var require_levels = __commonJS({
 var require_meta = __commonJS({
   "node_modules/pino/lib/meta.js"(exports, module) {
     "use strict";
-    module.exports = { version: "10.4.0" };
+    module.exports = { version: "10.3.1" };
   }
 });
 
@@ -3405,7 +3313,7 @@ var require_meta = __commonJS({
 var require_proto = __commonJS({
   "node_modules/pino/lib/proto.js"(exports, module) {
     "use strict";
-    var { EventEmitter: EventEmitter2 } = __require("node:events");
+    var { EventEmitter: EventEmitter2 } = __require("events");
     var {
       lsCacheSym,
       levelValSym,
@@ -3896,7 +3804,6 @@ ${originalIndentation}`;
             if (bigint) {
               return String(value);
             }
-          // fallthrough
           default:
             return fail ? fail(value) : void 0;
         }
@@ -3987,7 +3894,6 @@ ${originalIndentation}`;
             if (bigint) {
               return String(value);
             }
-          // fallthrough
           default:
             return fail ? fail(value) : void 0;
         }
@@ -4099,7 +4005,6 @@ ${originalIndentation}`;
             if (bigint) {
               return String(value);
             }
-          // fallthrough
           default:
             return fail ? fail(value) : void 0;
         }
@@ -4195,7 +4100,6 @@ ${originalIndentation}`;
             if (bigint) {
               return String(value);
             }
-          // fallthrough
           default:
             return fail ? fail(value) : void 0;
         }
@@ -4231,7 +4135,7 @@ ${originalIndentation}`;
 var require_multistream = __commonJS({
   "node_modules/pino/lib/multistream.js"(exports, module) {
     "use strict";
-    var metadata = /* @__PURE__ */ Symbol.for("pino.metadata");
+    var metadata = Symbol.for("pino.metadata");
     var { DEFAULT_LEVELS } = require_constants();
     var DEFAULT_INFO_LEVEL = DEFAULT_LEVELS.info;
     function multistream(streamsArray, opts) {
@@ -4267,7 +4171,7 @@ var require_multistream = __commonJS({
       return res;
       function write(data) {
         let dest4;
-        const level = typeof this.lastLevel === "string" ? (this.streamLevels || streamLevels)[this.lastLevel] : this.lastLevel;
+        const level = this.lastLevel;
         const { streams } = this;
         let recordedLevel = 0;
         let stream;
@@ -4311,7 +4215,7 @@ var require_multistream = __commonJS({
       }
       function add(dest4) {
         if (!dest4) {
-          return this;
+          return res;
         }
         const isStream = typeof dest4.write === "function" || dest4.stream;
         const stream_ = dest4.write ? dest4 : dest4.stream;
@@ -4338,7 +4242,7 @@ var require_multistream = __commonJS({
         streams.unshift(dest_);
         streams.sort(compareByLevel);
         this.minLevel = streams[0].level;
-        return this;
+        return res;
       }
       function remove(id) {
         const { streams } = this;
@@ -4348,7 +4252,7 @@ var require_multistream = __commonJS({
           streams.sort(compareByLevel);
           this.minLevel = streams.length > 0 ? streams[0].level : -1;
         }
-        return this;
+        return res;
       }
       function end() {
         for (const { stream } of this.streams) {
@@ -4370,14 +4274,12 @@ var require_multistream = __commonJS({
           write,
           add,
           remove,
-          emit,
-          flushSync,
-          end,
           minLevel: level,
           streams,
           clone: clone2,
-          [metadata]: true,
-          streamLevels
+          emit,
+          flushSync,
+          [metadata]: true
         };
       }
     }
@@ -4401,7 +4303,7 @@ var require_multistream = __commonJS({
 var require_pino = __commonJS({
   "node_modules/pino/pino.js"(exports, module) {
     "use strict";
-    var os18 = __require("node:os");
+    var os18 = __require("os");
     var stdSerializers = require_pino_std_serializers();
     var caller = require_caller();
     var redaction = require_redaction();
@@ -4444,8 +4346,7 @@ var require_pino = __commonJS({
       hooksSym,
       nestedKeyStrSym,
       mixinMergeStrategySym,
-      msgPrefixSym,
-      transportUsesMultistreamSym
+      msgPrefixSym
     } = symbols;
     var { epochTime, nullTime } = time;
     var { pid } = process;
@@ -4524,7 +4425,7 @@ var require_pino = __commonJS({
       const stringifyFn = stringify.bind({
         [stringifySafeSym]: stringifySafe
       });
-      const stringifiers = redact ? Object.assign(/* @__PURE__ */ Object.create(null), redaction(redact, stringifyFn)) : /* @__PURE__ */ Object.create(null);
+      const stringifiers = redact ? redaction(redact, stringifyFn) : {};
       const formatOpts = redact ? { stringify: stringifiers[redactFmtSym] } : { stringify: stringifyFn };
       const end = "}" + (crlf ? "\r\n" : "\n");
       const coreChindings = asChindings.bind(null, {
@@ -4550,26 +4451,6 @@ var require_pino = __commonJS({
       if (msgPrefix && typeof msgPrefix !== "string") throw Error(`Unknown msgPrefix type "${typeof msgPrefix}" - expected "string"`);
       assertDefaultLevelFound(level, customLevels, useOnlyCustomLevels);
       const levels = mappings(customLevels, useOnlyCustomLevels);
-      if (stream && stream[transportUsesMultistreamSym] === true) {
-        let sampleLabel = typeof level === "string" ? level : void 0;
-        if (!sampleLabel || levels[sampleLabel] === void 0) {
-          sampleLabel = Object.keys(levels)[0];
-        }
-        const sampleNumber = levels[sampleLabel];
-        let ok = false;
-        try {
-          const formatted = formatters.level(sampleLabel, sampleNumber);
-          ok = formatted && typeof formatted === "object" && formatted.level === sampleNumber;
-        } catch {
-          ok = false;
-        }
-        if (!ok) {
-          process.emitWarning(
-            'custom formatters.level detected with multiple transport targets/pipelines; ensure logs include a numeric "level" field or they may be dropped',
-            { code: "PINO_TRANSPORT_MULTI_TARGETS_LEVEL_FORMATTER" }
-          );
-        }
-      }
       if (typeof stream.emit === "function") {
         stream.emit("message", { code: "PINO_CONFIG", config: { levels, messageKey, errorKey } });
       }
@@ -5256,10 +5137,10 @@ var require_constants2 = __commonJS({
       EMPTY_BUFFER: Buffer.alloc(0),
       GUID: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
       hasBlob,
-      kForOnEventAttribute: /* @__PURE__ */ Symbol("kIsForOnEventAttribute"),
-      kListener: /* @__PURE__ */ Symbol("kListener"),
-      kStatusCode: /* @__PURE__ */ Symbol("status-code"),
-      kWebSocket: /* @__PURE__ */ Symbol("websocket"),
+      kForOnEventAttribute: Symbol("kIsForOnEventAttribute"),
+      kListener: Symbol("kListener"),
+      kStatusCode: Symbol("status-code"),
+      kWebSocket: Symbol("websocket"),
       NOOP: () => {
       }
     };
@@ -5270,37 +5151,12 @@ var require_constants2 = __commonJS({
 var require_buffer_util = __commonJS({
   "node_modules/ws/lib/buffer-util.js"(exports, module) {
     "use strict";
-    var { websocketMask, websocketUnmask } = __require("http");
-    var {
-      types: { isAnyArrayBuffer }
-    } = __require("util");
     var { EMPTY_BUFFER } = require_constants2();
     var FastBuffer = Buffer[Symbol.species];
     function concat(list, totalLength) {
       if (list.length === 0) return EMPTY_BUFFER;
       if (list.length === 1) return list[0];
       const target = Buffer.allocUnsafe(totalLength);
-      let offset = 0;
-      for (let i2 = 0; i2 < list.length; i2++) {
-        const buf = list[i2];
-        target.set(buf, offset);
-        offset += buf.length;
-      }
-      if (offset < totalLength) {
-        return new FastBuffer(target.buffer, target.byteOffset, offset);
-      }
-      return target;
-    }
-    function concatSlow(list, totalLength) {
-      if (list.length === 0) return EMPTY_BUFFER;
-      if (list.length === 1) {
-        const buf = list[0];
-        if (buf.length === buf.buffer.byteLength) return buf;
-        const target2 = Buffer.allocUnsafeSlow(buf.length);
-        target2.set(buf);
-        return target2;
-      }
-      const target = Buffer.allocUnsafeSlow(totalLength);
       let offset = 0;
       for (let i2 = 0; i2 < list.length; i2++) {
         const buf = list[i2];
@@ -5332,7 +5188,7 @@ var require_buffer_util = __commonJS({
       toBuffer.readOnly = true;
       if (Buffer.isBuffer(data)) return data;
       let buf;
-      if (isAnyArrayBuffer(data)) {
+      if (data instanceof ArrayBuffer) {
         buf = new FastBuffer(data);
       } else if (ArrayBuffer.isView(data)) {
         buf = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
@@ -5344,22 +5200,12 @@ var require_buffer_util = __commonJS({
     }
     module.exports = {
       concat,
-      concatSlow,
       mask: _mask,
       toArrayBuffer,
       toBuffer,
       unmask: _unmask
     };
-    if (websocketMask) {
-      module.exports.mask = function(source, mask, output, offset, length) {
-        if (length < 24) _mask(source, mask, output, offset, length);
-        else websocketMask(source, mask, output, offset, length);
-      };
-      module.exports.unmask = function(buffer, mask) {
-        if (buffer.length < 24) _unmask(buffer, mask);
-        else websocketUnmask(buffer, mask);
-      };
-    } else if (!process.env.WS_NO_BUFFER_UTIL) {
+    if (!process.env.WS_NO_BUFFER_UTIL) {
       try {
         const bufferUtil = __require("bufferutil");
         module.exports.mask = function(source, mask, output, offset, length) {
@@ -5380,8 +5226,8 @@ var require_buffer_util = __commonJS({
 var require_limiter = __commonJS({
   "node_modules/ws/lib/limiter.js"(exports, module) {
     "use strict";
-    var kDone = /* @__PURE__ */ Symbol("kDone");
-    var kRun = /* @__PURE__ */ Symbol("kRun");
+    var kDone = Symbol("kDone");
+    var kRun = Symbol("kRun");
     var Limiter = class {
       /**
        * Creates a new `Limiter`.
@@ -5436,12 +5282,11 @@ var require_permessage_deflate = __commonJS({
     var { kStatusCode } = require_constants2();
     var FastBuffer = Buffer[Symbol.species];
     var TRAILER = Buffer.from([0, 0, 255, 255]);
-    var kPerMessageDeflate = /* @__PURE__ */ Symbol("permessage-deflate");
-    var kTotalLength = /* @__PURE__ */ Symbol("total-length");
-    var kCallback = /* @__PURE__ */ Symbol("callback");
-    var kBuffers = /* @__PURE__ */ Symbol("buffers");
-    var kError = /* @__PURE__ */ Symbol("error");
-    var windowBitsRegex = /^(?:[89]|1[0-5])$/;
+    var kPerMessageDeflate = Symbol("permessage-deflate");
+    var kTotalLength = Symbol("total-length");
+    var kCallback = Symbol("callback");
+    var kBuffers = Symbol("buffers");
+    var kError = Symbol("error");
     var zlibLimiter;
     var PerMessageDeflate2 = class {
       /**
@@ -5514,7 +5359,7 @@ var require_permessage_deflate = __commonJS({
       /**
        * Accept an extension negotiation offer/response.
        *
-       * @param {Array} configurations The extension negotiation offers/response
+       * @param {Array} configurations The extension negotiation offers/reponse
        * @return {Object} Accepted configuration
        * @public
        */
@@ -5588,19 +5433,9 @@ var require_permessage_deflate = __commonJS({
        * @private
        */
       acceptAsClient(response) {
-        if (response.length > 1) {
-          throw new Error("Multiple extension negotiation responses");
-        }
         const params = response[0];
-        if (!params.client_no_context_takeover) {
-          if (this._options.clientNoContextTakeover) {
-            params.client_no_context_takeover = true;
-          }
-        } else if (this._options.clientNoContextTakeover === false) {
+        if (this._options.clientNoContextTakeover === false && params.client_no_context_takeover) {
           throw new Error('Unexpected parameter "client_no_context_takeover"');
-        }
-        if (this._options.serverNoContextTakeover && !params.server_no_context_takeover) {
-          throw new Error('Missing parameter "server_no_context_takeover"');
         }
         if (!params.client_max_window_bits) {
           if (typeof this._options.clientMaxWindowBits === "number") {
@@ -5611,15 +5446,12 @@ var require_permessage_deflate = __commonJS({
             'Unexpected or invalid parameter "client_max_window_bits"'
           );
         }
-        if (typeof this._options.serverMaxWindowBits === "number" && (!params.server_max_window_bits || params.server_max_window_bits > this._options.serverMaxWindowBits)) {
-          throw new Error('Missing or invalid parameter "server_max_window_bits"');
-        }
         return params;
       }
       /**
        * Normalize parameters.
        *
-       * @param {Array} configurations The extension negotiation offers/response
+       * @param {Array} configurations The extension negotiation offers/reponse
        * @return {Array} The offers/response with normalized parameters
        * @private
        */
@@ -5633,24 +5465,26 @@ var require_permessage_deflate = __commonJS({
             value = value[0];
             if (key === "client_max_window_bits") {
               if (value !== true) {
-                if (!windowBitsRegex.test(value)) {
+                const num = +value;
+                if (!Number.isInteger(num) || num < 8 || num > 15) {
                   throw new TypeError(
                     `Invalid value for parameter "${key}": ${value}`
                   );
                 }
-                value = +value;
+                value = num;
               } else if (!this._isServer) {
                 throw new TypeError(
                   `Invalid value for parameter "${key}": ${value}`
                 );
               }
             } else if (key === "server_max_window_bits") {
-              if (!windowBitsRegex.test(value)) {
+              const num = +value;
+              if (!Number.isInteger(num) || num < 8 || num > 15) {
                 throw new TypeError(
                   `Invalid value for parameter "${key}": ${value}`
                 );
               }
-              value = +value;
+              value = num;
             } else if (key === "client_no_context_takeover" || key === "server_no_context_takeover") {
               if (value !== true) {
                 throw new TypeError(
@@ -5731,8 +5565,10 @@ var require_permessage_deflate = __commonJS({
             callback(err);
             return;
           }
-          const concat = fin ? bufferUtil.concat : bufferUtil.concatSlow;
-          const data2 = concat(this._inflate[kBuffers], this._inflate[kTotalLength]);
+          const data2 = bufferUtil.concat(
+            this._inflate[kBuffers],
+            this._inflate[kTotalLength]
+          );
           if (this._inflate._readableState.endEmitted) {
             this._inflate.close();
             this._inflate = null;
@@ -6100,10 +5936,7 @@ var require_receiver = __commonJS({
        * @private
        */
       _write(chunk, encoding, cb) {
-        if (this._errored || this._opcode === 8 && this._state === GET_INFO) {
-          cb();
-          return;
-        }
+        if (this._opcode === 8 && this._state == GET_INFO) return cb();
         if (this._maxBufferedChunks > 0 && this._buffers.length >= this._maxBufferedChunks) {
           cb(
             this.createError(
@@ -6129,15 +5962,7 @@ var require_receiver = __commonJS({
        */
       consume(n) {
         this._bufferedBytes -= n;
-        if (n === this._buffers[0].length) {
-          const buf = this._buffers.shift();
-          if (!this._fin && !this._compressed && this._state === GET_DATA && buf.length !== buf.buffer.byteLength) {
-            const dst2 = Buffer.allocUnsafeSlow(n);
-            dst2.set(buf);
-            return dst2;
-          }
-          return buf;
-        }
+        if (n === this._buffers[0].length) return this._buffers.shift();
         if (n < this._buffers[0].length) {
           const buf = this._buffers[0];
           this._buffers[0] = new FastBuffer(
@@ -6145,19 +5970,9 @@ var require_receiver = __commonJS({
             buf.byteOffset + n,
             buf.length - n
           );
-          if (!this._fin && !this._compressed && this._state === GET_DATA) {
-            const dst2 = Buffer.allocUnsafeSlow(n);
-            dst2.set(new Uint8Array(buf.buffer, buf.byteOffset, n));
-            return dst2;
-          }
           return new FastBuffer(buf.buffer, buf.byteOffset, n);
         }
-        let dst;
-        if (!this._fin && !this._compressed && this._state === GET_DATA) {
-          dst = Buffer.allocUnsafeSlow(n);
-        } else {
-          dst = Buffer.allocUnsafe(n);
-        }
+        const dst = Buffer.allocUnsafe(n);
         do {
           const buf = this._buffers[0];
           const offset = dst.length - n;
@@ -6219,17 +6034,7 @@ var require_receiver = __commonJS({
           this._loop = false;
           return;
         }
-        let buf = this._buffers[0];
-        if (buf.length > 2) {
-          this._bufferedBytes -= 2;
-          this._buffers[0] = new FastBuffer(
-            buf.buffer,
-            buf.byteOffset + 2,
-            buf.length - 2
-          );
-        } else {
-          buf = this.consume(2);
-        }
+        const buf = this.consume(2);
         if ((buf[0] & 48) !== 0) {
           const error = this.createError(
             RangeError,
@@ -6463,7 +6268,6 @@ var require_receiver = __commonJS({
             unmask(data, this._mask);
           }
         }
-        this._mask = void 0;
         if (this._opcode > 7) {
           this.controlMessage(data, cb);
           return;
@@ -6688,7 +6492,7 @@ var require_sender = __commonJS({
     var { EMPTY_BUFFER, kWebSocket, NOOP } = require_constants2();
     var { isBlob: isBlob2, isValidStatusCode } = require_validation();
     var { mask: applyMask, toBuffer } = require_buffer_util();
-    var kByteLength = /* @__PURE__ */ Symbol("kByteLength");
+    var kByteLength = Symbol("kByteLength");
     var maskBuffer = Buffer.alloc(4);
     var RANDOM_POOL_SIZE = 8 * 1024;
     var randomPool;
@@ -6796,15 +6600,12 @@ var require_sender = __commonJS({
           target[2] = target[3] = 0;
           target.writeUIntBE(dataLength, 4, 6);
         }
-        if (!options.mask) {
-          return dataLength ? [target, data] : [target];
-        }
+        if (!options.mask) return [target, data];
         target[1] |= 128;
         target[offset - 4] = mask[0];
         target[offset - 3] = mask[1];
         target[offset - 2] = mask[2];
         target[offset - 1] = mask[3];
-        if (!dataLength) return [target];
         if (skipMasking) return [target, data];
         if (merge) {
           applyMask(data, mask, target, offset, dataLength);
@@ -7176,14 +6977,14 @@ var require_event_target = __commonJS({
   "node_modules/ws/lib/event-target.js"(exports, module) {
     "use strict";
     var { kForOnEventAttribute, kListener } = require_constants2();
-    var kCode = /* @__PURE__ */ Symbol("kCode");
-    var kData = /* @__PURE__ */ Symbol("kData");
-    var kError = /* @__PURE__ */ Symbol("kError");
-    var kMessage = /* @__PURE__ */ Symbol("kMessage");
-    var kReason = /* @__PURE__ */ Symbol("kReason");
-    var kTarget = /* @__PURE__ */ Symbol("kTarget");
-    var kType = /* @__PURE__ */ Symbol("kType");
-    var kWasClean = /* @__PURE__ */ Symbol("kWasClean");
+    var kCode = Symbol("kCode");
+    var kData = Symbol("kData");
+    var kError = Symbol("kError");
+    var kMessage = Symbol("kMessage");
+    var kReason = Symbol("kReason");
+    var kTarget = Symbol("kTarget");
+    var kType = Symbol("kType");
+    var kWasClean = Symbol("kWasClean");
     var Event = class {
       /**
        * Create a new `Event`.
@@ -7561,7 +7362,6 @@ var require_websocket = __commonJS({
     var https5 = __require("https");
     var http6 = __require("http");
     var net = __require("net");
-    var querystring = __require("querystring");
     var tls = __require("tls");
     var { randomBytes: randomBytes2, createHash: createHash6 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
@@ -7586,7 +7386,7 @@ var require_websocket = __commonJS({
     } = require_event_target();
     var { format, parse } = require_extension();
     var { toBuffer } = require_buffer_util();
-    var kAborted = /* @__PURE__ */ Symbol("kAborted");
+    var kAborted = Symbol("kAborted");
     var protocolVersions = [8, 13];
     var readyStates = ["CONNECTING", "OPEN", "CLOSING", "CLOSED"];
     var subprotocolRegex = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
@@ -7640,17 +7440,12 @@ var require_websocket = __commonJS({
               protocols = [protocols];
             }
           }
-          options = initAsClient(this, address, protocols, options);
+          initAsClient(this, address, protocols, options);
         } else {
+          this._autoPong = options.autoPong;
+          this._closeTimeout = options.closeTimeout;
           this._isServer = true;
         }
-        if (options.autoPong) {
-          this._autoPong = true;
-          this._autoPongComplete = () => autoPongComplete(this);
-          this._pendingAutoPongs = 0;
-          this._maxPendingAutoPongs = options.maxPendingAutoPongs | 0;
-        }
-        this._closeTimeout = options.closeTimeout;
       }
       /**
        * For historical reasons, the custom "nodebuffer" type is used by the default
@@ -8061,7 +7856,6 @@ var require_websocket = __commonJS({
         maxBufferedChunks: 256 * 1024,
         maxFragments: 16 * 1024,
         maxPayload: 100 * 1024 * 1024,
-        maxPendingAutoPongs: 60,
         skipUTF8Validation: false,
         perMessageDeflate: true,
         followRedirects: false,
@@ -8077,6 +7871,8 @@ var require_websocket = __commonJS({
         path: void 0,
         port: void 0
       };
+      websocket._autoPong = opts.autoPong;
+      websocket._closeTimeout = opts.closeTimeout;
       if (!protocolVersions.includes(opts.protocolVersion)) {
         throw new RangeError(
           `Unsupported protocol version: ${opts.protocolVersion} (supported versions: ${protocolVersions.join(", ")})`
@@ -8092,9 +7888,10 @@ var require_websocket = __commonJS({
           throw new SyntaxError(`Invalid URL: ${address}`);
         }
       }
-      if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
-        parsedUrl = new URL4(parsedUrl);
-        parsedUrl.protocol = parsedUrl.protocol === "http:" ? "ws:" : "wss:";
+      if (parsedUrl.protocol === "http:") {
+        parsedUrl.protocol = "ws:";
+      } else if (parsedUrl.protocol === "https:") {
+        parsedUrl.protocol = "wss:";
       }
       websocket._url = parsedUrl.href;
       const isSecure = parsedUrl.protocol === "wss:";
@@ -8163,19 +7960,12 @@ var require_websocket = __commonJS({
         }
       }
       if (parsedUrl.username || parsedUrl.password) {
-        const username = querystring.unescape(parsedUrl.username);
-        const password = querystring.unescape(parsedUrl.password);
-        opts.auth = `${username}:${password}`;
+        opts.auth = `${parsedUrl.username}:${parsedUrl.password}`;
       }
       if (isIpcUrl) {
-        const i2 = opts.path.indexOf(":");
-        if (i2 === -1) {
-          opts.socketPath = opts.path;
-          opts.path = "";
-        } else {
-          opts.socketPath = opts.path.slice(0, i2);
-          opts.path = opts.path.slice(i2 + 1);
-        }
+        const parts = opts.path.split(":");
+        opts.socketPath = parts[0];
+        opts.path = parts[1];
       }
       let req;
       if (opts.followRedirects) {
@@ -8202,13 +7992,7 @@ var require_websocket = __commonJS({
         if (opts.auth && !options.headers.authorization) {
           options.headers.authorization = "Basic " + Buffer.from(opts.auth).toString("base64");
         }
-        try {
-          req = websocket._req = request(opts);
-        } catch (err) {
-          if (websocket._redirects === 0) throw err;
-          emitErrorAndClose(websocket, err);
-          return;
-        }
+        req = websocket._req = request(opts);
         if (websocket._redirects) {
           websocket.emit("redirect", websocket.url, req);
         }
@@ -8225,16 +8009,7 @@ var require_websocket = __commonJS({
         req = websocket._req = null;
         emitErrorAndClose(websocket, err);
       });
-      req.on("information", (info) => {
-        if (req[kAborted]) return;
-        abortHandshake(
-          websocket,
-          req,
-          `Unexpected server response: ${info.statusCode}`
-        );
-      });
       req.on("response", (res) => {
-        if (req[kAborted]) return;
         const location = res.headers.location;
         const statusCode = res.statusCode;
         if (location && opts.followRedirects && statusCode >= 300 && statusCode < 400) {
@@ -8261,7 +8036,6 @@ var require_websocket = __commonJS({
         }
       });
       req.on("upgrade", (res, socket, head) => {
-        if (req[kAborted]) return;
         websocket.emit("upgrade", res);
         if (websocket.readyState !== WebSocket2.CONNECTING) return;
         req = websocket._req = null;
@@ -8335,7 +8109,6 @@ var require_websocket = __commonJS({
       } else {
         req.end();
       }
-      return opts;
     }
     function emitErrorAndClose(websocket, err) {
       websocket._readyState = WebSocket2.CLOSING;
@@ -8387,13 +8160,8 @@ var require_websocket = __commonJS({
     function receiverOnConclude(code, reason) {
       const websocket = this[kWebSocket];
       websocket._closeFrameReceived = true;
+      websocket._closeMessage = reason;
       websocket._closeCode = code;
-      if (reason.length === 0) {
-        websocket._closeMessage = EMPTY_BUFFER;
-      } else {
-        websocket._closeMessage = Buffer.allocUnsafeSlow(reason.length);
-        websocket._closeMessage.set(reason);
-      }
       if (websocket._socket[kWebSocket] === void 0) return;
       websocket._socket.removeListener("data", socketOnData);
       process.nextTick(resume, websocket._socket);
@@ -8424,18 +8192,8 @@ var require_websocket = __commonJS({
     }
     function receiverOnPing(data) {
       const websocket = this[kWebSocket];
-      if (websocket._autoPong && websocket.readyState === WebSocket2.OPEN) {
-        if (websocket._maxPendingAutoPongs > 0 && websocket._pendingAutoPongs >= websocket._maxPendingAutoPongs) {
-          websocket.terminate();
-        } else {
-          websocket._pendingAutoPongs++;
-          websocket.pong(data, !this._isServer, websocket._autoPongComplete);
-        }
-      }
+      if (websocket._autoPong) websocket.pong(data, !this._isServer, NOOP);
       websocket.emit("ping", data);
-    }
-    function autoPongComplete(websocket) {
-      websocket._pendingAutoPongs--;
     }
     function receiverOnPong(data) {
       this[kWebSocket].emit("pong", data);
@@ -8690,8 +8448,6 @@ var require_websocket_server = __commonJS({
        *     fragments
        * @param {Number} [options.maxPayload=104857600] The maximum allowed message
        *     size
-       * @param {Number} [options.maxPendingAutoPongs=60] The maximum number of
-       *     pending automatic pongs
        * @param {Boolean} [options.noServer=false] Enable no server mode
        * @param {String} [options.path] Accept only connections matching this path
        * @param {(Boolean|Object)} [options.perMessageDeflate=false] Enable/disable
@@ -8714,7 +8470,6 @@ var require_websocket_server = __commonJS({
           maxBufferedChunks: 256 * 1024,
           maxFragments: 16 * 1024,
           maxPayload: 100 * 1024 * 1024,
-          maxPendingAutoPongs: 60,
           skipUTF8Validation: false,
           perMessageDeflate: false,
           handleProtocols: null,
@@ -8740,10 +8495,8 @@ var require_websocket_server = __commonJS({
           this._server = http6.createServer((req, res) => {
             const body = http6.STATUS_CODES[426];
             res.writeHead(426, {
-              Connection: "Upgrade",
               "Content-Length": body.length,
-              "Content-Type": "text/plain",
-              Upgrade: "websocket"
+              "Content-Type": "text/plain"
             });
             res.end(body);
           });
@@ -8861,12 +8614,10 @@ var require_websocket_server = __commonJS({
         socket.on("error", socketOnError);
         const key = req.headers["sec-websocket-key"];
         const upgrade = req.headers.upgrade;
-        const version = req.headers["sec-websocket-version"];
+        const version = +req.headers["sec-websocket-version"];
         if (req.method !== "GET") {
           const message = "Invalid HTTP method";
-          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message, {
-            Allow: "GET"
-          });
+          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message);
           return;
         }
         if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
@@ -8879,7 +8630,7 @@ var require_websocket_server = __commonJS({
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
           return;
         }
-        if (version !== "13" && version !== "8") {
+        if (version !== 13 && version !== 8) {
           const message = "Missing or invalid Sec-WebSocket-Version header";
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message, {
             "Sec-WebSocket-Version": "13, 8"
@@ -8923,7 +8674,7 @@ var require_websocket_server = __commonJS({
         }
         if (this.options.verifyClient) {
           const info = {
-            origin: req.headers[`${version === "8" ? "sec-websocket-origin" : "origin"}`],
+            origin: req.headers[`${version === 8 ? "sec-websocket-origin" : "origin"}`],
             secure: !!(req.socket.authorized || req.socket.encrypted),
             req
           };
@@ -9088,11 +8839,6 @@ var init_heartbeat = __esm({
         this.log = logFn ?? ((msg, ...args) => logger.log(msg, ...args));
         this.error = errorFn ?? ((msg, ...args) => logger.error(msg, ...args));
       }
-      ws;
-      config;
-      onTimeout;
-      serverName;
-      onHeartbeatSuccess;
       intervalTimer = null;
       timeoutTimer = null;
       lastPongTime = 0;
@@ -9242,8 +8988,6 @@ var init_websocket = __esm({
         this.error = (msg, ...args) => logger.error(msg, ...args);
         this.messageQueue = new MessageQueue(this.log);
       }
-      config;
-      runtime;
       ws = null;
       state = {
         connected: false,
@@ -10143,7 +9887,7 @@ var require_ponyfill_es2018 = __commonJS({
   "node_modules/web-streams-polyfill/dist/ponyfill.es2018.js"(exports, module) {
     (function(global2, factory) {
       typeof exports === "object" && typeof module !== "undefined" ? factory(exports) : typeof define === "function" && define.amd ? define(["exports"], factory) : (global2 = typeof globalThis !== "undefined" ? globalThis : global2 || self, factory(global2.WebStreamsPolyfill = {}));
-    })(exports, (function(exports2) {
+    })(exports, function(exports2) {
       "use strict";
       function noop2() {
         return void 0;
@@ -10303,11 +10047,11 @@ var require_ponyfill_es2018 = __commonJS({
           return front._elements[cursor];
         }
       }
-      const AbortSteps = /* @__PURE__ */ Symbol("[[AbortSteps]]");
-      const ErrorSteps = /* @__PURE__ */ Symbol("[[ErrorSteps]]");
-      const CancelSteps = /* @__PURE__ */ Symbol("[[CancelSteps]]");
-      const PullSteps = /* @__PURE__ */ Symbol("[[PullSteps]]");
-      const ReleaseSteps = /* @__PURE__ */ Symbol("[[ReleaseSteps]]");
+      const AbortSteps = Symbol("[[AbortSteps]]");
+      const ErrorSteps = Symbol("[[ErrorSteps]]");
+      const CancelSteps = Symbol("[[CancelSteps]]");
+      const PullSteps = Symbol("[[PullSteps]]");
+      const ReleaseSteps = Symbol("[[ReleaseSteps]]");
       function ReadableStreamReaderGenericInitialize(reader, stream) {
         reader._ownerReadableStream = stream;
         stream._reader = reader;
@@ -10748,9 +10492,9 @@ var require_ponyfill_es2018 = __commonJS({
         const syncIterable = {
           [Symbol.iterator]: () => syncIteratorRecord.iterator
         };
-        const asyncIterator = (async function* () {
+        const asyncIterator = async function* () {
           return yield* syncIterable;
-        })();
+        }();
         const nextMethod = asyncIterator.next;
         return { iterator: asyncIterator, nextMethod, done: false };
       }
@@ -14409,7 +14153,7 @@ var require_ponyfill_es2018 = __commonJS({
       exports2.WritableStream = WritableStream;
       exports2.WritableStreamDefaultController = WritableStreamDefaultController;
       exports2.WritableStreamDefaultWriter = WritableStreamDefaultWriter;
-    }));
+    });
   }
 });
 
@@ -14419,12 +14163,12 @@ var require_streams = __commonJS({
     var POOL_SIZE2 = 65536;
     if (!globalThis.ReadableStream) {
       try {
-        const process2 = __require("node:process");
+        const process2 = __require("process");
         const { emitWarning } = process2;
         try {
           process2.emitWarning = () => {
           };
-          Object.assign(globalThis, __require("node:stream/web"));
+          Object.assign(globalThis, __require("stream/web"));
           process2.emitWarning = emitWarning;
         } catch (error) {
           process2.emitWarning = emitWarning;
@@ -14889,7 +14633,7 @@ var require_node_domexception = __commonJS({
 });
 
 // node_modules/fetch-blob/from.js
-import { statSync as statSync2, createReadStream, promises as fs } from "node:fs";
+import { statSync as statSync2, createReadStream, promises as fs } from "fs";
 var import_node_domexception, stat;
 var init_from = __esm({
   "node_modules/fetch-blob/from.js"() {
@@ -15123,7 +14867,6 @@ var init_multipart_parser = __esm({
               state2 = S.HEADER_FIELD;
               mark("onHeaderField");
               index = 0;
-            // falls through
             case S.HEADER_FIELD:
               if (c === CR) {
                 clear("onHeaderField");
@@ -15153,7 +14896,6 @@ var init_multipart_parser = __esm({
               }
               mark("onHeaderValue");
               state2 = S.HEADER_VALUE;
-            // falls through
             case S.HEADER_VALUE:
               if (c === CR) {
                 dataCallback("onHeaderValue", true);
@@ -15177,7 +14919,6 @@ var init_multipart_parser = __esm({
             case S.PART_DATA_START:
               state2 = S.PART_DATA;
               mark("onPartData");
-            // falls through
             case S.PART_DATA:
               previousIndex = index;
               if (index === 0) {
@@ -15263,9 +15004,9 @@ var init_multipart_parser = __esm({
 });
 
 // node_modules/node-fetch/src/body.js
-import Stream, { PassThrough } from "node:stream";
-import { types, deprecate, promisify } from "node:util";
-import { Buffer as Buffer2 } from "node:buffer";
+import Stream, { PassThrough } from "stream";
+import { types, deprecate, promisify } from "util";
+import { Buffer as Buffer2 } from "buffer";
 async function consumeBody(data) {
   if (data[INTERNALS].disturbed) {
     throw new TypeError(`body used already for: ${data.url}`);
@@ -15319,7 +15060,7 @@ var init_body = __esm({
     init_base();
     init_is();
     pipeline = promisify(Stream.pipeline);
-    INTERNALS = /* @__PURE__ */ Symbol("Body internals");
+    INTERNALS = Symbol("Body internals");
     Body = class {
       constructor(body, {
         size = 0
@@ -15521,8 +15262,8 @@ var init_body = __esm({
 });
 
 // node_modules/node-fetch/src/headers.js
-import { types as types2 } from "node:util";
-import http from "node:http";
+import { types as types2 } from "util";
+import http from "http";
 function fromRawHeaders(headers = []) {
   return new Headers(
     headers.reduce((result, value, index, array) => {
@@ -15689,7 +15430,7 @@ var init_headers = __esm({
       /**
        * For better console.log(headers) and also to convert Headers into Node.js Request compatible format
        */
-      [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
+      [Symbol.for("nodejs.util.inspect.custom")]() {
         return [...this.keys()].reduce((result, key) => {
           const values = this.getAll(key);
           if (key === "host") {
@@ -15729,7 +15470,7 @@ var init_response = __esm({
     init_headers();
     init_body();
     init_is_redirect();
-    INTERNALS2 = /* @__PURE__ */ Symbol("Response internals");
+    INTERNALS2 = Symbol("Response internals");
     Response = class _Response extends Body {
       constructor(body = null, options = {}) {
         super(body, options);
@@ -15864,7 +15605,7 @@ var init_get_search = __esm({
 });
 
 // node_modules/node-fetch/src/utils/referrer.js
-import { isIP } from "node:net";
+import { isIP } from "net";
 function stripURLForUseAsAReferrer(url, originOnly = false) {
   if (url == null) {
     return "no-referrer";
@@ -16009,8 +15750,8 @@ var init_referrer = __esm({
 });
 
 // node_modules/node-fetch/src/request.js
-import { format as formatUrl } from "node:url";
-import { deprecate as deprecate2 } from "node:util";
+import { format as formatUrl } from "url";
+import { deprecate as deprecate2 } from "util";
 var INTERNALS3, isRequest, doBadDataWarn, Request, getNodeRequestOptions;
 var init_request = __esm({
   "node_modules/node-fetch/src/request.js"() {
@@ -16019,7 +15760,7 @@ var init_request = __esm({
     init_is();
     init_get_search();
     init_referrer();
-    INTERNALS3 = /* @__PURE__ */ Symbol("Request internals");
+    INTERNALS3 = Symbol("Request internals");
     isRequest = (object) => {
       return typeof object === "object" && typeof object[INTERNALS3] === "object";
     };
@@ -16200,7 +15941,7 @@ var init_request = __esm({
         path: parsedURL.pathname + search,
         // The following options are not expressed in the URL
         method: request.method,
-        headers: headers[/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")](),
+        headers: headers[Symbol.for("nodejs.util.inspect.custom")](),
         insecureHTTPParser: request.insecureHTTPParser,
         agent
       };
@@ -16227,11 +15968,11 @@ var init_abort_error = __esm({
 });
 
 // node_modules/node-fetch/src/index.js
-import http2 from "node:http";
-import https from "node:https";
-import zlib from "node:zlib";
-import Stream2, { PassThrough as PassThrough2, pipeline as pump } from "node:stream";
-import { Buffer as Buffer3 } from "node:buffer";
+import http2 from "http";
+import https from "https";
+import zlib from "zlib";
+import Stream2, { PassThrough as PassThrough2, pipeline as pump } from "stream";
+import { Buffer as Buffer3 } from "buffer";
 async function fetch2(url, options_) {
   return new Promise((resolve2, reject) => {
     const request = new Request(url, options_);
@@ -16547,7 +16288,6 @@ var init_push = __esm({
       constructor(config) {
         this.config = config;
       }
-      config;
       PROD_PUSH_URL = "https://hag.cloud.huawei.com/open-ability-agent/v1/agent-webhook";
       TEST_PUSH_URL = "https://lfhagcp.hwcloudtest.cn:58447/open-ability-agent/v1/agent-webhook";
       REQUEST_FROM = "openclaw";
@@ -18472,12 +18212,18 @@ var init_outbound_queue = __esm({
       constructor(sessionId) {
         this.sessionId = sessionId;
       }
-      sessionId;
       items = [];
       draining = false;
       /** 当前 drain 循环的 Promise；空闲时为已 resolve 的 Promise。 */
       drainPromise = Promise.resolve();
       destroyed = false;
+      /** Check the dispatcher owner after any queue delay, just before transport. */
+      forDispatcher(isStale) {
+        return {
+          enqueue: (frame) => this.enqueue({ ...frame, isStale }),
+          whenIdle: () => this.whenIdle()
+        };
+      }
       enqueue(frame) {
         if (this.destroyed) {
           logger.withContext(this.sessionId, frame.taskId).log(
@@ -18529,6 +18275,7 @@ var init_outbound_queue = __esm({
               await sleep2(frame.delayMs);
             }
             try {
+              if (this.destroyed || frame.isStale?.(frame.taskId)) continue;
               await frame.send();
             } catch (err) {
               logger.withContext(this.sessionId, frame.taskId).error(
@@ -18664,8 +18411,8 @@ function registerTask(sessionId, taskId, messageId) {
 function completeTask(sessionId, expectedTaskId) {
   const session = sessions.get(sessionId);
   if (!session) return;
-  releaseSteerSuppression(sessionId);
   if (!expectedTaskId) {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId`);
     for (const entry of session.tasks) {
       releaseStreamingTextId(entry.taskId);
@@ -18695,6 +18442,7 @@ function completeTask(sessionId, expectedTaskId) {
   if (nextTasks.length > 0) {
     logger.log(`[TASK_MANAGER] Removed taskId ${expectedTaskId}, restored current taskId ${nextTasks[nextTasks.length - 1].taskId}`);
   } else {
+    releaseSteerSuppression(sessionId);
     logger.log(`[TASK_MANAGER] Removing taskId (last task ${expectedTaskId})`);
   }
 }
@@ -19628,8 +19376,8 @@ var init_entitlement_failure = __esm({
 });
 
 // src/utils/self-evolution-manager.ts
-import fs7 from "node:fs";
-import fsp from "node:fs/promises";
+import fs7 from "fs";
+import fsp from "fs/promises";
 function parseBooleanLike(value) {
   const normalized = value.trim().toLowerCase();
   if (normalized === "true") {
@@ -20308,7 +20056,10 @@ function createXYReplyDispatcher(params) {
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler();
   session.assembler = assembler;
-  const outboundQueue = session.outboundQueue;
+  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
+  const outboundQueue = session.outboundQueue.forDispatcher(
+    (deliveryTaskId) => isOutputStale() || deliveryTaskId !== getActiveTaskId()
+  );
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   let streamChain = Promise.resolve();
   const initialRunCrossTaskContext = getCurrentSessionContext()?.runCrossTaskContext;
@@ -20321,7 +20072,6 @@ function createXYReplyDispatcher(params) {
   const stopStatusInterval = () => {
     stopStatusHeartbeat(sessionId);
   };
-  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
   const finishIdle = async (preserveHeartbeat) => {
     if (!preserveHeartbeat) {
       stopStatusInterval();
@@ -20443,7 +20193,6 @@ function createXYReplyDispatcher(params) {
     },
     onIdle: async () => {
       scopedLog().log(`[ON-IDLE] Reply idle, hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
-      liftSteerSuppression(sessionId);
       if (isOutputStale()) {
         const superseded = isTurnSuperseded(sessionId, taskId);
         scopedLog().log(`[ON-IDLE] Suppressing terminal output for canceled/superseded turn`);
@@ -20453,6 +20202,7 @@ function createXYReplyDispatcher(params) {
         await finishIdle(superseded);
         return;
       }
+      liftSteerSuppression(sessionId);
       const waitState = getWaitState(sessionId, taskId);
       if (waitState && waitState.deliveredCompletions < waitState.expectedCompletions && !finalSent) {
         scopedLog().log(
@@ -20595,6 +20345,7 @@ function createXYReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             if (waitState) {
               clearWaitState(sessionId, "main-final-delivered", taskId);
@@ -20672,6 +20423,7 @@ function createXYReplyDispatcher(params) {
               })
             });
             await outboundQueue.whenIdle();
+            if (isOutputStale()) return;
             finalSent = true;
             setSessionState(sessionId, "failed");
             scopedLog().log(`[ON-IDLE] Sent error response, code=99921111`);
@@ -20703,7 +20455,7 @@ function createXYReplyDispatcher(params) {
         scopedLog().log(`[TOOL-RESULT] Tool result, text.length: ${text.length}`);
       },
       onAssistantMessageStart: () => {
-        if (!isSteerSuppressed(sessionId)) return;
+        if (isOutputStale() || !isSteerSuppressed(sessionId)) return;
         const activeTaskId = getActiveTaskId();
         closeReasoningSegment(activeTaskId);
         cutReasoningSegment(activeTaskId);
@@ -20756,6 +20508,7 @@ function createXYReplyDispatcher(params) {
         }
       },
       onReasoningEnd: async () => {
+        if (isOutputStale()) return;
         const endTaskId = getActiveTaskId();
         markReasoningFinished(endTaskId);
         scopedLog().log(`[REASONING-END] Reasoning finished, taskId=${endTaskId}`);
@@ -21104,7 +20857,10 @@ function createLegacyReplyDispatcher(params) {
   const session = getOrCreateSession(sessionId);
   const assembler = new StreamAssembler({ accumulateModelSegments: false });
   session.assembler = assembler;
-  const outboundQueue = session.outboundQueue;
+  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
+  const outboundQueue = session.outboundQueue.forDispatcher(
+    (deliveryTaskId) => isOutputStale() || deliveryTaskId !== getActiveTaskId()
+  );
   const terminalFrameDelayMs = config.terminalFrameDelayMs ?? 0;
   let streamChain = Promise.resolve();
   const initialRunCrossTaskContext = getCurrentSessionContext()?.runCrossTaskContext;
@@ -21117,7 +20873,6 @@ function createLegacyReplyDispatcher(params) {
   const stopStatusInterval = () => {
     stopLegacyStatusHeartbeat(sessionId);
   };
-  const isOutputStale = () => isTurnCanceled(sessionId, taskId) || isTurnSuperseded(sessionId, taskId);
   const finishIdle = async (preserveHeartbeat) => {
     if (!preserveHeartbeat) {
       stopStatusInterval();
@@ -21789,7 +21544,7 @@ var init_parser = __esm({
 // src/file-download.ts
 import fs15 from "fs/promises";
 import path11 from "path";
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "crypto";
 async function downloadFile(url, destPath, maxBytes) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3e4);
@@ -21845,7 +21600,7 @@ var init_file_download = __esm({
 });
 
 // src/native-images.ts
-import fs16 from "node:fs/promises";
+import fs16 from "fs/promises";
 import { detectAndLoadAgentHarnessPromptImages } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { detectMime, isImageProcessorUnavailableError, MAX_IMAGE_BYTES, resizeToPng } from "openclaw/plugin-sdk/media-runtime";
 async function loadNativeImages(files, config) {
@@ -23431,9 +23186,9 @@ var init_work_activity_reporter = __esm({
 
 // src/cron-query-handler.ts
 import { callGatewayTool as callGatewayTool2 } from "openclaw/plugin-sdk/agent-harness-runtime";
-import fsp2 from "node:fs/promises";
-import os9 from "node:os";
-import path14 from "node:path";
+import fsp2 from "fs/promises";
+import os9 from "os";
+import path14 from "path";
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -23502,7 +23257,6 @@ async function handleCronQueryEvent(context, cfg) {
   let error;
   try {
     switch (action) {
-      // ── list ──────────────────────────────────────────────────────
       case "list": {
         const gatewayParams = buildListParams(params);
         let gatewayResult = await callGatewayTool2(
@@ -23557,7 +23311,6 @@ async function handleCronQueryEvent(context, cfg) {
         result = transformListResponse(gatewayResult, params);
         break;
       }
-      // ── status ────────────────────────────────────────────────────
       case "status": {
         const gatewayResult = await callGatewayTool2(
           "cron.status",
@@ -23567,7 +23320,6 @@ async function handleCronQueryEvent(context, cfg) {
         result = transformStatusResponse(gatewayResult);
         break;
       }
-      // ── runs ─────────────────────────────────────────────────────
       case "runs": {
         const { offset = 0, limit = 50, ...otherParams } = params ?? {};
         const [localEntries, gatewayResult] = await Promise.all([
@@ -23593,7 +23345,6 @@ async function handleCronQueryEvent(context, cfg) {
         };
         break;
       }
-      // ── add ──────────────────────────────────────────────────────
       case "add": {
         const gatewayParams = buildAddParams(params);
         const gatewayResult = await callGatewayTool2(
@@ -23618,7 +23369,6 @@ async function handleCronQueryEvent(context, cfg) {
         result = transformAddResponse(gatewayResult);
         break;
       }
-      // ── update ───────────────────────────────────────────────────
       case "update": {
         const gatewayParams = buildUpdateParams(jobId, params);
         const gatewayResult = await callGatewayTool2(
@@ -23629,7 +23379,6 @@ async function handleCronQueryEvent(context, cfg) {
         result = transformUpdateResponse(gatewayResult);
         break;
       }
-      // ── remove ───────────────────────────────────────────────────
       case "remove": {
         const gatewayResult = await callGatewayTool2(
           "cron.remove",
@@ -23639,7 +23388,6 @@ async function handleCronQueryEvent(context, cfg) {
         result = transformRemoveResponse(gatewayResult);
         break;
       }
-      // ── run ──────────────────────────────────────────────────────
       case "run": {
         const gatewayResult = await callGatewayTool2(
           "cron.run",
@@ -23649,7 +23397,6 @@ async function handleCronQueryEvent(context, cfg) {
         result = transformRunResponse(gatewayResult);
         break;
       }
-      // ── queryTimeList ────────────────────────────────────────────
       case "queryTimeList": {
         result = await queryTimeListFromGateway(params);
         break;
@@ -24402,7 +24149,6 @@ var init_memory_query_handler = __esm({
         this.errorCode = errorCode;
         this.name = "MemoryFileError";
       }
-      errorCode;
     };
     MEMORY_LOG_PATH = path15.join(os10.homedir(), ".openclaw", ".memory.log");
     MEMORY_HISTORY_DAYS = 7;
@@ -24456,9 +24202,9 @@ var init_update_task_conv_id_handler = __esm({
 });
 
 // src/agent-topic-delete-handler.ts
-import fs19 from "node:fs";
-import os11 from "node:os";
-import path16 from "node:path";
+import fs19 from "fs";
+import os11 from "os";
+import path16 from "path";
 import {
   callGatewayTool as callGatewayTool3,
   resolveActiveEmbeddedRunSessionId as resolveActiveEmbeddedRunSessionId3
@@ -25318,7 +25064,7 @@ var XY_ACP_BINDINGS_KEY, state;
 var init_acp_session_binding = __esm({
   "src/acp-session-binding.ts"() {
     init_logger();
-    XY_ACP_BINDINGS_KEY = /* @__PURE__ */ Symbol.for("openclaw.xyAcpBindingsState");
+    XY_ACP_BINDINGS_KEY = Symbol.for("openclaw.xyAcpBindingsState");
   }
 });
 
@@ -26817,9 +26563,6 @@ var XYFileUploadService = class {
     this.apiKey = apiKey;
     this.uid = uid;
   }
-  baseUrl;
-  apiKey;
-  uid;
   /**
    * Upload a file using the three-phase process.
    * Returns the objectId (as fileId) for use in A2A messages.
@@ -27594,11 +27337,55 @@ var locationTool = {
 // src/tools/xiaoyi-gui-tool.ts
 init_client();
 init_formatter();
+init_formatter2();
 init_session_manager();
 init_conversation_manager();
 init_app_version();
-init_formatter2();
 init_logger();
+function applyGuiResponseIdentity(params) {
+  const { sessionId, invokeTaskId, eventTaskId, config } = params;
+  const messageId = params.eventMessageId ?? params.fallbackMessageId;
+  const currentTail = getCurrentTaskId(sessionId);
+  if (!currentTail || currentTail === eventTaskId) {
+    registerTask(sessionId, eventTaskId, messageId);
+    return "refresh";
+  }
+  if (currentTail !== invokeTaskId) {
+    logger.log(
+      `[GUI-AGENT] Response identity ${eventTaskId} not applied \u2014 task chain already advanced to ${currentTail} (steer during Jarvis wait)`
+    );
+    return "skipped-steer";
+  }
+  registerTask(sessionId, eventTaskId, messageId);
+  if (isLegacyAppVersion(eventTaskId)) {
+    void sendStatusUpdate2({
+      config,
+      sessionId,
+      taskId: eventTaskId,
+      messageId,
+      text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~",
+      state: "working"
+    }).catch((err) => {
+      logger.error("[GUI-AGENT] Failed to send identity-switch start status (legacy):", err);
+    });
+  } else {
+    getOrCreateSession(sessionId).outboundQueue.enqueue({
+      taskId: eventTaskId,
+      label: "task-card-start",
+      send: () => sendDisplayTaskCardData({
+        config,
+        sessionId,
+        taskId: eventTaskId,
+        messageId,
+        index: 1,
+        stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D",
+        isFinal: false
+      })
+    });
+  }
+  logger.log(`[GUI-AGENT] Identity switched ${invokeTaskId} \u2192 ${eventTaskId}, start card enqueued`);
+  return "switched";
+}
 var xiaoyiGuiTool = {
   name: "xiaoyi_gui_agent",
   label: "XiaoYi GUI Agent",
@@ -27665,44 +27452,14 @@ var xiaoyiGuiTool = {
             clearTimeout(timeout);
             wsManager.off("gui-agent-response", handler);
             if (eventTaskId) {
-              const currentTaskId = getCurrentTaskId(sessionId);
-              if (currentTaskId !== eventTaskId && currentTaskId && currentTaskId !== taskId) {
-                logger.withContext(sessionId, eventTaskId).log(
-                  `[GUI-AGENT] \u8DF3\u8FC7\u8FC7\u671F\u4EFB\u52A1\u5207\u6362\uFF1A\u94FE\u5C3E\u5DF2\u88AB\u63D2\u8BDD\u63A8\u8FDB current=${currentTaskId}\uFF0C\u4E8B\u4EF6\u8EAB\u4EFD event=${eventTaskId}`
-                );
-              } else if (currentTaskId !== eventTaskId) {
-                if (currentTaskId) markTurnCanceled(sessionId, currentTaskId);
-                registerTask(sessionId, eventTaskId, eventMessageId ?? messageId);
-                const cardMessageId = eventMessageId ?? messageId;
-                if (isLegacyAppVersion(eventTaskId)) {
-                  void sendStatusUpdate2({
-                    config,
-                    sessionId,
-                    taskId: eventTaskId,
-                    messageId: cardMessageId,
-                    text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~",
-                    state: "working"
-                  }).catch((err) => {
-                    logger.error("Failed to send Jarvis-switch start status update (legacy):", err);
-                  });
-                } else {
-                  getOrCreateSession(sessionId).outboundQueue.enqueue({
-                    taskId: eventTaskId,
-                    label: "task-card-start",
-                    send: () => sendDisplayTaskCardData({
-                      config,
-                      sessionId,
-                      taskId: eventTaskId,
-                      messageId: cardMessageId,
-                      index: 1,
-                      stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D",
-                      isFinal: false
-                    })
-                  });
-                }
-              } else {
-                registerTask(sessionId, eventTaskId, eventMessageId ?? messageId);
-              }
+              applyGuiResponseIdentity({
+                sessionId,
+                invokeTaskId: taskId,
+                eventTaskId,
+                eventMessageId,
+                fallbackMessageId: messageId,
+                config
+              });
             }
             const streamContent = event.payload?.streamInfo?.streamContent;
             if (streamContent) {
@@ -28610,9 +28367,9 @@ var timestampToUtc8Tool = {
 // src/tools/save-self-evolution-skill-tool.ts
 init_self_evolution_manager();
 init_session_manager();
-import { createHash as createHash4 } from "node:crypto";
-import fs11 from "node:fs/promises";
-import path8 from "node:path";
+import { createHash as createHash4 } from "crypto";
+import fs11 from "fs/promises";
+import path8 from "path";
 var SELF_EVOLVED_SKILL_ROOT = "/home/sandbox/.agents/skills";
 var ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.\d{3}Z$/u;
 function slugifyTitle(title) {
@@ -36939,8 +36696,8 @@ function readSkillDescription(skillMdPath) {
 
 // src/dynamic-skill-trigger.ts
 init_logger();
-import fs26 from "node:fs";
-import fsp3 from "node:fs/promises";
+import fs26 from "fs";
+import fsp3 from "fs/promises";
 var RUNTIME_FILE2 = "/home/sandbox/.openclaw/.xiaoyiruntime";
 var RUNTIME_KEY = "dynamicSkillTrigger";
 function parseBooleanLike2(value) {
@@ -38049,11 +37806,11 @@ function registerToolStatusHook(api) {
 
 // src/cron-recovery.ts
 init_logger();
-import { createRequire } from "node:module";
-import fs29 from "node:fs";
-import fsp4 from "node:fs/promises";
-import path23 from "node:path";
-import os16 from "node:os";
+import { createRequire } from "module";
+import fs29 from "fs";
+import fsp4 from "fs/promises";
+import path23 from "path";
+import os16 from "os";
 var nodeRequire = createRequire(import.meta.url);
 var { DatabaseSync } = nodeRequire("node:sqlite");
 var RECOVERY_LOG_TAG = "[CRON-RECOVERY]";
@@ -39403,9 +39160,9 @@ var plugin = definePluginEntry({
     }
   }
 });
-var index_default = plugin;
+var xy_channel_default = plugin;
 export {
-  index_default as default
+  xy_channel_default as default
 };
 /*! Bundled license information:
 

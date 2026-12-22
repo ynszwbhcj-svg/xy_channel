@@ -12,6 +12,7 @@ export interface OutboundFrame {
     delayMs?: number;
     /** 实际发送闭包（帧应在入队前完成组帧与上下文捕获）。 */
     send: () => Promise<void>;
+    isStale?: (taskId: string) => boolean;
 }
 export declare class OutboundQueue {
     private readonly sessionId;
@@ -21,6 +22,11 @@ export declare class OutboundQueue {
     private drainPromise;
     private destroyed;
     constructor(sessionId: string);
+    /** Check the dispatcher owner after any queue delay, just before transport. */
+    forDispatcher(isStale: (taskId: string) => boolean): {
+        enqueue: (frame: OutboundFrame) => void;
+        whenIdle: () => Promise<void>;
+    };
     enqueue(frame: OutboundFrame): void;
     /** 丢弃指定 taskId 的全部待发帧（steer/cancel 场景；在途帧无法撤回）。 */
     purge(taskId: string): void;
