@@ -23,12 +23,8 @@ interface BodyRoundCardsState {
   reasoningSlots: string[];
   /** 当前未闭合正文轮次的 open 卡槽位；无未闭合轮次为 undefined。 */
   openRoundCardIndex?: number;
-  /** 待捎带的旧一轮思考块槽位（思考收尾决策点登记）。 */
-  carrySlot?: string;
-  /** 旧一轮思考块的 lastChunk 收尾帧已实际发出。 */
-  carryCloseSent?: boolean;
-  /** 新一轮思考消息已实际发出（可随工具卡捎带）。 */
-  carryArmed?: boolean;
+  /** 工具卡捎带队列：已闭合思考块条目（闭合顺序，去重；详见下方捎带节注释）。 */
+  carryQueue: ToolCarryEntry[];
 }
 
 /** taskId → 本 turn 的正文轮次卡片状态。 */
@@ -37,7 +33,7 @@ const stateByTask = new Map<string, BodyRoundCardsState>();
 function getOrCreateState(taskId: string): BodyRoundCardsState {
   let state = stateByTask.get(taskId);
   if (!state) {
-    state = { reasoningSlots: [] };
+    state = { reasoningSlots: [], carryQueue: [] };
     stateByTask.set(taskId, state);
   }
   return state;
@@ -83,59 +79,83 @@ export function releaseBodyRoundCards(taskId: string): void {
 
 // ── 工具状态卡 thinkIndex 捎带（思考轮次）─────────────────────────
 //
-// 旧一轮思考块的 lastChunk 收尾帧发完、且新一轮思考消息已发出之后，其后
-// 第一张工具状态卡（未显式携带 thinkIndex 的 sendExecuteStatusCard）携带
-// 旧一轮思考的 taskUniqIndexId 作为 thinkIndex，取一次消费一次。与正文
-// 轮次配对卡（open/close 卡）的 thinkIndex 可能重合 —— 刻意不去重：
-// 配对卡是轮次语义的权威下发，本捎带是更早触达端侧的折叠提示。
+// 思考块的 lastChunk 收尾帧发完、且其后有新一轮思考过程帧发出之后，该块
+// 进入"可捎带"状态；其后第一张工具状态卡（未显式携带 thinkIndex 的
+// sendExecuteStatusCard）携带当前所有可捎带块的 taskUniqIndexId 作为
+// thinkIndex，取一次消费一次。与正文轮次配对卡（open/close 卡）的
+// thinkIndex 可能重合 —— 刻意不去重：配对卡是轮次语义的权威下发，本捎带
+// 是更早触达端侧的折叠提示。
 //
+// 队列语义（2026-12 起）：登记只入队不覆盖。原单槽覆盖实现中，连续两块
+// 闭合时后一次登记会把前一块"已 armed 未消费"的捎带销毁，而工具卡只存在
+// 于块间间隙（块内流式期间不发卡），被覆盖的块永远等不到消费点 —— 实测
+// 思考→工具交替链上除"上一块"外全部遗漏，只能等正文 open 卡兜底。
+//
+// 两段确认均按"实际发出"判定（formatter 的 drain 发送点置位），而非决策
+// 点/入队点，逐条目独立判定：
+//   - closeSent：该块的收尾帧已实际发出（卡不得引用端侧尚未收齐的块）；
+//   - armed：该块收尾帧发出后又有新思考过程帧发出（折叠提示落在新内容
+//     之后到达端侧，避免块刚闭合、下方尚无新内容时就被折起）。
 // 只跟踪思考块：工具状态卡实际只能出现在思考链路（正文产生后工具卡被
 // body-text 门控抑制，等不到边界轮换清门控），正文轮次的折叠由 close 卡
 // （生成回复已完成）携带，无需工具卡捎带。
-// 两段确认均按"实际发出"判定（formatter 的 drain 发送点置位），而非决策
-// 点/入队点：保证卡片落在下一轮思考消息之后到达端侧。
+
+/** 工具卡捎带队列条目（单个已闭合思考块）。 */
+interface ToolCarryEntry {
+  /** 思考块展示槽位（taskUniqIndexId 字符串化）。 */
+  slot: string;
+  /** 该块 lastChunk 收尾帧已实际发出（formatter drain 发送点置位）。 */
+  closeSent: boolean;
+  /** 该块收尾帧发出后，又有新一轮思考过程帧实际发出。 */
+  armed: boolean;
+}
 
 /**
  * 思考块 lastChunk 收尾决策点登记待捎带槽位（onReasoningEnd / 分段边界
- * 思考收尾 / 思考→正文切换收尾）。新登记覆盖旧值：只捎带"旧一轮"（最近的
- * 已完成思考块），更早的块由配对卡 thinkIndex 覆盖。
+ * 思考收尾 / 思考→正文切换收尾）。登记只入队（去重），不覆盖、不重置
+ * 已有条目的确认状态 —— 先闭合的块保留其已完成的确认，等后续卡片消费。
  */
 export function noteReasoningBlockClosedForToolCarry(taskId: string, taskUniqIndexId: number): void {
   const state = getOrCreateState(taskId);
-  state.carrySlot = String(taskUniqIndexId);
-  state.carryCloseSent = false;
-  state.carryArmed = false;
-}
-
-/** 思考块 lastChunk=true 收尾帧实际发出后调用（formatter drain 发送点）。 */
-export function noteReasoningCloseFrameSentForToolCarry(taskId: string): void {
-  const state = stateByTask.get(taskId);
-  if (state?.carrySlot !== undefined) {
-    state.carryCloseSent = true;
-  }
-}
-
-/** 新一轮思考过程帧（非收尾）实际发出后调用（formatter drain 发送点）。 */
-export function noteReasoningMessageSentForToolCarry(taskId: string): void {
-  const state = stateByTask.get(taskId);
-  if (state?.carrySlot !== undefined && state.carryCloseSent === true) {
-    state.carryArmed = true;
+  const slot = String(taskUniqIndexId);
+  if (!state.carryQueue.some((entry) => entry.slot === slot)) {
+    state.carryQueue.push({ slot, closeSent: false, armed: false });
   }
 }
 
 /**
- * 读取并消费工具状态卡待捎带的 thinkIndex：仅当【旧一轮思考收尾帧已发出
- * 且新一轮思考消息已发出】时返回 [旧一轮思考槽位]，否则 undefined；返回后
- * 即消费，后续卡片不再重复携带（直到再有思考块完成上述两段确认）。
+ * 思考块 lastChunk=true 收尾帧实际发出后调用（formatter drain 发送点）。
+ * 收尾帧按登记顺序入队、按序 drain：置位队列中第一个未置位的条目。
+ */
+export function noteReasoningCloseFrameSentForToolCarry(taskId: string): void {
+  const entry = stateByTask.get(taskId)?.carryQueue.find((e) => !e.closeSent);
+  if (entry) entry.closeSent = true;
+}
+
+/**
+ * 新一轮思考过程帧（非收尾）实际发出后调用（formatter drain 发送点）。
+ * 过程帧的 drain 时刻晚于此前所有已发出的收尾帧：队列中凡收尾帧已发的
+ * 条目均满足"新一轮思考已发出"，一并置位 armed。
+ */
+export function noteReasoningMessageSentForToolCarry(taskId: string): void {
+  const queue = stateByTask.get(taskId)?.carryQueue;
+  if (!queue) return;
+  for (const entry of queue) {
+    if (entry.closeSent) entry.armed = true;
+  }
+}
+
+/**
+ * 读取并消费工具状态卡待捎带的 thinkIndex：返回队列中所有【收尾帧已发出
+ * 且新一轮思考消息已发出】的槽位（按数值升序，即时间序），无就绪条目
+ * 返回 undefined；返回后即从队列移除，后续卡片不再重复携带（未就绪条目
+ * 留存，待其两段确认完成后由再后的卡片携带）。
  */
 export function takeToolCardThinkIndex(taskId: string): string[] | undefined {
   const state = stateByTask.get(taskId);
-  if (!state || state.carrySlot === undefined || state.carryArmed !== true) {
-    return undefined;
-  }
-  const slot = state.carrySlot;
-  state.carrySlot = undefined;
-  state.carryCloseSent = false;
-  state.carryArmed = false;
-  return [slot];
+  if (!state) return undefined;
+  const ready = state.carryQueue.filter((e) => e.closeSent && e.armed);
+  if (ready.length === 0) return undefined;
+  state.carryQueue = state.carryQueue.filter((e) => !(e.closeSent && e.armed));
+  return ready.map((e) => e.slot).sort((a, b) => Number(a) - Number(b));
 }

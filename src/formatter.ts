@@ -604,10 +604,10 @@ export async function sendExecuteStatusCard(params: SendExecuteStatusCardParams)
   // 卡复用 open 卡槽位）时直接使用；否则推进占用下一个序号（常规状态卡）。
   const seq = params.taskUniqIndexId ?? nextStatusCardSeq(taskId);
 
-  // thinkIndex 来源：调用方显式传入（正文轮次配对卡）优先；否则取"旧一轮
-  // 思考块已收尾且新一轮思考消息已发出"的待捎带槽位 —— 其后第一张工具
-  // 状态卡携带旧一轮思考的 taskUniqIndexId（取出即消费，后续卡不再重复
-  // 携带；与配对卡的 thinkIndex 允许重合，见 utils/body-round-cards）。
+  // thinkIndex 来源：调用方显式传入（正文轮次配对卡）优先；否则取待捎带
+  // 队列中已就绪（收尾帧已发出且其后有新思考过程帧发出）的全部思考块槽位
+  // —— 其后第一张工具状态卡携带（取出即消费，未就绪条目留存；与配对卡的
+  // thinkIndex 允许重合，见 utils/body-round-cards）。
   const thinkIndex = params.thinkIndex ?? takeToolCardThinkIndex(taskId);
 
   // 配对卡先行：DisplayTaskCardData 的顺序必须在 statusCard 之前
