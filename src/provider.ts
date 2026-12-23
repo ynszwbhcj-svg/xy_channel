@@ -111,6 +111,10 @@ const TRANSPORT_TERMINATION_SNIPPETS = [
   "connection lost",
 ];
 
+/** Explicit HTTP 408 request-timeout forms, including the provider's bare status-code error. */
+const HTTP_408_RE =
+  /(?:\bhttps?(?:\/\d+(?:\.\d+)?)?\s+408\b|\b408\s+status\s+code\b|\bstatus\s*[=:]\s*408\b)/i;
+
 /**
  * Check if an errorMessage indicates a retryable provider error by type.
  * Covers both the known transient server/rate-limit texts (from the upstream
@@ -120,6 +124,7 @@ const TRANSPORT_TERMINATION_SNIPPETS = [
  */
 export function isRetryableProviderError(message: string | undefined): boolean {
   if (!message) return false;
+  if (HTTP_408_RE.test(message)) return true;
   const lower = message.toLowerCase();
   if (lower.includes("the server had an error while processing your request")) return true;
   if (lower.includes("rate limit reached for requests")) return true;
