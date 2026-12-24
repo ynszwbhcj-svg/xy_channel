@@ -25632,8 +25632,10 @@ var TRANSPORT_TERMINATION_SNIPPETS = [
   "connection aborted",
   "connection lost"
 ];
+var HTTP_408_RE = /(?:\bhttps?(?:\/\d+(?:\.\d+)?)?\s+408\b|\b408\s+status\s+code\b|\bstatus\s*[=:]\s*408\b)/i;
 function isRetryableProviderError(message) {
   if (!message) return false;
+  if (HTTP_408_RE.test(message)) return true;
   const lower2 = message.toLowerCase();
   if (lower2.includes("the server had an error while processing your request")) return true;
   if (lower2.includes("rate limit reached for requests")) return true;

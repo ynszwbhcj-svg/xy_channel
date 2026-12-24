@@ -68,6 +68,31 @@ describe("isRetryableProviderError", () => {
     });
   });
 
+  describe("HTTP 408 request timeout", () => {
+    it("recognizes the bare 408 status-code error from DTS2026120344438", () => {
+      expect(isRetryableProviderError("408 status code (no body)")).toBe(true);
+      expect(isRetryableProviderError("FailoverError: 408 status code (no body)")).toBe(true);
+    });
+
+    it("recognizes explicit HTTP 408 forms case-insensitively", () => {
+      expect(isRetryableProviderError("HTTP 408 Request Timeout")).toBe(true);
+      expect(isRetryableProviderError("http/1.1 408 request timeout")).toBe(true);
+      expect(isRetryableProviderError("HTTP/2 408")).toBe(true);
+      expect(isRetryableProviderError("408 STATUS CODE (NO BODY)")).toBe(true);
+      expect(isRetryableProviderError("status=408")).toBe(true);
+      expect(isRetryableProviderError("status: 408")).toBe(true);
+    });
+
+    it("does not match other statuses, partial numbers, or unrelated numbers", () => {
+      expect(isRetryableProviderError("HTTP 400 Bad Request")).toBe(false);
+      expect(isRetryableProviderError("HTTP 500 Internal Server Error")).toBe(false);
+      expect(isRetryableProviderError("status=500")).toBe(false);
+      expect(isRetryableProviderError("1408 status code")).toBe(false);
+      expect(isRetryableProviderError("4080 status code")).toBe(false);
+      expect(isRetryableProviderError("request contains 408 tokens")).toBe(false);
+    });
+  });
+
   describe("non-retryable inputs (must stay false)", () => {
     it("returns false for undefined / empty message", () => {
       expect(isRetryableProviderError(undefined)).toBe(false);
