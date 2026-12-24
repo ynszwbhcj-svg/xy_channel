@@ -8,7 +8,7 @@ import { extractFileParts, extractModelInput, extractModelName, extractAppVer, e
 import { inheritSelectedModelName, isImageAttachment, modelSelectionChanged, type ModelSelection } from "../model-input.js";
 import { createInboundAdmissionQueue } from "./inbound-admission.js";
 import { hasActiveTask, listActiveTaskBindings } from "../conversation/conversation-manager.js";
-import { sendA2AResponse, sendDisplayTaskCardData } from "../formatter.js";
+import { sendA2AResponse, sendDisplayTaskCardData, sendTasksCancelResponse } from "../formatter.js";
 import { sendStatusUpdate as legacySendStatusUpdate } from "../legacy/formatter.js";
 import { markAppVersion, isLegacyAppVersion } from "../utils/app-version.js";
 import { getCurrentStatusCardSeq } from "../utils/status-card-seq.js";
@@ -79,6 +79,32 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
   // Create session queue for ordered message processing
   const admission = createInboundAdmissionQueue();
   const activeSelections = new Map<string, ModelSelection>();
+  const pendingTurns = new Map<string, {
+    taskId: string;
+    messageId: string;
+    evicted: boolean;
+    cancelReceived: boolean;
+  }>();
+
+  const evictPendingTurn = (sessionId: string): void => {
+    const pending = pendingTurns.get(sessionId);
+    if (!pending) return;
+    pendingTurns.delete(sessionId);
+    pending.evicted = true;
+    if (pending.cancelReceived) return;
+    // 与 steer 成功相同：被挤占且未取消的历史 task 补一个空 final。
+    void sendA2AResponse({
+      config: account,
+      sessionId,
+      taskId: pending.taskId,
+      messageId: pending.messageId,
+      text: "",
+      append: true,
+      final: true,
+    }).catch((err) => {
+      logger.error(`XY gateway: failed to send evicted inbound final: ${String(err)}`);
+    });
+  };
 
   /** 排队保活帧周期：与 manager 30s 保活卡心跳同频。 */
   const QUEUED_KEEPALIVE_INTERVAL_MS = 30 * 1000;
@@ -257,8 +283,26 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
           activeMessages.delete(messageKey);
         });
       } else if (messageMethod === "tasks/cancel" || messageMethod === "tasks_cancel") {
-        // tasks/cancel 仅发送一个简单的响应，不涉及复杂的任务状态变更，
-        // 因此无需排队等待，直接并发执行以确保客户端及时收到 canceled 响应。
+        const cancelTaskId = message.params?.id || message.id;
+        const queued = admission.queuedMessages(sessionId).some((entry) => entry.taskId === cancelTaskId);
+        const pending = pendingTurns.get(sessionId);
+        if (queued && pending?.taskId === cancelTaskId) {
+          // 排队任务尚未创建 run：按 taskId 精确取消，不能误 abort 当前活跃 run。
+          pending.evicted = true;
+          pending.cancelReceived = true;
+          void sendTasksCancelResponse({
+            config: account,
+            sessionId,
+            taskId: cancelTaskId,
+            messageId: message.id,
+          }).catch((err) => {
+            logger.error(`XY gateway: queued cancel response failed: ${String(err)}`);
+          }).finally(() => {
+            activeMessages.delete(messageKey);
+          });
+          return;
+        }
+        // 非排队目标交给 bot 校验当前任务身份并按需 abort，保持并发响应。
         logger.log(`[MONITOR] CANCEL: executing concurrently, messageKey=${messageKey}`);
         void runTask().catch((err) => {
           logger.error(`XY gateway: concurrent cancel task failed for ${messageKey}: ${String(err)}`);
@@ -289,6 +333,14 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             // Later text messages must not jump ahead into the previous run.
             const barrier = forceNewTurn || admission.hasQueued(sessionId);
             forceNewTurn = barrier;
+            evictPendingTurn(sessionId);
+            const pending = {
+              taskId: parsed.taskId,
+              messageId: parsed.messageId,
+              evicted: false,
+              cancelReceived: false,
+            };
+            pendingTurns.set(sessionId, pending);
             // 与 bot.ts 消息入口同一判定登记下发链路（仅高版本 phone 走新链路）：
             // 排队保活帧据此选帧类型；dispatch 时 bot.ts 会再次标记同值（幂等）。
             markAppVersion(parsed.taskId, extractAppVer(parsed.parts), extractDeviceType(parsed.parts));
@@ -297,8 +349,12 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
               messageId: parsed.messageId,
               isLegacy: isLegacyAppVersion(parsed.taskId),
             };
-            void admission.enqueue(sessionId, runTask, barrier, queuedMeta).catch((err) => {
+            void admission.enqueue(sessionId, async () => {
+              if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
+              if (!pending.evicted) await runTask();
+            }, barrier, queuedMeta).catch((err) => {
               logger.error(`XY gateway: queue processing failed: ${String(err)}`);
+            }).finally(() => {
               activeMessages.delete(messageKey);
             });
             // barrier 意味着前面已有在跑/在等的任务：启动本会话的排队保活
@@ -310,6 +366,7 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             }
           }
         } catch {
+          evictPendingTurn(sessionId);
           void admission.enqueue(sessionId, runTask, true).catch((err) => {
             logger.error(`XY gateway: queue processing failed: ${String(err)}`);
             activeMessages.delete(messageKey);
@@ -438,6 +495,7 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
       activeMessages.clear();
       activeTurnTasks.clear();
       activeSelections.clear();
+      pendingTurns.clear();
       admission.clear();
       for (const timer of queuedKeepaliveTimers.values()) {
         clearInterval(timer);

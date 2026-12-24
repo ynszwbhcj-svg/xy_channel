@@ -6,10 +6,12 @@ const mocks = vi.hoisted(() => ({
   createLegacyReplyDispatcher: vi.fn(),
   dispatchReplyFromConfig: vi.fn(),
   resolveActiveEmbeddedRunSessionId: vi.fn(),
+  abortAgentHarnessRun: vi.fn(),
   sendStatusUpdate: vi.fn(),
   legacySendStatusUpdate: vi.fn(),
   sendA2AResponse: vi.fn(),
   sendDisplayTaskCardData: vi.fn(),
+  sendTasksCancelResponse: vi.fn(),
   extractModelInput: vi.fn(),
   extractModelName: vi.fn(),
   extractDeviceType: vi.fn(),
@@ -27,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("openclaw/plugin-sdk/agent-harness-runtime", () => ({
   callGatewayTool: vi.fn(),
   resolveActiveEmbeddedRunSessionId: mocks.resolveActiveEmbeddedRunSessionId,
-  abortAgentHarnessRun: vi.fn(),
+  abortAgentHarnessRun: mocks.abortAgentHarnessRun,
 }));
 
 vi.mock("openclaw/plugin-sdk/conversation-runtime", () => ({
@@ -110,7 +112,7 @@ vi.mock("../src/config.js", () => ({
 vi.mock("../src/formatter.js", () => ({
   sendStatusUpdate: mocks.sendStatusUpdate,
   sendClearContextResponse: vi.fn(),
-  sendTasksCancelResponse: vi.fn(),
+  sendTasksCancelResponse: mocks.sendTasksCancelResponse,
   sendA2AResponse: mocks.sendA2AResponse,
   sendDisplayTaskCardData: mocks.sendDisplayTaskCardData,
   sendFileArtifacts: vi.fn(),
@@ -191,6 +193,8 @@ describe("bot steer fallback sequencing", () => {
     mocks.sendStatusUpdate.mockResolvedValue(undefined);
     mocks.legacySendStatusUpdate.mockResolvedValue(undefined);
     mocks.sendA2AResponse.mockResolvedValue(undefined);
+    mocks.sendTasksCancelResponse.mockResolvedValue(undefined);
+    mocks.abortAgentHarnessRun.mockReturnValue(true);
     const dispatcher = {
       dispatcher: {},
       replyOptions: {},
@@ -538,6 +542,48 @@ describe("bot steer fallback sequencing", () => {
       final: true, text: expect.stringContaining("无法确认会话状态"),
     }));
     expect(getCurrentTaskId("session-steer")).toBe("task-old");
+  });
+
+  it("aborts an active run only when the cancel taskId matches the current task", async () => {
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("run-old");
+
+    await handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message: {
+        method: "tasks/cancel",
+        id: "cancel-old",
+        params: { sessionId: "session-steer", id: "task-old" },
+      } as any,
+      accountId: "default",
+    });
+
+    expect(mocks.resolveActiveEmbeddedRunSessionId).toHaveBeenCalledWith("agent:main:direct:session-steer");
+    expect(mocks.abortAgentHarnessRun).toHaveBeenCalledWith("run-old");
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-old",
+      messageId: "cancel-old",
+    }));
+  });
+
+  it("does not abort the active run for a different taskId", async () => {
+    await handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message: {
+        method: "tasks/cancel",
+        id: "cancel-other",
+        params: { sessionId: "session-steer", id: "task-other" },
+      } as any,
+      accountId: "default",
+    });
+
+    expect(mocks.resolveActiveEmbeddedRunSessionId).not.toHaveBeenCalled();
+    expect(mocks.abortAgentHarnessRun).not.toHaveBeenCalled();
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-other",
+      messageId: "cancel-other",
+    }));
   });
 
 });

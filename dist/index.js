@@ -21680,7 +21680,11 @@ var init_steer_service = __esm({
 // src/dispatch/bot.ts
 import { resolveRuntimeConversationBindingRoute } from "openclaw/plugin-sdk/conversation-runtime";
 import { updateSessionStoreEntry, updateSessionStore, resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
-import { callGatewayTool, resolveActiveEmbeddedRunSessionId as resolveActiveEmbeddedRunSessionId2 } from "openclaw/plugin-sdk/agent-harness-runtime";
+import {
+  callGatewayTool,
+  resolveActiveEmbeddedRunSessionId as resolveActiveEmbeddedRunSessionId2,
+  abortAgentHarnessRun
+} from "openclaw/plugin-sdk/agent-harness-runtime";
 async function waitForSdkTurnIdle(sessionKey, log) {
   if (!sessionKey) return "unavailable";
   const deadline = Date.now() + SDK_TURN_IDLE_TIMEOUT_MS;
@@ -21781,6 +21785,32 @@ async function handleXYMessage(params) {
       }
       const log2 = logger.withContext(sessionId, taskId);
       log2.log(`[BOT] Tasks cancel request`);
+      const dispatchTaskId = getCurrentDispatchTaskId(sessionId);
+      const currentTaskId = getCurrentTaskId(sessionId);
+      if (taskId !== dispatchTaskId && taskId !== currentTaskId) {
+        log2.log(`[TASKS_CANCEL] taskId does not match the active task, nothing to abort`);
+      } else {
+        const sessionKey = getSession(sessionId)?.sessionKey;
+        if (!sessionKey) {
+          log2.warn(`[TASKS_CANCEL] No sessionKey bound for sessionId, cannot abort active run`);
+        } else {
+          const activeRun = resolveActiveEmbeddedRunSessionId2(sessionKey);
+          if (activeRun) {
+            const ownerTaskId = dispatchTaskId ?? currentTaskId ?? taskId;
+            const aborted = abortAgentHarnessRun(activeRun);
+            log2.log(`[TASKS_CANCEL] aborted active run=${activeRun} result=${aborted}`);
+            if (aborted) {
+              markTurnCanceled(sessionId, ownerTaskId);
+              const session = getSession(sessionId);
+              for (const entry of session?.tasks ?? []) {
+                session?.outboundQueue.purge(entry.taskId);
+              }
+            }
+          } else {
+            log2.log(`[TASKS_CANCEL] No active embedded run for sessionKey, nothing to abort`);
+          }
+        }
+      }
       const config2 = resolveXYConfig(cfg);
       await sendTasksCancelResponse({
         config: config2,
@@ -22443,10 +22473,16 @@ var init_bot = __esm({
 // src/dispatch/inbound-admission.ts
 function createInboundAdmissionQueue() {
   const sessions2 = /* @__PURE__ */ new Map();
+  const queuedBySession = /* @__PURE__ */ new Map();
   return {
     hasQueued: (sessionId) => sessions2.has(sessionId),
     hasBarrier: (sessionId) => (sessions2.get(sessionId)?.barriers ?? 0) > 0,
-    enqueue(sessionId, task, barrier = false) {
+    /**
+     * 该 session 仍在排队等待的消息快照（FIFO 顺序；已开始执行的不在列）。
+     * 用于新消息入队时对排队中的消息遍历补发保活帧（见 monitor.ts）。
+     */
+    queuedMessages: (sessionId) => [...queuedBySession.get(sessionId) ?? []],
+    enqueue(sessionId, task, barrier = false, meta) {
       let state2 = sessions2.get(sessionId);
       if (!state2) {
         state2 = { tail: Promise.resolve(), barriers: 0 };
@@ -22454,7 +22490,23 @@ function createInboundAdmissionQueue() {
       }
       const owner = state2;
       if (barrier) owner.barriers++;
-      const next = owner.tail.then(task, task);
+      if (meta) {
+        const list = queuedBySession.get(sessionId) ?? [];
+        list.push(meta);
+        queuedBySession.set(sessionId, list);
+      }
+      const run = async () => {
+        if (meta) {
+          const list = queuedBySession.get(sessionId);
+          if (list) {
+            const idx = list.indexOf(meta);
+            if (idx >= 0) list.splice(idx, 1);
+            if (list.length === 0) queuedBySession.delete(sessionId);
+          }
+        }
+        await task();
+      };
+      const next = owner.tail.then(run, run);
       owner.tail = next;
       const settled = () => {
         if (barrier) owner.barriers--;
@@ -22463,7 +22515,10 @@ function createInboundAdmissionQueue() {
       void next.then(settled, settled);
       return next;
     },
-    clear: () => sessions2.clear()
+    clear: () => {
+      sessions2.clear();
+      queuedBySession.clear();
+    }
   };
 }
 var init_inbound_admission = __esm({
@@ -23925,6 +23980,27 @@ async function monitorXYProvider(opts = {}) {
   const activeTurnTasks = /* @__PURE__ */ new Map();
   const admission = createInboundAdmissionQueue();
   const activeSelections = /* @__PURE__ */ new Map();
+  const pendingTurns = /* @__PURE__ */ new Map();
+  const evictPendingTurn = (sessionId) => {
+    const pending = pendingTurns.get(sessionId);
+    if (!pending) return;
+    pendingTurns.delete(sessionId);
+    pending.evicted = true;
+    if (pending.cancelReceived) return;
+    void sendA2AResponse({
+      config: account,
+      sessionId,
+      taskId: pending.taskId,
+      messageId: pending.messageId,
+      text: "",
+      append: true,
+      final: true
+    }).catch((err) => {
+      logger.error(`XY gateway: failed to send evicted inbound final: ${String(err)}`);
+    });
+  };
+  const QUEUED_KEEPALIVE_INTERVAL_MS = 30 * 1e3;
+  const queuedKeepaliveTimers = /* @__PURE__ */ new Map();
   let globalDispatchInitGate = Promise.resolve();
   const acquireDispatchInitGate = async () => {
     const previous = globalDispatchInitGate;
@@ -23938,6 +24014,57 @@ async function monitorXYProvider(opts = {}) {
   let healthCheckInterval = null;
   let stopped = false;
   return new Promise((resolve2, reject) => {
+    const sendQueuedKeepalives = (sessionId) => {
+      try {
+        const queued = admission.queuedMessages(sessionId);
+        if (queued.length === 0) return;
+        const config = resolveXYConfig(cfg);
+        logger.withContext(sessionId, "").log(`[MONITOR] Sending keep-alives to ${queued.length} queued message(s)`);
+        for (const entry of queued) {
+          const logCtx = logger.withContext(sessionId, entry.taskId);
+          try {
+            const send = entry.isLegacy ? sendStatusUpdate2({
+              config,
+              sessionId,
+              taskId: entry.taskId,
+              messageId: entry.messageId,
+              text: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019~",
+              state: "working"
+            }) : sendDisplayTaskCardData({
+              config,
+              sessionId,
+              taskId: entry.taskId,
+              messageId: entry.messageId,
+              index: getCurrentStatusCardSeq(entry.taskId),
+              stepName: "\u4EFB\u52A1\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u8BF7\u7A0D\u5019",
+              isFinal: false
+            });
+            void send.catch((err) => {
+              logCtx.error(`[MONITOR] Queued keep-alive send failed (legacy=${entry.isLegacy}):`, err);
+            });
+          } catch (err) {
+            logCtx.error(`[MONITOR] Queued keep-alive send failed (legacy=${entry.isLegacy}):`, err);
+          }
+        }
+      } catch (err) {
+        logger.error(`[MONITOR] Queued keep-alive sweep failed:`, err);
+      }
+    };
+    const startQueuedKeepaliveTimer = (sessionId) => {
+      if (queuedKeepaliveTimers.has(sessionId)) return;
+      const timer = setInterval(() => {
+        if (admission.queuedMessages(sessionId).length === 0) {
+          clearInterval(timer);
+          queuedKeepaliveTimers.delete(sessionId);
+          logger.withContext(sessionId, "").log(`[MONITOR] Queued keep-alive timer stopped (queue drained)`);
+          return;
+        }
+        sendQueuedKeepalives(sessionId);
+      }, QUEUED_KEEPALIVE_INTERVAL_MS);
+      timer.unref?.();
+      queuedKeepaliveTimers.set(sessionId, timer);
+      logger.withContext(sessionId, "").log(`[MONITOR] Queued keep-alive timer started (30s interval)`);
+    };
     const messageHandler = (message, webSocketSessionId, serverId) => {
       const sessionId = typeof message.params?.sessionId === "string" && message.params.sessionId ? message.params.sessionId : typeof message.sessionId === "string" && message.sessionId ? message.sessionId : webSocketSessionId;
       const messageKey = `${sessionId}::${message.id}`;
@@ -24005,6 +24132,24 @@ async function monitorXYProvider(opts = {}) {
           activeMessages.delete(messageKey);
         });
       } else if (messageMethod === "tasks/cancel" || messageMethod === "tasks_cancel") {
+        const cancelTaskId = message.params?.id || message.id;
+        const queued = admission.queuedMessages(sessionId).some((entry) => entry.taskId === cancelTaskId);
+        const pending = pendingTurns.get(sessionId);
+        if (queued && pending?.taskId === cancelTaskId) {
+          pending.evicted = true;
+          pending.cancelReceived = true;
+          void sendTasksCancelResponse({
+            config: account,
+            sessionId,
+            taskId: cancelTaskId,
+            messageId: message.id
+          }).catch((err) => {
+            logger.error(`XY gateway: queued cancel response failed: ${String(err)}`);
+          }).finally(() => {
+            activeMessages.delete(messageKey);
+          });
+          return;
+        }
         logger.log(`[MONITOR] CANCEL: executing concurrently, messageKey=${messageKey}`);
         void runTask().catch((err) => {
           logger.error(`XY gateway: concurrent cancel task failed for ${messageKey}: ${String(err)}`);
@@ -24031,12 +24176,34 @@ async function monitorXYProvider(opts = {}) {
           } else {
             const barrier = forceNewTurn || admission.hasQueued(sessionId);
             forceNewTurn = barrier;
-            void admission.enqueue(sessionId, runTask, barrier).catch((err) => {
+            evictPendingTurn(sessionId);
+            const pending = {
+              taskId: parsed.taskId,
+              messageId: parsed.messageId,
+              evicted: false,
+              cancelReceived: false
+            };
+            pendingTurns.set(sessionId, pending);
+            markAppVersion(parsed.taskId, extractAppVer(parsed.parts), extractDeviceType(parsed.parts));
+            const queuedMeta = {
+              taskId: parsed.taskId,
+              messageId: parsed.messageId,
+              isLegacy: isLegacyAppVersion(parsed.taskId)
+            };
+            void admission.enqueue(sessionId, async () => {
+              if (pendingTurns.get(sessionId) === pending) pendingTurns.delete(sessionId);
+              if (!pending.evicted) await runTask();
+            }, barrier, queuedMeta).catch((err) => {
               logger.error(`XY gateway: queue processing failed: ${String(err)}`);
+            }).finally(() => {
               activeMessages.delete(messageKey);
             });
+            if (barrier) {
+              startQueuedKeepaliveTimer(sessionId);
+            }
           }
         } catch {
+          evictPendingTurn(sessionId);
           void admission.enqueue(sessionId, runTask, true).catch((err) => {
             logger.error(`XY gateway: queue processing failed: ${String(err)}`);
             activeMessages.delete(messageKey);
@@ -24136,7 +24303,12 @@ async function monitorXYProvider(opts = {}) {
       activeMessages.clear();
       activeTurnTasks.clear();
       activeSelections.clear();
+      pendingTurns.clear();
       admission.clear();
+      for (const timer of queuedKeepaliveTimers.values()) {
+        clearInterval(timer);
+      }
+      queuedKeepaliveTimers.clear();
       logger.log(`[MONITOR-HANDLER] Cleanup complete, cleared active messages and sessions`);
       logger.log("[DIAGNOSTICS] Checking WebSocket managers after cleanup...");
       diagnoseAllManagers();
@@ -24220,6 +24392,9 @@ var init_monitor = __esm({
     init_inbound_admission();
     init_conversation_manager();
     init_formatter();
+    init_formatter2();
+    init_app_version();
+    init_status_card_seq();
     init_trigger_handler();
     init_self_evolution_handler();
     init_login_token_handler();
