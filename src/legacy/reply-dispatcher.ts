@@ -24,6 +24,8 @@ import {
 import { startLegacyStatusHeartbeat, stopLegacyStatusHeartbeat, deliverLegacySubagentFinalResult } from "./keepalive.js";
 import { StreamAssembler } from "../conversation/stream-assembler.js";
 import { computeBodyDelta, computeReasoningDelta, releaseDeltaTextTracker } from "../utils/delta-text-tracker.js";
+import { isLockFailure, LOCK_FAILURE_REPLY } from "../utils/lock-failure.js";
+import { clearPendingLockFailure, consumePendingLockFailure } from "../conversation/lock-failure-tracker.js";
 
 // ⚙️ 前缀是 openclaw 系统消息稳定标记（infra/system-message.ts SYSTEM_MARK）。
 // ACP 绑定会话 turn 结束会以 kind=final 尾随投递系统诊断通知（如
@@ -90,6 +92,8 @@ export interface CreateXYReplyDispatcherParams {
   taskId: string;
   messageId: string;
   accountId: string;
+  /** OpenClaw sessionKey，用于把 lifecycle 锁错误关联到当前 A2A turn。 */
+  sessionKey?: string;
   /** Called at end of onIdle, after final frame is sent. openclaw's waitForIdle() does
    *  not await the async onIdle, so cleanup must happen inside onIdle itself. */
   onIdleComplete?: () => void | Promise<void>;
@@ -203,7 +207,8 @@ export async function cleanupStaleTempFiles(tempDir: string = "/tmp/xy_channel")
  * Runtime is expected to be validated before calling this function.
  */
 export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParams): any {
-  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete } = params;
+  const { cfg, runtime, sessionId, taskId, messageId, accountId, onIdleComplete, sessionKey } = params;
+  clearPendingLockFailure(sessionKey);
 
   // fallback taskId/messageId（当对话管理层任务链为空时使用）
   const currentFallbackTaskId = taskId;
@@ -235,6 +240,7 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
 
   let hasSentResponse = false;
   let finalSent = false;
+  let lastDispatchError: unknown;
 
   // ── 文本装配与出站时序由对话管理层拥有 ─────────────────────
   // assembler：model/injected 段拼接 + deliver 权威文本修正，生命周期随本
@@ -286,6 +292,7 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
     if (session.assembler === assembler) {
       session.assembler = undefined;
     }
+    clearPendingLockFailure(sessionKey);
     await onIdleComplete?.();
   };
 
@@ -320,8 +327,12 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
             .replace(/^✅ Context compacted.*$/, "✅ 上下文整理完成，继续之前的工作。");
         }
 
-        // ⚠️ 将 openclaw 技术性英文失败文案替换为中文兜底提示（见 rewriteOpenclawFailureText）
-        text = rewriteOpenclawFailureText(text);
+        // 主运行错误可能已被 OpenClaw 泛化为 generic failure，文本中不再含锁信息；
+        // 此时使用同一 turn 在 lifecycle error 中捕获的原始锁错误。
+        const hasLifecycleLockFailure = info?.kind === "final" && consumePendingLockFailure(sessionKey);
+        text = hasLifecycleLockFailure || (payload.isError && isLockFailure(text))
+          ? LOCK_FAILURE_REPLY
+          : rewriteOpenclawFailureText(text);
         const entitlementReply = info?.kind === "final" && payload.isError
           ? selectEntitlementFailureReply(text, getCurrentTask(sessionId))
           : undefined;
@@ -383,6 +394,7 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
           scopedLog().log(`[ON-ERROR] Ignoring error from canceled/superseded turn: ${String(err)}`);
           return;
         }
+        lastDispatchError = err;
         runtime.error?.(`xy: ${info.kind} reply failed: ${String(err)}`);
         stopStatusInterval();
 
@@ -604,6 +616,10 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
             scopedLog().log(`[ON-IDLE] Skipping final message: hasSentResponse=${hasSentResponse}, finalSent=${finalSent}`);
             const failureTaskId = getActiveTaskId();
             const failureMessageId = getActiveMessageId();
+            const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
+            const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure
+              ? LOCK_FAILURE_REPLY
+              : "任务执行异常，请重试~";
             try {
               const runCrossTaskContext = getRunCrossTaskContext();
               if (runCrossTaskContext) {
@@ -647,7 +663,7 @@ export function createLegacyReplyDispatcher(params: CreateXYReplyDispatcherParam
                     sessionId,
                     taskId: failureTaskId,
                     messageId: failureMessageId,
-                    text: "任务执行异常，请重试~",
+                    text: failureText,
                     append: true,
                     final: true,
                     errorCode: 99921111,
