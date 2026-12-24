@@ -18371,6 +18371,8 @@ __export(conversation_manager_exports, {
   markTurnCanceled: () => markTurnCanceled,
   markTurnInflight: () => markTurnInflight,
   maybeEnqueueBodyRoundStartCards: () => maybeEnqueueBodyRoundStartCards,
+  noteSubagentParentLifecycle: () => noteSubagentParentLifecycle,
+  noteSubagentYieldToolResult: () => noteSubagentYieldToolResult,
   registerTask: () => registerTask,
   resolveBySessionKey: () => resolveBySessionKey,
   rotateStreamingTextForBodyStart: () => rotateStreamingTextForBodyStart,
@@ -18379,6 +18381,7 @@ __export(conversation_manager_exports, {
   setSessionState: () => setSessionState,
   startStatusHeartbeat: () => startStatusHeartbeat,
   stopStatusHeartbeat: () => stopStatusHeartbeat,
+  tryDeferYieldFinalization: () => tryDeferYieldFinalization,
   unbindSessionKey: () => unbindSessionKey
 });
 import { randomUUID as randomUUID3 } from "crypto";
@@ -18396,6 +18399,7 @@ function getSession(sessionId) {
 }
 function deleteSession(sessionId) {
   const session = sessions.get(sessionId);
+  for (const state2 of session?.subagentWaits ?? []) clearYieldFinalWait(state2);
   session?.outboundQueue.destroy();
   for (const entry of session?.tasks ?? []) {
     releaseStreamingTextId(entry.taskId);
@@ -18712,6 +18716,9 @@ function markTurnInflight(sessionId, taskId) {
     session.inflightTurns = /* @__PURE__ */ new Set();
   }
   session.inflightTurns.add(taskId);
+  for (const state2 of session.subagentWaits) {
+    if (state2.taskId !== taskId) cancelYieldFinalWait(state2, "new-dispatch-owner");
+  }
   session.latestDispatchTaskId = taskId;
 }
 function clearTurnInflight(sessionId, taskId) {
@@ -18732,6 +18739,8 @@ function isTurnSuperseded(sessionId, taskId) {
 function markTurnCanceled(sessionId, taskId) {
   const session = getOrCreateSession(sessionId);
   session.canceledTurnIds.add(taskId);
+  const state2 = getWaitState(sessionId, taskId);
+  if (state2) cancelYieldFinalWait(state2, "turn-canceled");
   session.lastActivityAt = Date.now();
   logger.withContext(sessionId, taskId).log(`[TURN-CANCELED] Marked turn as canceled`);
 }
@@ -18792,6 +18801,179 @@ function stopStatusHeartbeat(sessionId) {
     session.statusTimer = void 0;
   }
 }
+function clearYieldFinalWait(state2) {
+  const wait = state2.yieldFinalWait;
+  if (!wait) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  if (wait.finalTimer) clearTimeout(wait.finalTimer);
+  state2.yieldFinalWait = void 0;
+}
+function cancelYieldFinalWait(state2, reason) {
+  if (!state2.yieldFinalWait) return;
+  logger.withContext(state2.sessionId, state2.taskId).log(
+    `[SUBAGENT-YIELD] Pending finalization cancelled, reason=${reason}`
+  );
+  clearYieldFinalWait(state2);
+}
+function isCurrentYieldWait(state2, wait, generation) {
+  if (state2.yieldFinalWait !== wait || wait.generation !== generation) return false;
+  const session = sessions.get(state2.sessionId);
+  return session?.subagentWaits.includes(state2) ?? false;
+}
+function isReadyForYieldFinalization(state2) {
+  return state2.parentSettled && isComplete(state2) && state2.finalizationClaimed && !state2.finalDeliveryStarted;
+}
+function deliverYieldFinalResult(state2, reason) {
+  void deliverSubagentFinalResult({ state: state2, reason }).catch((err) => {
+    logger.withContext(state2.sessionId, state2.taskId).error(
+      `[SUBAGENT-YIELD] Failed to deliver deferred final result:`,
+      err
+    );
+  });
+}
+function armYieldContinuationStartTimer(state2) {
+  const wait = state2.yieldFinalWait;
+  if (!wait || state2.parentContinuationRunId) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  const generation = ++wait.generation;
+  wait.startTimer = setTimeout(() => {
+    wait.startTimer = void 0;
+    if (!isCurrentYieldWait(state2, wait, generation)) return;
+    if (state2.parentContinuationRunId) return;
+    if (isTurnCanceled(state2.sessionId, state2.taskId) || isTurnSuperseded(state2.sessionId, state2.taskId)) {
+      clearYieldFinalWait(state2);
+      return;
+    }
+    const reason = wait.reason;
+    logger.withContext(state2.sessionId, state2.taskId).warn(
+      `[SUBAGENT-YIELD] parent continuation start timeout; falling back to legacy final delivery`
+    );
+    clearYieldFinalWait(state2);
+    deliverYieldFinalResult(state2, reason);
+  }, YIELD_CONTINUATION_START_TIMEOUT_MS);
+  wait.startTimer.unref?.();
+}
+function scheduleYieldContinuationFinal(state2, runId) {
+  const wait = state2.yieldFinalWait;
+  if (!wait) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  wait.startTimer = void 0;
+  if (wait.finalTimer) clearTimeout(wait.finalTimer);
+  const generation = ++wait.generation;
+  wait.finalTimer = setTimeout(() => {
+    wait.finalTimer = void 0;
+    if (!isCurrentYieldWait(state2, wait, generation)) return;
+    if (!isReadyForYieldFinalization(state2)) return;
+    if (isTurnCanceled(state2.sessionId, state2.taskId) || isTurnSuperseded(state2.sessionId, state2.taskId)) {
+      clearYieldFinalWait(state2);
+      return;
+    }
+    const reason = wait.reason;
+    clearYieldFinalWait(state2);
+    logger.withContext(state2.sessionId, state2.taskId).log(
+      `[SUBAGENT-YIELD] Delivering final after parent continuation, runId=${runId}`
+    );
+    deliverYieldFinalResult(state2, reason);
+  }, YIELD_CONTINUATION_FINAL_GRACE_MS);
+  wait.finalTimer.unref?.();
+}
+function tryDeferYieldFinalization(state2, reason) {
+  if (isLegacyAppVersion(state2.taskId) || !state2.parentYieldRunId) return false;
+  if (!isReadyForYieldFinalization(state2)) return false;
+  if (isTurnCanceled(state2.sessionId, state2.taskId) || isTurnSuperseded(state2.sessionId, state2.taskId)) {
+    cancelYieldFinalWait(state2, "turn-no-longer-owning-output");
+    return false;
+  }
+  if (state2.yieldFinalWait) return true;
+  state2.yieldFinalWait = {
+    reason,
+    readyAt: Date.now(),
+    generation: 0
+  };
+  setSessionState(state2.sessionId, "waiting-subagent");
+  logger.withContext(state2.sessionId, state2.taskId).log(
+    `[SUBAGENT-YIELD] finalization deferred, runId=${state2.parentYieldRunId}, continuationRunId=${state2.parentContinuationRunId ?? "-"}`
+  );
+  if (!state2.parentContinuationRunId) armYieldContinuationStartTimer(state2);
+  return true;
+}
+function containsSuccessfulYieldStatus(value, depth = 0) {
+  if (depth > 5 || value == null) return false;
+  if (typeof value === "string") {
+    try {
+      return containsSuccessfulYieldStatus(JSON.parse(value), depth + 1);
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsSuccessfulYieldStatus(item, depth + 1));
+  }
+  if (typeof value !== "object") return false;
+  const record = value;
+  if (record.status === "yielded") return true;
+  return Object.values(record).some((item) => containsSuccessfulYieldStatus(item, depth + 1));
+}
+function noteSubagentYieldToolResult(params) {
+  if (params.error || !params.sessionKey || !params.runId) return false;
+  if (!containsSuccessfulYieldStatus(params.result)) return false;
+  noteSubagentParentLifecycle({
+    sessionKey: params.sessionKey,
+    runId: params.runId,
+    phase: "end",
+    yielded: true
+  });
+  return true;
+}
+function noteSubagentParentLifecycle(params) {
+  const { sessionKey, runId, phase } = params;
+  if (!sessionKey || !runId) return;
+  const mapped = resolveBySessionKey(sessionKey);
+  if (!mapped) return;
+  const state2 = getWaitState(mapped.sessionId, mapped.taskId);
+  if (!state2 || isLegacyAppVersion(state2.taskId)) return;
+  const log = logger.withContext(state2.sessionId, state2.taskId);
+  if (phase === "end" && params.yielded === true) {
+    if (state2.parentYieldRunId === runId) return;
+    state2.parentYieldRunId = runId;
+    state2.parentContinuationRunId = void 0;
+    const wait = state2.yieldFinalWait;
+    if (wait) {
+      if (wait.finalTimer) clearTimeout(wait.finalTimer);
+      wait.finalTimer = void 0;
+      wait.generation += 1;
+      armYieldContinuationStartTimer(state2);
+    }
+    log.log(`[SUBAGENT-YIELD] parent yielded, runId=${runId}`);
+    return;
+  }
+  if (!state2.parentYieldRunId || state2.parentYieldRunId === runId) return;
+  if (phase === "start") {
+    if (state2.parentContinuationRunId === runId) return;
+    state2.parentContinuationRunId = runId;
+    const wait = state2.yieldFinalWait;
+    if (wait) {
+      if (wait.startTimer) clearTimeout(wait.startTimer);
+      if (wait.finalTimer) clearTimeout(wait.finalTimer);
+      wait.startTimer = void 0;
+      wait.finalTimer = void 0;
+      wait.generation += 1;
+    }
+    log.log(`[SUBAGENT-YIELD] parent continuation started, runId=${runId}`);
+    return;
+  }
+  if (state2.parentContinuationRunId !== runId) return;
+  if (phase === "error") {
+    state2.parentContinuationRunId = void 0;
+    log.warn(`[SUBAGENT-YIELD] parent continuation error, waiting for retry, runId=${runId}`);
+    armYieldContinuationStartTimer(state2);
+    return;
+  }
+  if (phase !== "end") return;
+  state2.parentContinuationRunId = void 0;
+  log.log(`[SUBAGENT-YIELD] parent continuation ended, runId=${runId}`);
+  scheduleYieldContinuationFinal(state2, runId);
+}
 function isExpired(state2) {
   return Date.now() - state2.startedAt > WAIT_TTL_MS;
 }
@@ -18809,6 +18991,7 @@ function getStatesArray(sessionId) {
   if (!session) return [];
   const active = session.subagentWaits.filter((s2) => {
     if (!isExpired(s2)) return true;
+    clearYieldFinalWait(s2);
     stopStatusHeartbeat(sessionId);
     logger.withContext(sessionId, s2.taskId).log(
       `[SUBAGENT-WAIT] Expired wait state cleared, expected=${s2.expectedCompletions}, delivered=${s2.deliveredCompletions}`
@@ -18849,6 +19032,10 @@ function markSubagentSpawned(sessionKey) {
     states.push(state2);
   }
   state2.expectedCompletions = Math.max(1, state2.expectedCompletions + 1);
+  if (state2.yieldFinalWait) {
+    cancelYieldFinalWait(state2, "new-subagent-spawned");
+    state2.finalizationClaimed = false;
+  }
   session.subagentWaits = states;
   maybeSendSubagentStartFrame(state2);
   logger.withContext(sessionId, taskId).log(
@@ -18955,6 +19142,7 @@ function clearWaitState(sessionId, reason, taskId) {
     return null;
   }
   const [state2] = states.splice(index, 1);
+  clearYieldFinalWait(state2);
   stopStatusHeartbeat(sessionId);
   session.subagentWaits = states;
   logger.withContext(sessionId, state2.taskId).log(
@@ -19096,7 +19284,7 @@ async function deliverSubagentFinalResult(params) {
   setSessionState(state2.sessionId, "completed");
   log.log(`[SUBAGENT-FINAL] Subagent final delivered, reason=${reason}, effectiveTaskId=${effectiveTaskId}`);
 }
-var _g3, sessions, sessionKeyIndex, STATUS_KEEPALIVE_INTERVAL_MS, WAIT_TTL_MS;
+var _g3, sessions, sessionKeyIndex, STATUS_KEEPALIVE_INTERVAL_MS, WAIT_TTL_MS, YIELD_CONTINUATION_START_TIMEOUT_MS, YIELD_CONTINUATION_FINAL_GRACE_MS;
 var init_conversation_manager = __esm({
   "src/conversation/conversation-manager.ts"() {
     init_logger();
@@ -19126,6 +19314,8 @@ var init_conversation_manager = __esm({
     sessionKeyIndex = _g3.__xySessionKeyIndex;
     STATUS_KEEPALIVE_INTERVAL_MS = 30 * 1e3;
     WAIT_TTL_MS = 30 * 60 * 1e3;
+    YIELD_CONTINUATION_START_TIMEOUT_MS = 120 * 1e3;
+    YIELD_CONTINUATION_FINAL_GRACE_MS = 3 * 1e3;
   }
 });
 
@@ -22644,10 +22834,12 @@ async function handleXYMessage(params) {
                 reason: "all-subagent-results-delivered-before-parent-settled"
               });
             } else {
+              const reason = "all-subagent-results-delivered-before-parent-settled";
+              if (tryDeferYieldFinalization(transition.state, reason)) return;
               const { deliverSubagentFinalResult: deliverSubagentFinalResult2 } = await Promise.resolve().then(() => (init_conversation_manager(), conversation_manager_exports));
               await deliverSubagentFinalResult2({
                 state: transition.state,
-                reason: "all-subagent-results-delivered-before-parent-settled"
+                reason
               });
             }
             log.log(`[BOT] Subagent wait complete on parent settled; final response delivered`);
@@ -39302,6 +39494,15 @@ function registerSubagentHooks(api) {
   });
   api.on("after_tool_call", async (event, ctx) => {
     try {
+      if (event?.toolName === "sessions_yield") {
+        noteSubagentYieldToolResult({
+          sessionKey: ctx?.sessionKey ?? "",
+          runId: event?.runId ?? ctx?.runId,
+          result: event?.result,
+          error: event?.error
+        });
+        return;
+      }
       if (event?.toolName !== "sessions_spawn" || event?.error) return;
       const childKey = extractAcceptedAcpChildSessionKey(event?.result);
       if (!childKey) return;
@@ -39325,11 +39526,13 @@ function registerSubagentHooks(api) {
       const transition = markSubagentEnded(requesterSessionKey);
       logger.log(`[XY-SUBAGENT-END] ended, targetSessionKey=${event?.targetSessionKey?.slice(0, 30)}, outcome=${event?.outcome}, complete=${transition?.isComplete ?? false}, shouldFinalize=${transition?.shouldFinalize ?? false}, transition=${!!transition}`);
       if (transition?.shouldFinalize) {
+        const reason = "all-subagents-ended-after-parent-settled";
+        if (tryDeferYieldFinalization(transition.state, reason)) return;
         logger.log(`[XY-SUBAGENT-END] Starting finalization...`);
         await new Promise((r2) => setTimeout(r2, 3e3));
         await deliverSubagentFinalResult({
           state: transition.state,
-          reason: "all-subagents-ended-after-parent-settled"
+          reason
         });
         logger.log(`[XY-SUBAGENT-END] Finalized A2A session after all subagents ended`);
       }
@@ -39340,6 +39543,23 @@ function registerSubagentHooks(api) {
 }
 function registerFullHooks(api) {
   registerSubagentHooks(api);
+  api.agent.events.registerAgentEventSubscription({
+    id: "xy-subagent-yield-tracker",
+    description: "Defer yielded subagent finalization until parent continuation ends",
+    streams: ["lifecycle"],
+    handle: (event) => {
+      try {
+        noteSubagentParentLifecycle({
+          sessionKey: typeof event?.sessionKey === "string" ? event.sessionKey : "",
+          runId: typeof event?.runId === "string" ? event.runId : void 0,
+          phase: typeof event?.data?.phase === "string" ? event.data.phase : void 0,
+          yielded: event?.data?.yielded === true
+        });
+      } catch (err) {
+        logger.error(`[SUBAGENT-YIELD] Error in parent lifecycle subscription:`, err);
+      }
+    }
+  });
   api.agent.events.registerAgentEventSubscription({
     id: "xy-cron-turn-tracker",
     description: "Aggregate cron assistant text and track run completion",
