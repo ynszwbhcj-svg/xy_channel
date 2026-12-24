@@ -31272,6 +31272,48 @@ init_client();
 init_formatter();
 init_session_manager();
 init_logger();
+import { randomUUID as randomUUID9 } from "crypto";
+var DEFAULT_GALLERY_PAGE_SIZE = 10;
+var MAX_GALLERY_PAGE_SIZE = 10;
+var GALLERY_SNAPSHOT_TTL_MS = 30 * 60 * 1e3;
+var MAX_GALLERY_SNAPSHOTS = 16;
+var gallerySnapshots = /* @__PURE__ */ new Map();
+function gallerySnapshotKey(sessionId, searchId) {
+  return `${sessionId}:${searchId}`;
+}
+function pruneGallerySnapshots(now) {
+  for (const [key, snapshot] of gallerySnapshots) {
+    if (now - snapshot.lastAccess >= GALLERY_SNAPSHOT_TTL_MS) {
+      gallerySnapshots.delete(key);
+    }
+  }
+  while (gallerySnapshots.size > MAX_GALLERY_SNAPSHOTS) {
+    const oldestKey = gallerySnapshots.keys().next().value;
+    if (oldestKey === void 0) break;
+    gallerySnapshots.delete(oldestKey);
+  }
+}
+function compactGalleryItems(outputs) {
+  const rawItems = outputs?.result?.items;
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems.map((rawItem, index) => {
+    const source = rawItem && typeof rawItem === "object" ? rawItem : {};
+    const compact = {
+      id: typeof source.id === "string" || typeof source.id === "number" ? String(source.id) : `photo-${index + 1}`
+    };
+    for (const field of ["mediaUri", "thumbnailUri", "displayName"]) {
+      if (typeof source[field] === "string") compact[field] = source[field];
+    }
+    return compact;
+  });
+}
+function integerParam(value, fallback, name, minimum, maximum) {
+  const resolved = value === void 0 ? fallback : value;
+  if (!Number.isInteger(resolved) || resolved < minimum || maximum !== void 0 && resolved > maximum) {
+    throw new Error(`${name} \u5FC5\u987B\u662F${minimum}${maximum === void 0 ? "\u4EE5\u4E0A" : `\u5230${maximum}`}\u7684\u6574\u6570`);
+  }
+  return resolved;
+}
 var searchPhotoGalleryTool = {
   name: "search_photo_gallery",
   label: "Search Photo Gallery",
@@ -31284,6 +31326,7 @@ var searchPhotoGalleryTool = {
   b. \u8FD4\u56DE\u7684 mediaUri\u4EE5\u53CAthumbnailUri \u662F\u672C\u5730\u8DEF\u5F84,\u65E0\u6CD5\u76F4\u63A5\u4E0B\u8F7D\u6216\u8BBF\u95EE\u3002\u5982\u679C\u9700\u8981\u4E0B\u8F7D\u3001\u67E5\u770B\u3001\u4F7F\u7528\u6216\u5C55\u793A\u7167\u7247,\u8BF7\u4F7F\u7528 upload_photo \u5DE5\u5177\u5C06 mediaUri\u6216\u8005thumbnailUri \u8F6C\u6362\u4E3A\u53EF\u8BBF\u95EE\u7684\u516C\u7F51 URL\u3002
   c. mediaUri\u4EE3\u8868\u624B\u673A\u76F8\u518C\u4E2D\u7684\u56FE\u7247\u539F\u56FE\u8DEF\u5F84\uFF0C\u56FE\u7247\u5927\u5C0F\u6BD4\u8F83\u5927\uFF0C\u6E05\u6670\u5EA6\u6BD4\u8F83\u9AD8
   d. thumbnailUri\u4EE3\u8868\u624B\u673A\u76F8\u518C\u4E2D\u7684\u56FE\u7247\u7F29\u7565\u56FE\u8DEF\u5F84\uFF0C\u56FE\u7247\u5927\u5C0F\u6BD4\u8F83\u5C0F\uFF0C\u6E05\u6670\u5EA6\u9002\u4E2D\uFF0C\u5EFA\u8BAE\u5728upload_photo \u5DE5\u5177\u7684\u5165\u53C2\u4E2D\u4F18\u5148\u4F7F\u7528\u6B64\u8DEF\u5F84\uFF0C\u4E0D\u5BB9\u6613\u5F15\u8D77\u4E0A\u4F20\u8D85\u65F6\u7B49\u95EE\u9898
+  e. \u5927\u76F8\u518C\u91C7\u7528\u63D2\u4EF6\u5185\u5FEB\u7167\u5206\u9875\uFF1A\u9996\u6B21\u8FD4\u56DE searchId\u3001total\u3001returnedCount\u3001hasMore\u3001nextOffset \u548C\u5F53\u524D\u9875 items\uFF1B\u540E\u7EED\u9875\u4F7F\u7528\u76F8\u540C query\u3001searchId \u548C nextOffset \u7EE7\u7EED\u8BFB\u53D6\uFF0C\u4E0D\u4F1A\u91CD\u590D\u8C03\u7528\u624B\u673A\u7AEF\u67E5\u8BE2\u3002
 
   \u641C\u7D22\u80FD\u529B\u8FB9\u754C\uFF1A
   a. \u2705 \u652F\u6301\u53E3\u8BED\u5316\u8F93\u5165\uFF1A\u6539\u5199\u6A21\u578B\u4F1A\u81EA\u52A8\u63D0\u53D6\u59D3\u540D\u3001\u79CD\u7C7B\u3001\u5730\u70B9\u7B49\u5B9E\u4F53\uFF0C\u53EF\u4EE5\u4F7F\u7528\u81EA\u7136\u8BED\u8A00\u63CF\u8FF0\uFF08\u5982"\u5C0F\u72D7\u7684\u7167\u7247"\u3001"\u5357\u4EAC\u62CD\u7684\u98CE\u666F"\uFF09
@@ -31304,8 +31347,9 @@ var searchPhotoGalleryTool = {
 
   \u6CE8\u610F\u4E8B\u9879\uFF1A
   a. \u53EA\u6709\u5F53\u7528\u6237\u660E\u786E\u8868\u8FBE\u4ECE\u624B\u673A\u76F8\u518C\u641C\u7D22\u6216\u8005\u4ECE\u56FE\u5E93\u641C\u7D22\u65F6\u624D\u6267\u884C\u6B64\u5DE5\u5177\uFF0C\u5982\u679C\u7528\u6237\u4EC5\u8868\u8FBE\u8981\u641C\u7D22xxx\u56FE\u7247\uFF0C\u5E76\u6CA1\u6709\u8BF4\u660E\u641C\u7D22\u6570\u636E\u6E90\uFF0C\u5219\u4E0D\u8981\u8D38\u7136\u8C03\u7528\u6B64\u63D2\u4EF6\uFF0C\u53EF\u4EE5\u4F18\u5148\u5C1D\u8BD5websearch\u6216\u8005\u8BE2\u95EE\u7528\u6237\u662F\u5426\u8981\u4ECE\u624B\u673A\u56FE\u5E93\u4E2D\u641C\u7D22\u3002
-  b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A60\u79D2,\u8BF7\u52FF\u91CD\u590D\u8C03\u7528\u6B64\u5DE5\u5177,\u5982\u679C\u8D85\u65F6\u6216\u5931\u8D25,\u6700\u591A\u91CD\u8BD5\u4E00\u6B21\u3002
+  b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A60\u79D2\uFF0C\u540C\u4E00\u9875\u8D85\u65F6\u6216\u5931\u8D25\u6700\u591A\u91CD\u8BD5\u4E00\u6B21\uFF1B\u4F7F\u7528 nextOffset \u8BFB\u53D6\u4E0D\u540C\u9875\u9762\u4E0D\u5C5E\u4E8E\u91CD\u590D\u8C03\u7528\u3002
   c. \u5982\u679C\u7528\u6237\u8BF7\u6C42\u5305\u542B\u591A\u4E2A\u5B9E\u4F53\u6216\u65F6\u95F4\u8303\u56F4\uFF0C\u9700\u8981\u4E3B\u52A8\u62C6\u5206\u6210\u591A\u6B21\u67E5\u8BE2\u5E76\u544A\u77E5\u7528\u6237\u3002
+  d. \u7528\u6237\u8981\u6C42\u5904\u7406\u6574\u4E2A\u76F8\u518C\u65F6\uFF0ChasMore=true \u5C31\u5FC5\u987B\u7EE7\u7EED\u4F7F\u7528\u8FD4\u56DE\u7684 searchId \u548C nextOffset \u7FFB\u9875\uFF1B\u53EA\u6709 hasMore=false \u624D\u80FD\u8BA4\u4E3A\u6E05\u5355\u5DF2\u5B8C\u6574\uFF0C\u4E0D\u5F97\u628A returnedCount \u5F53\u4F5C\u76F8\u518C\u603B\u6570\u3002
 
   \u56DE\u590D\u7EA6\u675F\uFF1A\u5982\u679C\u5DE5\u5177\u8FD4\u56DE\u6CA1\u6709\u6388\u6743\u6216\u8005\u5176\u4ED6\u62A5\u9519\uFF0C\u53EA\u9700\u8981\u5B8C\u6574\u63CF\u8FF0\u6CA1\u6709\u6388\u6743\u6216\u8005\u5176\u4ED6\u62A5\u9519\u5185\u5BB9\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u4E3B\u52A8\u7ED9\u7528\u6237\u63D0\u4F9B\u89E3\u51B3\u65B9\u6848\uFF0C\u4F8B\u5982\u544A\u8BC9\u7528\u6237\u5982\u4F55\u6388\u6743\uFF0C\u5982\u4F55\u89E3\u51B3\u62A5\u9519\u7B49\u90FD\u662F\u4E0D\u9700\u8981\u7684\uFF0C\u8BF7\u4E25\u683C\u9075\u5B88\u3002
   `,
@@ -31323,6 +31367,18 @@ var searchPhotoGalleryTool = {
 - \u9519\u8BEF\uFF1A"\u8FD1\u4E09\u5E74\u7684\u7167\u7247"\uFF08\u9700\u62C6\u5206\u6210"2023\u5E74\u7684\u7167\u7247"\u3001"2024\u5E74\u7684\u7167\u7247"\u3001"2025\u5E74\u7684\u7167\u7247"\uFF09
 
 \u91CD\u8981\uFF1A\u6BCF\u6B21\u67E5\u8BE2\u53EA\u80FD\u5305\u542B\u4E00\u4E2A\u539F\u5B50\u5B9E\u4F53\uFF08\u5355\u4E2A\u5730\u70B9\u3001\u5355\u4E2A\u4EBA\u540D\u3001\u5355\u4E2A\u5E74\u4EFD\u7B49\uFF09\uFF0C\u4E0D\u652F\u6301\u591A\u5B9E\u4F53\u6216"\u6216"\u903B\u8F91\u3002`
+      },
+      offset: {
+        type: "number",
+        description: "\u4ECE0\u5F00\u59CB\u7684\u7ED3\u679C\u504F\u79FB\u91CF\u3002\u9996\u6B21\u67E5\u8BE2\u7701\u7565\uFF1B\u540E\u7EED\u9875\u5FC5\u987B\u4F20\u4E0A\u4E00\u9875\u8FD4\u56DE\u7684 nextOffset\u3002offset>0 \u65F6\u5FC5\u987B\u540C\u65F6\u63D0\u4F9B searchId\u3002"
+      },
+      limit: {
+        type: "number",
+        description: "\u6BCF\u9875\u56FE\u7247\u6570\u91CF\uFF0C1\u523010\u7684\u6574\u6570\uFF0C\u9ED8\u8BA410\u3002\u8BE5\u9650\u5236\u53EA\u7EA6\u675F\u5355\u9875\uFF0C\u4E0D\u662F\u6574\u4E2A\u76F8\u518C\u7684\u603B\u4E0A\u9650\u3002"
+      },
+      searchId: {
+        type: "string",
+        description: "\u9996\u6B21\u67E5\u8BE2\u8FD4\u56DE\u7684\u5FEB\u7167ID\u3002\u7FFB\u9875\u65F6\u4E0E\u76F8\u540C query \u4E00\u8D77\u4F20\u5165\uFF1B\u5FEB\u716730\u5206\u949F\u5185\u6709\u6548\uFF0C\u8FC7\u671F\u540E\u9700\u4ECE offset=0 \u91CD\u65B0\u67E5\u8BE2\u3002"
       }
     },
     required: ["query"]
@@ -31333,13 +31389,62 @@ var searchPhotoGalleryTool = {
     if (!params.query) {
       throw new Error("Missing required parameter: query is required");
     }
-    const wsManager = getCachedXYWebSocketManager();
-    const outputs = await searchPhotos(wsManager, config, sessionId, taskId, messageId, toolCallId, params.query);
+    const offset = integerParam(params.offset, 0, "offset", 0);
+    const limit = integerParam(params.limit, DEFAULT_GALLERY_PAGE_SIZE, "limit", 1, MAX_GALLERY_PAGE_SIZE);
+    const requestedSearchId = params.searchId;
+    if (requestedSearchId !== void 0 && (typeof requestedSearchId !== "string" || !requestedSearchId.trim())) {
+      throw new Error("searchId \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32");
+    }
+    if (offset > 0 && !requestedSearchId) {
+      throw new Error("offset>0 \u65F6\u5FC5\u987B\u63D0\u4F9B\u9996\u6B21\u67E5\u8BE2\u8FD4\u56DE\u7684 searchId");
+    }
+    pruneGallerySnapshots(Date.now());
+    let snapshot;
+    let searchId;
+    if (requestedSearchId) {
+      searchId = requestedSearchId;
+      const key = gallerySnapshotKey(sessionId, searchId);
+      const cached = gallerySnapshots.get(key);
+      if (!cached) {
+        throw new Error("\u56FE\u5E93\u641C\u7D22\u5FEB\u7167\u4E0D\u5B58\u5728\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u4ECE offset=0 \u91CD\u65B0\u67E5\u8BE2");
+      }
+      if (cached.query !== params.query) {
+        throw new Error("\u7FFB\u9875 query \u5FC5\u987B\u4E0E\u9996\u6B21\u67E5\u8BE2\u5B8C\u5168\u4E00\u81F4");
+      }
+      cached.lastAccess = Date.now();
+      gallerySnapshots.delete(key);
+      gallerySnapshots.set(key, cached);
+      snapshot = cached;
+    } else {
+      const wsManager = getCachedXYWebSocketManager();
+      const outputs = await searchPhotos(wsManager, config, sessionId, taskId, messageId, toolCallId, params.query);
+      searchId = randomUUID9();
+      snapshot = { query: params.query, items: compactGalleryItems(outputs), lastAccess: Date.now() };
+      gallerySnapshots.set(gallerySnapshotKey(sessionId, searchId), snapshot);
+      pruneGallerySnapshots(Date.now());
+    }
+    const total = snapshot.items.length;
+    const items = snapshot.items.slice(offset, offset + limit);
+    const hasMore = offset + items.length < total;
+    const nextOffset = hasMore ? offset + items.length : null;
+    const result = {
+      searchId,
+      total,
+      offset,
+      limit,
+      returnedCount: items.length,
+      hasMore,
+      nextOffset,
+      items,
+      message: hasMore ? "\u5F53\u524D\u9875\u4E0D\u662F\u5B8C\u6574\u76F8\u518C\uFF0C\u8BF7\u4F7F\u7528\u76F8\u540C query\u3001searchId \u548C nextOffset \u7EE7\u7EED\u8BFB\u53D6\u4E0B\u4E00\u9875\u3002" : "\u5F53\u524D\u641C\u7D22\u5FEB\u7167\u5DF2\u5168\u90E8\u8FD4\u56DE\u3002"
+    };
+    const pageOutput = JSON.stringify(result);
+    logger.log(`[SEARCH_PHOTO_GALLERY] rawItemCount=${total} returnedCount=${items.length} offset=${offset} limit=${limit} hasMore=${hasMore} nextOffset=${nextOffset} pageOutputChars=${pageOutput.length} searchId=${searchId}`);
     return {
       content: [
         {
           type: "text",
-          text: JSON.stringify(outputs)
+          text: pageOutput
         }
       ]
     };
