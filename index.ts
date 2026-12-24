@@ -33,7 +33,10 @@ import {
   markSubagentSpawned,
   markSubagentEnded,
   deliverSubagentFinalResult,
+  resolveBySessionKey,
 } from "./src/conversation/conversation-manager.js";
+import { noteLockFailureLifecycleEvent } from "./src/conversation/lock-failure-tracker.js";
+import { isLockFailure } from "./src/utils/lock-failure.js";
 import { captureCronAssistantText, notifyCronAgentEnd } from "./src/conversation/cron-buffer.js";
 import { logger, setA2AOutLogEnabled } from "./src/utils/logger.js";
 
@@ -650,6 +653,39 @@ function registerFullHooks(api: OpenClawPluginApi) {
       }
     },
   });
+
+  // 锁错误只记录到当前 A2A turn；正文仍由 onIdle 失败终帧统一发送。
+  api.agent.events.registerAgentEventSubscription({
+    id: "xy-lock-failure-tracker",
+    description: "Associate OpenClaw lifecycle lock errors with A2A failure responses",
+    streams: ["lifecycle"],
+    handle: (event) => {
+      try {
+        const phase = event?.data?.phase;
+        if (phase !== "error") return;
+
+        // 诊断信息只读：不改变事件匹配条件或 pending 状态机。
+        const sessionKey = typeof event?.sessionKey === "string" ? event.sessionKey : "";
+        const runId = typeof event?.runId === "string" ? event.runId : "";
+        const error = event?.data?.error;
+        const recognized = isLockFailure(error);
+        const bound = sessionKey ? resolveBySessionKey(sessionKey) !== null : false;
+        const errorType = error instanceof Error ? error.name : typeof error;
+        const matched = noteLockFailureLifecycleEvent(event);
+        logger.log(
+          `[LOCK-FAILURE] Lifecycle error received sessionKey=${sessionKey || "unknown"} ` +
+          `runId=${runId || "unknown"} phase=${phase} errorType=${errorType} ` +
+          `recognized=${recognized} bound=${bound} matched=${matched}`,
+        );
+        if (matched) {
+          logger.log(`[LOCK-FAILURE] Captured lifecycle lock error for sessionKey=${sessionKey || "unknown"}`);
+        }
+      } catch (err) {
+        logger.error("[LOCK-FAILURE] Failed to track lifecycle lock error:", err);
+      }
+    },
+  });
+  logger.log("[LOCK-FAILURE] Registered lifecycle subscription: xy-lock-failure-tracker");
 
   // SKILL RETRIEVER HOOK: before_prompt_build hook
   const pluginConfig = (api as { pluginConfig?: unknown }).pluginConfig as Record<string, unknown> || {};
