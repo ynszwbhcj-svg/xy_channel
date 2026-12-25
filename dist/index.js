@@ -18182,6 +18182,25 @@ function computeBodyDelta(sessionId, fullText) {
   state2.bodyAccumulated += fullText;
   return fullText;
 }
+function computeLineBreakAgnosticDelta(canonical, displayed) {
+  let canonicalIndex = 0;
+  let displayedIndex = 0;
+  const isLineBreak = (char) => char === "\r" || char === "\n";
+  while (canonicalIndex < canonical.length && displayedIndex < displayed.length) {
+    if (isLineBreak(canonical[canonicalIndex])) {
+      canonicalIndex += 1;
+      continue;
+    }
+    if (isLineBreak(displayed[displayedIndex])) {
+      displayedIndex += 1;
+      continue;
+    }
+    if (canonical[canonicalIndex] !== displayed[displayedIndex]) return null;
+    canonicalIndex += 1;
+    displayedIndex += 1;
+  }
+  return canonical.slice(canonicalIndex);
+}
 function computeFinalBodyDelta(sessionId, canonical) {
   const state2 = getOrCreateState2(sessionId);
   if (!canonical) return "";
@@ -18198,6 +18217,12 @@ function computeFinalBodyDelta(sessionId, canonical) {
       state2.bodyAccumulated = canonical;
       state2.bodySent = canonical;
       return delta;
+    }
+    const lineBreakAgnosticDelta = computeLineBreakAgnosticDelta(canonical, state2.bodyAccumulated);
+    if (lineBreakAgnosticDelta !== null) {
+      state2.bodySent = canonical;
+      state2.bodyAccumulated += lineBreakAgnosticDelta;
+      return lineBreakAgnosticDelta;
     }
   }
   state2.bodyAccumulated += canonical;
