@@ -12,8 +12,10 @@ export interface StreamAssemblerOptions {
     accumulateModelSegments?: boolean;
 }
 export interface FinalizeResult {
-    /** 终帧应携带的全文本（可能为空字符串 —— 异常路径，调用方回退空帧语义）。 */
+    /** 流式与legacy使用的全文本（可能为空字符串 —— 异常路径，调用方回退空帧语义）。 */
     fullText: string;
+    /** 高版本append:false终帧文本：仅最后一轮模型文本与injected工具段，不含早前model过程段。 */
+    finalText: string;
     /** 最后一轮模型调用的解析文本（canonical 优先），供跨任务结果消息使用。 */
     resolvedLastText: string;
     /** 权威文本与流式累计的对比诊断（无权威文本时为 "no-canonical"）。 */
@@ -75,6 +77,12 @@ export declare class StreamAssembler {
     finalize(): FinalizeResult;
     /** 全文本：已锁存段以 "\n" 连接，再接当前模型文本（读出时剥离基线）。 */
     getFullText(): string;
+    /**
+     * 高版本append:false终帧文本：排除早前model过程段，只保留最后一轮模型文本
+     * 与injected工具段。legacy继续使用getFullText()的跨轮叠加语义，避免把高版本
+     * “最终答案”合同误套到低版本append:true增量展示链路。
+     */
+    private getFinalText;
     /** 是否有任何已装配内容（已锁存段或当前模型文本非空）。 */
     hasContent(): boolean;
     /**

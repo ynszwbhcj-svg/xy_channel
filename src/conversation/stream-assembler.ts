@@ -34,8 +34,10 @@ export interface StreamAssemblerOptions {
 }
 
 export interface FinalizeResult {
-  /** 终帧应携带的全文本（可能为空字符串 —— 异常路径，调用方回退空帧语义）。 */
+  /** 流式与legacy使用的全文本（可能为空字符串 —— 异常路径，调用方回退空帧语义）。 */
   fullText: string;
+  /** 高版本append:false终帧文本：仅最后一轮模型文本与injected工具段，不含早前model过程段。 */
+  finalText: string;
   /** 最后一轮模型调用的解析文本（canonical 优先），供跨任务结果消息使用。 */
   resolvedLastText: string;
   /** 权威文本与流式累计的对比诊断（无权威文本时为 "no-canonical"）。 */
@@ -156,6 +158,7 @@ export class StreamAssembler {
             this.segments[i] = { kind: "model", text: strippedCanonical };
             return {
               fullText: this.getFullText(),
+              finalText: this.getFinalText(),
               resolvedLastText,
               diagnostic,
             };
@@ -167,6 +170,7 @@ export class StreamAssembler {
 
     return {
       fullText: this.getFullText(),
+      finalText: this.getFinalText(),
       resolvedLastText,
       diagnostic,
     };
@@ -180,6 +184,32 @@ export class StreamAssembler {
       if (strippedCurrent) {
         parts.push(strippedCurrent);
       }
+    }
+    return parts.join(SEGMENT_SEPARATOR);
+  }
+
+  /**
+   * 高版本append:false终帧文本：排除早前model过程段，只保留最后一轮模型文本
+   * 与injected工具段。legacy继续使用getFullText()的跨轮叠加语义，避免把高版本
+   * “最终答案”合同误套到低版本append:true增量展示链路。
+   */
+  private getFinalText(): string {
+    const parts: string[] = [];
+    let lastLatchedModelIndex = -1;
+    if (!this.currentModelText) {
+      for (let i = 0; i < this.segments.length; i++) {
+        if (this.segments[i].kind === "model") lastLatchedModelIndex = i;
+      }
+    }
+    for (let i = 0; i < this.segments.length; i++) {
+      const segment = this.segments[i];
+      if (segment.kind === "injected" || i === lastLatchedModelIndex) {
+        parts.push(segment.text);
+      }
+    }
+    if (this.currentModelText) {
+      const strippedCurrent = this.stripCutBase(this.currentModelText);
+      if (strippedCurrent) parts.push(strippedCurrent);
     }
     return parts.join(SEGMENT_SEPARATOR);
   }
