@@ -165,6 +165,39 @@ describe("delta-text-tracker registry", () => {
     computeBodyDelta(sessionId, "abcd");
     expect(computeFinalBodyDelta(sessionId, "abcde")).toBe("e");
   });
+
+  it.each([
+    {
+      name: "按块快照 + canonical 块间换行",
+      snapshots: ["好的", "，那我就用"],
+      canonical: "好的\n，那我就用",
+    },
+    {
+      name: "调用级累计快照 + canonical 块间换行",
+      snapshots: ["好的", "好的，那我就用"],
+      canonical: "好的\n，那我就用",
+    },
+    {
+      name: "自然段落 + CRLF 块间换行",
+      snapshots: ["第一段分析结束。", "第二段建议如下。"],
+      canonical: "第一段分析结束。\r\n第二段建议如下。",
+    },
+  ])("computeFinalBodyDelta: $name → 空载不重复", ({ snapshots, canonical }) => {
+    for (const snapshot of snapshots) computeBodyDelta(sessionId, snapshot);
+    expect(computeFinalBodyDelta(sessionId, canonical)).toBe("");
+  });
+
+  it("computeFinalBodyDelta: 块间换行失配 + 流式缺尾 → 只补真实尾段", () => {
+    computeBodyDelta(sessionId, "好的");
+    computeBodyDelta(sessionId, "，那我就用");
+    expect(computeFinalBodyDelta(sessionId, "好的\n，那我就用。")).toBe("。");
+  });
+
+  it("computeFinalBodyDelta: canonical 换行不同且更短 → 空载不重复", () => {
+    computeBodyDelta(sessionId, "AB");
+    computeBodyDelta(sessionId, "C");
+    expect(computeFinalBodyDelta(sessionId, "A\nB")).toBe("");
+  });
 });
 
 describe("legacy dispatcher delta-append streaming", () => {
@@ -240,6 +273,81 @@ describe("legacy dispatcher delta-append streaming", () => {
     expect(frames.map((p) => p.text).join("")).toBe("完整回复");
     expect(frames[0]).toMatchObject({ text: "完整回复", final: false });
     // 权威文本与已下发一致 → 终帧为空增量（仅标记流结束）
+    expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
+  });
+
+  it("text/thinking/text 交错 + 按块正文快照：终帧空载，正文不重复（生产重复回归）", async () => {
+    const sessionId = "sess-legacy-interleave";
+    const taskId = "task-legacy-interleave";
+    registerTask(sessionId, taskId, "msg-legacy-interleave");
+    const turn = createDispatcher(sessionId, taskId, "msg-legacy-interleave");
+
+    // 思考块1 → 正文块1 → 中间夹的 "." 思考块 → 正文块2（SDK 按块给快照，
+    // 第二块从 0 重新累计，不含第一块文本）
+    await turn.replyOptions.onReasoningStream({ text: "思考" });
+    await turn.replyOptions.onPartialReply({ text: "commonsand" });
+    await turn.replyOptions.onReasoningStream({ text: "." });
+    await turn.replyOptions.onPartialReply({ text: "box-v15-8bd45-12050830-17fb150b" });
+
+    // canonical = 两个正文块的拼接（= 端侧已展示累计）
+    await turn.dispatcher.deliver(
+      { text: "commonsandbox-v15-8bd45-12050830-17fb150b" },
+      { kind: "final" },
+    );
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const frames = bodyFrames();
+    expect(frames.every((p) => p.append === true)).toBe(true);
+    // 拼接恰好等于 canonical 一次 —— 修复前终帧会整段二次下发，拼接出两遍
+    expect(frames.map((p) => p.text).join("")).toBe("commonsandbox-v15-8bd45-12050830-17fb150b");
+    expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
+  });
+
+  it("text/thinking/text 交错 + 调用级累计快照：增量帧拼接一次、终帧空载", async () => {
+    const sessionId = "sess-legacy-interleave-cumulative";
+    const taskId = "task-legacy-interleave-cumulative";
+    registerTask(sessionId, taskId, "msg-legacy-interleave-cumulative");
+    const turn = createDispatcher(sessionId, taskId, "msg-legacy-interleave-cumulative");
+
+    // 第二块为调用级累计快照（含第一块文本）——延伸判定发增量
+    await turn.replyOptions.onReasoningStream({ text: "思考" });
+    await turn.replyOptions.onPartialReply({ text: "commonsand" });
+    await turn.replyOptions.onReasoningStream({ text: "." });
+    await turn.replyOptions.onPartialReply({ text: "commonsandbox-v15-8bd45-12050830-17fb150b" });
+
+    await turn.dispatcher.deliver(
+      { text: "commonsandbox-v15-8bd45-12050830-17fb150b" },
+      { kind: "final" },
+    );
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const frames = bodyFrames();
+    expect(frames.every((p) => p.append === true)).toBe(true);
+    expect(frames.map((p) => p.text).join("")).toBe("commonsandbox-v15-8bd45-12050830-17fb150b");
+    expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
+  });
+
+  it("text/thinking/text + canonical 块间换行：终帧空载，不整段重复", async () => {
+    const sessionId = "sess-legacy-interleave-newline";
+    const taskId = "task-legacy-interleave-newline";
+    const messageId = "msg-legacy-interleave-newline";
+    registerTask(sessionId, taskId, messageId);
+    const turn = createDispatcher(sessionId, taskId, messageId);
+
+    await turn.replyOptions.onReasoningStream({ text: "思考" });
+    await turn.replyOptions.onPartialReply({ text: "好的" });
+    await turn.replyOptions.onReasoningStream({ text: "回复。" });
+    await turn.replyOptions.onPartialReply({ text: "，那我就用" });
+
+    await turn.dispatcher.deliver({ text: "好的\n，那我就用" }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const frames = bodyFrames();
+    expect(frames.every((p) => p.append === true)).toBe(true);
+    expect(frames.map((p) => p.text).join("")).toBe("好的，那我就用");
     expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
   });
 
