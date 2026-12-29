@@ -77,8 +77,13 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
   // 每个 session 已开始的处理 Promise；仅 steer 回退时等待旧 dispatch 收尾。
   const activeTurnTasks = new Map<string, Set<Promise<void>>>();
 
-  // Create session queue for ordered message processing
-  const admission = createInboundAdmissionQueue();
+  // 同会话顺序之外，再按 OpenClaw main 容量限制跨会话顶层请求。
+  // 超额请求留在本层，避免尚未执行就被 embedded_run 看门狗计时。
+  const configuredMainConcurrency = cfg.agents?.defaults?.maxConcurrent;
+  const mainConcurrency = typeof configuredMainConcurrency === "number" && Number.isFinite(configuredMainConcurrency)
+    ? Math.max(1, Math.floor(configuredMainConcurrency))
+    : 4;
+  const admission = createInboundAdmissionQueue(mainConcurrency);
   type TurnSelection = ModelSelection & { deviceType: string | null };
   const activeSelections = new Map<string, TurnSelection>();
   const pendingTurns = new Map<string, {
@@ -372,13 +377,9 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             }).finally(() => {
               activeMessages.delete(messageKey);
             });
-            // barrier 意味着前面已有在跑/在等的任务：启动本会话的排队保活
-            // 定时器（幂等），每 30s 对排队中的所有消息遍历发一轮保活帧，避免
-            // 端侧等待期间判超时。队空时本条立即开始执行，起始帧由正常派发
-            // 链路下发，无需保活。
-            if (barrier) {
-              startQueuedKeepaliveTimer(sessionId);
-            }
+            // 同会话 barrier 或跨会话全局容量都可能让本条等待。统一启动
+            // 幂等保活定时器；立即开始的任务会在首次 tick 自动停止定时器。
+            startQueuedKeepaliveTimer(sessionId);
           }
         } catch {
           evictPendingTurn(sessionId);

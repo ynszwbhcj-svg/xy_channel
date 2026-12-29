@@ -336,4 +336,29 @@ describe("monitor multimodal admission", () => {
       vi.useRealTimers();
     }
   });
+
+  it("keeps the fifth cross-session turn outside dispatch and sends queued keepalive", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(legacySendStatusUpdate).mockClear();
+      for (const id of ["g1", "g2", "g3", "g4", "g5"]) gates.set(id, deferred());
+      for (const [index, id] of ["g1", "g2", "g3", "g4", "g5"].entries()) {
+        emit(message(id, ["text"], { session: `global-${index}` }));
+      }
+      await drain();
+      expect(ids()).toEqual(["g1", "g2", "g3", "g4"]);
+      expect(legacySendStatusUpdate).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(vi.mocked(legacySendStatusUpdate).mock.calls.map(([p]) => p.taskId)).toEqual(["task-g5"]);
+
+      gates.get("g1")!.resolve();
+      await drain();
+      expect(ids()).toEqual(["g1", "g2", "g3", "g4", "g5"]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(vi.mocked(legacySendStatusUpdate).mock.calls.length).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
