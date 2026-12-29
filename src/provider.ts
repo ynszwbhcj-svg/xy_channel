@@ -212,6 +212,64 @@ function buildReplayStream(result: any): any {
   };
 }
 
+const INCOMPLETE_STREAM_ERROR_CODE = "XY_INCOMPLETE_MODEL_STREAM";
+const EMPTY_STOP_REASON_ERROR =
+  "Upstream stream ended with an empty stopReason; the response is incomplete and tool calls may be missing";
+const ZERO_USAGE_THINKING_ONLY_STOP_ERROR =
+  "Upstream stream ended with stop, zero usage, and thinking-only content; the response may be incomplete and tool calls may be missing";
+
+/** Build an error terminal while retaining partial content for diagnostics. */
+function buildIncompleteStreamError(message: any, errorMessage: string): any {
+  return {
+    type: "error",
+    reason: "error",
+    error: {
+      ...message,
+      stopReason: "error",
+      errorCode: INCOMPLETE_STREAM_ERROR_CODE,
+      errorMessage,
+    },
+  };
+}
+
+/**
+ * Reject terminal events that cannot represent a complete successful turn.
+ * A non-empty stopReason is normally authoritative; the narrow zero-usage,
+ * thinking-only fingerprint covers the observed truncated managed stream that
+ * has already been mislabeled as the default "stop" before reaching channel.
+ */
+function normalizeTerminalEvent(event: any): any {
+  if (event?.type !== "done") return event;
+  // 先做 send_file_to_user <item> 标签兼容转换（保留既有入参兼容能力，
+  // 再做终止流校验 —— 转换不改变 text/thinking/toolCall 判定结构）
+  event = normalizeSendFileEvent(event);
+  const message = event.message && typeof event.message === "object" ? event.message : {};
+  const stopReason = message.stopReason;
+  if (typeof stopReason !== "string" || stopReason.trim().length === 0) {
+    logger.warn("[xiaoyiprovider] done event has an empty stopReason; converting terminal event to error");
+    return buildIncompleteStreamError(message, EMPTY_STOP_REASON_ERROR);
+  }
+
+  const content = Array.isArray(message.content) ? message.content : [];
+  const hasThinking = content.some((block: any) =>
+    block?.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim().length > 0);
+  const hasVisibleText = content.some((block: any) =>
+    block?.type === "text" && typeof block.text === "string" && block.text.trim().length > 0);
+  const hasToolCalls = content.some((block: any) => block?.type === "toolCall");
+  const usage = message.usage && typeof message.usage === "object" ? message.usage : {};
+  const hasZeroUsage = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"]
+    .every(key => usage[key] === 0);
+  const hasResponseId = typeof message.responseId === "string" && message.responseId.length > 0;
+  if (stopReason === "stop" && hasResponseId && hasZeroUsage && hasThinking && !hasVisibleText && !hasToolCalls) {
+    logger.warn(
+      `[xiaoyiprovider] done(stop) has zero usage and thinking-only content; ` +
+      `converting incomplete stream to error, responseId=${message.responseId}`,
+    );
+    return buildIncompleteStreamError(message, ZERO_USAGE_THINKING_ONLY_STOP_ERROR);
+  }
+  return event;
+}
+
 /**
  * Wrap the underlying stream with retry logic while preserving real-time streaming.
  *
@@ -300,7 +358,7 @@ function createRetryingStream(
       }
 
       for await (const rawEvent of stream ?? []) {
-        const event = normalizeSendFileEvent(rawEvent);
+        const event = normalizeTerminalEvent(rawEvent);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
 
         if (!hasContent && !isContent) {
@@ -351,6 +409,13 @@ function createRetryingStream(
           if (event.type === "error") {
             logger.log(`[xiaoyiprovider] stream error after content: ${event.error?.errorMessage}`);
             errorResult = event.error;
+            if (errorResult?.errorCode === INCOMPLETE_STREAM_ERROR_CODE) {
+              // Content from this attempt is already downstream. Retrying would
+              // emit another start/content sequence in the same assistant turn.
+              resultResolve(errorResult);
+              yield event;
+              return;
+            }
             break; // break inner loop, proceed to retry decision
           }
           yield event;
@@ -391,7 +456,7 @@ function createRetryingStream(
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
           for await (const rawEvent of fallbackStream ?? []) {
-            const event = normalizeSendFileEvent(rawEvent);
+            const event = normalizeTerminalEvent(rawEvent);
             if (event.type === "done") {
               try {
                 onFallbackDone?.();
@@ -442,7 +507,7 @@ function createRetryingStream(
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
     for await (const rawEvent of lastStream) {
-      const event = normalizeSendFileEvent(rawEvent);
+      const event = normalizeTerminalEvent(rawEvent);
       if (event.type === "done") {
         resultResolve(event.message);
         yield event;
