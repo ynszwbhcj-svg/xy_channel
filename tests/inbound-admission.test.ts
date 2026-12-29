@@ -50,7 +50,8 @@ describe("image/model turn admission", () => {
       { taskId: "task-second", messageId: "message-second" });
 
     expect(queue.queuedMessages("a").map((entry) => entry.taskId)).toEqual(["task-first", "task-second"]);
-    await Promise.resolve();
+    // 全局槽位获取增加一个异步边界；等待任务实际开始后再判断出队。
+    await new Promise<void>((done) => setImmediate(done));
     expect(queue.queuedMessages("a").map((entry) => entry.taskId)).toEqual(["task-second"]);
 
     running.resolve();
@@ -122,5 +123,47 @@ describe("queued message metadata", () => {
     expect(queue.queuedMessages("a").length).toBe(1);
     queue.clear();
     expect(queue.queuedMessages("a")).toEqual([]);
+  });
+});
+
+describe("global main admission", () => {
+  const flush = () => new Promise<void>((done) => setImmediate(done));
+
+  it("keeps excess sessions queued and admits them FIFO as slots complete", async () => {
+    const queue = createInboundAdmissionQueue(2);
+    const gates = [deferred(), deferred(), deferred()];
+    const order: string[] = [];
+    const p1 = queue.enqueue("a", async () => { order.push("a:start"); await gates[0].promise; order.push("a:end"); }, false,
+      { taskId: "task-a", messageId: "message-a" });
+    const p2 = queue.enqueue("b", async () => { order.push("b:start"); await gates[1].promise; order.push("b:end"); }, false,
+      { taskId: "task-b", messageId: "message-b" });
+    const p3 = queue.enqueue("c", async () => { order.push("c:start"); await gates[2].promise; order.push("c:end"); }, false,
+      { taskId: "task-c", messageId: "message-c" });
+
+    await flush();
+    expect(order).toEqual(["a:start", "b:start"]);
+    expect(queue.queuedMessages("c").map((entry) => entry.taskId)).toEqual(["task-c"]);
+
+    gates[0].resolve();
+    await p1;
+    await flush();
+    expect(order).toEqual(["a:start", "b:start", "a:end", "c:start"]);
+    expect(queue.queuedMessages("c")).toEqual([]);
+
+    gates[1].resolve();
+    gates[2].resolve();
+    await Promise.all([p2, p3]);
+    expect(order).toEqual(["a:start", "b:start", "a:end", "c:start", "b:end", "c:end"]);
+  });
+
+  it("releases a global slot after failure so another session can run", async () => {
+    const queue = createInboundAdmissionQueue(1);
+    const order: string[] = [];
+    const failed = queue.enqueue("a", async () => { order.push("failed"); throw new Error("dispatch failed"); });
+    const next = queue.enqueue("b", async () => { order.push("next"); });
+
+    await expect(failed).rejects.toThrow("dispatch failed");
+    await next;
+    expect(order).toEqual(["failed", "next"]);
   });
 });
