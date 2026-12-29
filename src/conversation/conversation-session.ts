@@ -52,6 +52,18 @@ export interface SubagentWaitState {
    * 不允许只发一个 final 帧。创建等待态时生成。
    */
   streamingTextId?: string;
+  /** 首次 sessions_yield 回合的 runId；仅高版本 yield 等待态使用。 */
+  parentYieldRunId?: string;
+  /** 当前活跃的父续跑 runId；续跑 end/error 后清除。 */
+  parentContinuationRunId?: string;
+  /** 原子任务已就绪、等待父续跑收口时才创建的延迟终态状态。 */
+  yieldFinalWait?: {
+    reason: string;
+    readyAt: number;
+    generation: number;
+    startTimer?: NodeJS.Timeout;
+    finalTimer?: NodeJS.Timeout;
+  };
 }
 
 export interface SubagentWaitTransition {
@@ -81,6 +93,8 @@ export interface ConversationSession {
   outboundQueue: OutboundQueue;
   /** 最近创建 dispatcher 的 taskId；用于阻止被新 turn 接替的旧 turn 发出终帧。 */
   latestDispatchTaskId?: string;
+  /** 在途 turn 的 taskId 集合（dispatch 时登记，onIdle/onSettled 时清除）。 */
+  inflightTurns?: Set<string>;
   /** 已取消 turn 的 taskId；仅用于终止旧输出，不修改后续消息上下文。 */
   canceledTurnIds: Set<string>;
   lastActivityAt: number;
