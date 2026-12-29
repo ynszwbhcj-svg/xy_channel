@@ -621,4 +621,30 @@ describe("reply dispatcher turn ownership", () => {
     });
     expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
   });
+
+  it("keeps earlier model progress out of the high-version terminal frame", async () => {
+    const sessionId = "sess-final-canonical-only";
+    registerTask(sessionId, "task-final", "msg-final");
+    const turn = createDispatcher(sessionId, "task-final", "msg-final");
+
+    await turn.replyOptions.onPartialReply({ text: "过程段A" });
+    await turn.replyOptions.onPartialReply({ text: "过程段B" });
+    const assembler = getOrCreateSession(sessionId).assembler;
+    if (!assembler) throw new Error("expected an active assembler");
+    assembler.injectArtifact("<card/>");
+    await turn.dispatcher.deliver({ text: "最终答案" }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const finalCalls = mocks.sendA2AResponse.mock.calls
+      .map(([params]) => params)
+      .filter((params) => params.final === true);
+    expect(finalCalls).toHaveLength(1);
+    expect(finalCalls[0]).toMatchObject({
+      text: "最终答案\n<card/>",
+      append: false,
+      lastChunk: true,
+    });
+    expect(finalCalls[0].text).not.toContain("过程段");
+  });
 });

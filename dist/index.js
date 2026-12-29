@@ -20199,6 +20199,7 @@ var init_stream_assembler = __esm({
                 this.segments[i2] = { kind: "model", text: strippedCanonical };
                 return {
                   fullText: this.getFullText(),
+                  finalText: this.getFinalText(),
                   resolvedLastText,
                   diagnostic
                 };
@@ -20209,6 +20210,7 @@ var init_stream_assembler = __esm({
         }
         return {
           fullText: this.getFullText(),
+          finalText: this.getFinalText(),
           resolvedLastText,
           diagnostic
         };
@@ -20221,6 +20223,31 @@ var init_stream_assembler = __esm({
           if (strippedCurrent) {
             parts.push(strippedCurrent);
           }
+        }
+        return parts.join(SEGMENT_SEPARATOR);
+      }
+      /**
+       * 高版本append:false终帧文本：排除早前model过程段，只保留最后一轮模型文本
+       * 与injected工具段。legacy继续使用getFullText()的跨轮叠加语义，避免把高版本
+       * “最终答案”合同误套到低版本append:true增量展示链路。
+       */
+      getFinalText() {
+        const parts = [];
+        let lastLatchedModelIndex = -1;
+        if (!this.currentModelText) {
+          for (let i2 = 0; i2 < this.segments.length; i2++) {
+            if (this.segments[i2].kind === "model") lastLatchedModelIndex = i2;
+          }
+        }
+        for (let i2 = 0; i2 < this.segments.length; i2++) {
+          const segment = this.segments[i2];
+          if (segment.kind === "injected" || i2 === lastLatchedModelIndex) {
+            parts.push(segment.text);
+          }
+        }
+        if (this.currentModelText) {
+          const strippedCurrent = this.stripCutBase(this.currentModelText);
+          if (strippedCurrent) parts.push(strippedCurrent);
         }
         return parts.join(SEGMENT_SEPARATOR);
       }
@@ -20619,7 +20646,7 @@ function createXYReplyDispatcher(params) {
           setSessionState(sessionId, "completing");
           const entitlementReply = getSelectedEntitlementFailureReply(getCurrentTask(sessionId));
           if (entitlementReply) assembler.onFinalText(entitlementReply);
-          const { fullText: fullFinalText, resolvedLastText, diagnostic } = assembler.finalize();
+          const { finalText, resolvedLastText, diagnostic } = assembler.finalize();
           if (diagnostic === "patched-tail") {
             scopedLog().log(`[ON-IDLE] Streamed text missing tail, patched from final payload, canonical.length=${resolvedLastText.length}`);
           } else if (diagnostic === "canonical-shorter") {
@@ -20728,8 +20755,8 @@ function createXYReplyDispatcher(params) {
                 sessionId,
                 taskId: terminalTaskId,
                 messageId: terminalMessageId,
-                text: fullFinalText || "",
-                append: !fullFinalText,
+                text: finalText || "",
+                append: !finalText,
                 final: true,
                 lastChunk: true
               })
@@ -20742,7 +20769,7 @@ function createXYReplyDispatcher(params) {
             }
             setSessionState(sessionId, "completed");
             scopedLog().log(
-              `[ON-IDLE] Sent final response (${fullFinalText ? `append=false, full text length=${fullFinalText.length}` : "append=true, empty stream-end"})`
+              `[ON-IDLE] Sent final response (${finalText ? `append=false, full text length=${finalText.length}` : "append=true, empty stream-end"})`
             );
           } catch (err) {
             scopedLog().error(`[ON-IDLE] Failed to send final response:`, err);
