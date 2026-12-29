@@ -42,7 +42,7 @@ import {
   getWaitState,
   hasWaitState,
   markParentSettled,
-  noteDispatcherTaskId,
+  markTurnInflight,
   markTurnCanceled,
   isTurnCanceled,
   isTurnSuperseded,
@@ -51,6 +51,7 @@ import {
   getCurrentTaskId,
   getCurrentMessageId,
   clearWaitState,
+  tryDeferYieldFinalization,
 } from "../conversation/conversation-manager.js";
 import { clearPendingApproval } from "../approval-bridge.js";
 import type { A2AJsonRpcRequest, XYChannelConfig } from "../types.js";
@@ -862,6 +863,11 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
 
     log.log(`[BOT-DISPATCH] withReplyDispatcher starting, sessionKey=${route.sessionKey}`);
 
+    // 登记本 turn 的在途 taskId（turn 取消/接替隔离机制据此判断输出归属，
+    // 并触发新 owner 接管时取消其它任务等待中的 yield 延迟终态）；
+    // steer 直接注入成功的路径在上方已 return，不会登记。
+    markTurnInflight(parsed.sessionId, parsed.taskId);
+
     await core.channel.reply.withReplyDispatcher({
       dispatcher,
       onSettled: async () => {
@@ -890,10 +896,12 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
                 reason: "all-subagent-results-delivered-before-parent-settled",
               });
             } else {
+              const reason = "all-subagent-results-delivered-before-parent-settled";
+              if (tryDeferYieldFinalization(transition.state, reason)) return;
               const { deliverSubagentFinalResult } = await import("../conversation/conversation-manager.js");
               await deliverSubagentFinalResult({
                 state: transition.state,
-                reason: "all-subagent-results-delivered-before-parent-settled",
+                reason,
               });
             }
             log.log(`[BOT] Subagent wait complete on parent settled; final response delivered`);
