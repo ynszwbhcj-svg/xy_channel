@@ -181,8 +181,36 @@ function getRetryDelayMs(attempt: number, isCron = false): number {
   return base + jitter;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+class RetryAbortError extends Error {
+  constructor() {
+    super("Request was aborted");
+    this.name = "RetryAbortError";
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new RetryAbortError();
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new RetryAbortError());
+      return;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      if (timer) clearTimeout(timer);
+      cleanup();
+      reject(new RetryAbortError());
+    };
+    timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -305,6 +333,8 @@ interface RetryingStreamOptions {
   onFirstContent?: () => void;
   /** Observe the terminal result sent to OpenClaw, after any retries or fallback. */
   onResult?: ReturnType<typeof trackEntitlementFailure>;
+  /** Cancel retry backoff and prevent any further underlying model request. */
+  signal?: AbortSignal;
 }
 
 // MiniMax 偶尔把本地路径列表输出为连续的 <item>。在 OpenClaw 校验和
@@ -331,8 +361,11 @@ function createRetryingStream(
 ): any {
   const { cronJob, retryOnAnyError = false, fallbackCreateStream, onFallback, onFallbackDone, onFirstContent } = options;
   let resolveResult: (value: any) => void;
+  let resultSettled = false;
   const resultPromise = new Promise<any>(resolve => { resolveResult = resolve; });
   const resultResolve = (result: any) => {
+    if (resultSettled) return;
+    resultSettled = true;
     options.onResult?.(result);
     resolveResult(result);
   };
@@ -346,6 +379,7 @@ function createRetryingStream(
   async function* retryGenerator() {
     let firstContentFired = false;
     for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
+      throwIfAborted(options.signal);
       let hasContent = false;
       const buffer: any[] = [];
       let errorResult: any = null;
@@ -354,7 +388,12 @@ function createRetryingStream(
       let stream: any = null;
       try {
         stream = await createStream();
+        if (options.signal?.aborted) {
+          await stream?.return?.();
+          throwIfAborted(options.signal);
+        }
       } catch (err) {
+        if (err instanceof RetryAbortError) throw err;
         if (!retryOnAnyError) throw err;
         // retryOnAnyError (Kimi_K3): even failing to open the stream counts
         // as an error and goes through the same retry/fallback decision.
@@ -363,6 +402,7 @@ function createRetryingStream(
       }
 
       for await (const rawEvent of stream ?? []) {
+        throwIfAborted(options.signal);
         const event = normalizeTerminalEvent(rawEvent);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
 
@@ -432,13 +472,15 @@ function createRetryingStream(
         (retryOnAnyError || isRetryableProviderError(errorResult.errorMessage));
 
       if (isRetryableError) {
+        throwIfAborted(options.signal);
         if (attempt < MAX_RETRY_ATTEMPTS - 1) {
           const delayMs = getRetryDelayMs(attempt + 1, cronJob);
           logger.log(
             `[xiaoyiprovider] retryable error (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ` +
             `${errorResult.errorMessage} — retrying in ${delayMs}ms`,
           );
-          await sleep(delayMs);
+          await sleep(delayMs, options.signal);
+          throwIfAborted(options.signal);
           continue; // discard buffer, retry with a new stream
         }
         logger.log(`[xiaoyiprovider] all ${MAX_RETRY_ATTEMPTS} retries exhausted`);
@@ -456,11 +498,15 @@ function createRetryingStream(
           }
           let fallbackStream: any = null;
           try {
+            throwIfAborted(options.signal);
             fallbackStream = await fallbackCreateStream();
+            throwIfAborted(options.signal);
           } catch (fbErr) {
+            if (fbErr instanceof RetryAbortError) throw fbErr;
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
           for await (const rawEvent of fallbackStream ?? []) {
+            throwIfAborted(options.signal);
             const event = normalizeTerminalEvent(rawEvent);
             if (event.type === "done") {
               try {
@@ -491,6 +537,7 @@ function createRetryingStream(
         logger.log(`[xiaoyiprovider] non-retryable error: ${errorResult.errorMessage}`);
       }
 
+      throwIfAborted(options.signal);
       // Non-retryable or retries exhausted — yield buffered events.
       // Resolve before yielding the terminal event to avoid the same deadlock.
       for (const b of buffer) {
@@ -509,9 +556,12 @@ function createRetryingStream(
     }
 
     // Safety: final fallback attempt
+    throwIfAborted(options.signal);
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
+    throwIfAborted(options.signal);
     for await (const rawEvent of lastStream) {
+      throwIfAborted(options.signal);
       const event = normalizeTerminalEvent(rawEvent);
       if (event.type === "done") {
         resultResolve(event.message);
@@ -527,7 +577,18 @@ function createRetryingStream(
     }
   }
 
-  const gen = retryGenerator();
+  async function* retryGeneratorWithAbort() {
+    try {
+      for await (const event of retryGenerator()) yield event;
+    } catch (error) {
+      if (!(error instanceof RetryAbortError)) throw error;
+      const aborted = { stopReason: "error", errorMessage: error.message };
+      resultResolve(aborted);
+      yield { type: "error", reason: "error", error: aborted };
+    }
+  }
+
+  const gen = retryGeneratorWithAbort();
   return {
     result: () => resultPromise,
     push: () => {},
@@ -1342,6 +1403,7 @@ export const xiaoyiProvider: ProviderPlugin = {
         : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
+        signal: streamCallOptions.signal,
         onResult,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback

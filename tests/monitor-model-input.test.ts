@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   ws: null as any,
   active: new Set<string>(),
+  currentTask: new Map<string, string>(),
+  canceledTasks: new Set<string>(),
   handle: vi.fn(),
   sendA2AResponse: vi.fn(),
   sendTasksCancelResponse: vi.fn(),
@@ -16,6 +18,9 @@ vi.mock("../src/config.js", () => ({ resolveXYConfig: () => ({ enabled: true }) 
 vi.mock("../src/dispatch/bot.js", () => ({ handleXYMessage: mocks.handle }));
 vi.mock("../src/conversation/conversation-manager.js", () => ({
   hasActiveTask: (sessionId: string) => mocks.active.has(sessionId), listActiveTaskBindings: () => [],
+  getCurrentDispatchTaskId: () => null,
+  getCurrentTaskId: (sessionId: string) => mocks.currentTask.get(sessionId) ?? null,
+  isTurnCanceled: (_sessionId: string, taskId: string) => mocks.canceledTasks.has(taskId),
 }));
 vi.mock("../src/formatter.js", () => ({
   sendA2AResponse: mocks.sendA2AResponse,
@@ -66,6 +71,8 @@ describe("monitor multimodal admission", () => {
 
   beforeEach(() => {
     mocks.active.clear();
+    mocks.currentTask.clear();
+    mocks.canceledTasks.clear();
     gates.clear();
     keepActive.clear();
     rejected.clear();
@@ -79,6 +86,7 @@ describe("monitor multimodal admission", () => {
     mocks.sendTasksCancelResponse.mockResolvedValue(undefined);
     mocks.handle.mockImplementation(async ({ message: msg, forceNewTurn, onTurnAdmitted }) => {
       if (msg.method === "tasks/send") {
+        mocks.currentTask.set(msg.params.sessionId, msg.params.id);
         if (rejected.has(msg.id)) return; // e.g. image failed validation before dispatch
         if (!mocks.active.has(msg.params.sessionId) || forceNewTurn) onTurnAdmitted?.();
         mocks.active.add(msg.params.sessionId);
@@ -122,6 +130,32 @@ describe("monitor multimodal admission", () => {
     await drain();
     expect(ids()).toEqual(["first", "steer", "other-session", "after-image"]);
     expect(mocks.handle.mock.calls[3][0].forceNewTurn).toBe(true);
+  });
+
+  it("queues a canceled owner's next query with latest-wins until the old turn settles", async () => {
+    gates.set("first", deferred());
+    emit(message("first", ["text"]));
+    await drain();
+    mocks.canceledTasks.add("task-first");
+
+    emit(message("old", ["text"]));
+    emit(message("latest", ["text"]));
+    await drain();
+
+    expect(ids()).toEqual(["first"]);
+    expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
+    expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-old",
+      final: true,
+      text: "",
+    }));
+
+    gates.get("first")!.resolve();
+    await drain();
+
+    expect(ids()).toEqual(["first", "latest"]);
+    expect(mocks.handle.mock.calls[1][0].forceNewTurn).toBe(true);
+    expect(mocks.sendA2AResponse).toHaveBeenCalledTimes(1);
   });
 
   it.each([

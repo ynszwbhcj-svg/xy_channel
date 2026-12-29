@@ -8,7 +8,7 @@ import { extractFileParts, extractModelInput, extractModelName, extractAppVer, e
 import { inheritSelectedModelName, isImageAttachment, modelSelectionChanged, type ModelSelection } from "../model-input.js";
 import { isKnownDevice } from "../tools/device-tool-map.js";
 import { createInboundAdmissionQueue } from "./inbound-admission.js";
-import { hasActiveTask, listActiveTaskBindings } from "../conversation/conversation-manager.js";
+import { hasActiveTask, listActiveTaskBindings, getCurrentDispatchTaskId, getCurrentTaskId, isTurnCanceled } from "../conversation/conversation-manager.js";
 import { sendA2AResponse, sendDisplayTaskCardData, sendTasksCancelResponse } from "../formatter.js";
 import { sendStatusUpdate as legacySendStatusUpdate } from "../legacy/formatter.js";
 import { markAppVersion, isLegacyAppVersion } from "../utils/app-version.js";
@@ -341,7 +341,12 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
             (activeSelection !== undefined && activeSelection.deviceType !== selection.deviceType &&
               (!isKnownDevice(activeSelection.deviceType) || !isKnownDevice(selection.deviceType)))
           );
-          forceNewTurn = (hasActiveRun && nativeImages) || changedSelection || admission.hasBarrier(sessionId);
+          const ownerCanceled = (() => {
+            if (!hasActiveRun) return false;
+            const ownerTaskId = getCurrentDispatchTaskId(parsed.sessionId) ?? getCurrentTaskId(parsed.sessionId);
+            return ownerTaskId !== null && isTurnCanceled(parsed.sessionId, ownerTaskId);
+          })();
+          forceNewTurn = (hasActiveRun && nativeImages) || changedSelection || ownerCanceled || admission.hasBarrier(sessionId);
 
           if (steerMode && hasActiveRun && !forceNewTurn) {
             logger.log(`[MONITOR] STEER MODE: executing concurrently, sessionId=${parsed.sessionId}, messageKey=${messageKey}`);
