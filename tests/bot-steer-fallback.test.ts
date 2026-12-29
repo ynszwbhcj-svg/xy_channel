@@ -7,6 +7,10 @@ const mocks = vi.hoisted(() => ({
   dispatchReplyFromConfig: vi.fn(),
   resolveActiveEmbeddedRunSessionId: vi.fn(),
   abortAgentHarnessRun: vi.fn(),
+  acquireSessionWriteLock: vi.fn(),
+  releaseSessionWriteLock: vi.fn(),
+  getSessionEntry: vi.fn(),
+  resolveSessionFilePath: vi.fn(),
   sendStatusUpdate: vi.fn(),
   legacySendStatusUpdate: vi.fn(),
   sendA2AResponse: vi.fn(),
@@ -30,6 +34,7 @@ vi.mock("openclaw/plugin-sdk/agent-harness-runtime", () => ({
   callGatewayTool: vi.fn(),
   resolveActiveEmbeddedRunSessionId: mocks.resolveActiveEmbeddedRunSessionId,
   abortAgentHarnessRun: mocks.abortAgentHarnessRun,
+  acquireSessionWriteLock: mocks.acquireSessionWriteLock,
 }));
 
 vi.mock("openclaw/plugin-sdk/conversation-runtime", () => ({
@@ -40,6 +45,8 @@ vi.mock("openclaw/plugin-sdk/session-store-runtime", () => ({
   updateSessionStoreEntry: mocks.updateSessionStoreEntry,
   updateSessionStore: vi.fn(),
   resolveStorePath: vi.fn(),
+  getSessionEntry: mocks.getSessionEntry,
+  resolveSessionFilePath: mocks.resolveSessionFilePath,
 }));
 
 vi.mock("../src/runtime.js", () => ({
@@ -199,6 +206,10 @@ describe("bot steer fallback sequencing", () => {
     mocks.sendA2AResponse.mockResolvedValue(undefined);
     mocks.sendTasksCancelResponse.mockResolvedValue(undefined);
     mocks.abortAgentHarnessRun.mockReturnValue(true);
+    mocks.releaseSessionWriteLock.mockResolvedValue(undefined);
+    mocks.acquireSessionWriteLock.mockResolvedValue({ release: mocks.releaseSessionWriteLock });
+    mocks.getSessionEntry.mockReturnValue({ sessionId: "session-steer" });
+    mocks.resolveSessionFilePath.mockReturnValue("/tmp/session-steer.jsonl");
     const dispatcher = {
       dispatcher: {},
       replyOptions: {},
@@ -315,7 +326,7 @@ describe("bot steer fallback sequencing", () => {
     }));
   });
 
-  it("logs a timeout error and dispatches after waiting 70 seconds", async () => {
+  it("logs a timeout error and never dispatches after waiting 70 seconds", async () => {
     vi.useFakeTimers();
     try {
       mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
@@ -339,13 +350,74 @@ describe("bot steer fallback sequencing", () => {
       await promise;
 
       expect(mocks.error).toHaveBeenCalledWith(
-        "[BOT-STEER] Previous turn did not settle within 70000ms; proceeding with fallback dispatch",
+        "[BOT-STEER] Previous turn did not settle within 70000ms; rejecting fallback dispatch",
       );
-      expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
-      expect(getCurrentTaskId("session-steer")).toBe("task-new");
+      expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
+      expect(mocks.createXYReplyDispatcher).not.toHaveBeenCalled();
+      expect(getCurrentTaskId("session-steer")).toBe("task-old");
+      expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: "task-new",
+        final: true,
+        text: "当前能力繁忙，请稍后重试",
+      }));
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("waits for the session write lock after cancel before creating a dispatcher", async () => {
+    markTurnCanceled("session-steer", "task-old");
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+    let grantLock!: (value: { release: () => Promise<void> }) => void;
+    const lockGate = new Promise<{ release: () => Promise<void> }>((resolve) => {
+      grantLock = resolve;
+    });
+    mocks.acquireSessionWriteLock.mockReturnValue(lockGate);
+
+    const pending = handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message,
+      accountId: "default",
+    });
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+
+    expect(mocks.acquireSessionWriteLock).toHaveBeenCalledWith(expect.objectContaining({
+      sessionFile: "/tmp/session-steer.jsonl",
+    }));
+    expect(mocks.tryDirectSteer).not.toHaveBeenCalled();
+    expect(mocks.createXYReplyDispatcher).not.toHaveBeenCalled();
+    expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
+
+    grantLock({ release: mocks.releaseSessionWriteLock });
+    await pending;
+
+    expect(mocks.releaseSessionWriteLock).toHaveBeenCalledTimes(1);
+    expect(mocks.releaseSessionWriteLock.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.createXYReplyDispatcher.mock.invocationCallOrder[0]);
+    expect(mocks.createXYReplyDispatcher).toHaveBeenCalledTimes(1);
+    expect(mocks.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects dispatch when the session write lock barrier fails", async () => {
+    markTurnCanceled("session-steer", "task-old");
+    mocks.acquireSessionWriteLock.mockRejectedValue(new Error("lock timeout"));
+
+    await handleXYMessage({
+      cfg: {},
+      runtime: { error: mocks.error },
+      message,
+      accountId: "default",
+    });
+
+    expect(mocks.createXYReplyDispatcher).not.toHaveBeenCalled();
+    expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
+    expect(getCurrentTaskId("session-steer")).toBe("task-old");
+    expect(mocks.sendA2AResponse).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-new",
+      final: true,
+      text: "当前能力繁忙，请稍后重试",
+    }));
   });
 
   it("direct success closes the previous device task without a replacement dispatch", async () => {
@@ -371,6 +443,7 @@ describe("bot steer fallback sequencing", () => {
       final: true,
     }));
     expect(waitForPreviousTurn).not.toHaveBeenCalled();
+    expect(mocks.acquireSessionWriteLock).not.toHaveBeenCalled();
     expect(mocks.dispatchReplyFromConfig).not.toHaveBeenCalled();
     expect(onTurnAdmitted).not.toHaveBeenCalled();
     expect(getCurrentTaskId("session-steer")).toBe("task-new");

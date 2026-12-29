@@ -22298,11 +22298,12 @@ var init_steer_service = __esm({
 
 // src/dispatch/bot.ts
 import { resolveRuntimeConversationBindingRoute } from "openclaw/plugin-sdk/conversation-runtime";
-import { updateSessionStoreEntry, updateSessionStore, resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
+import { updateSessionStoreEntry, updateSessionStore, resolveStorePath, getSessionEntry, resolveSessionFilePath } from "openclaw/plugin-sdk/session-store-runtime";
 import {
   callGatewayTool,
   resolveActiveEmbeddedRunSessionId as resolveActiveEmbeddedRunSessionId2,
-  abortAgentHarnessRun
+  abortAgentHarnessRun,
+  acquireSessionWriteLock
 } from "openclaw/plugin-sdk/agent-harness-runtime";
 async function waitForSdkTurnIdle(sessionKey, log) {
   if (!sessionKey) return "unavailable";
@@ -22316,6 +22317,22 @@ async function waitForSdkTurnIdle(sessionKey, log) {
     }
     if (Date.now() >= deadline) return "timeout";
     await new Promise((resolve2) => setTimeout(resolve2, CHANNEL_READY_POLL_MS));
+  }
+}
+async function confirmSessionWriteLockReleased(params) {
+  try {
+    const entry = getSessionEntry({ sessionKey: params.sessionKey });
+    const sessionFile = resolveSessionFilePath(
+      entry?.sessionId ?? params.fallbackSessionId,
+      entry,
+      { agentId: params.agentId }
+    );
+    const lock = await acquireSessionWriteLock({ sessionFile });
+    await lock.release();
+    return true;
+  } catch (err) {
+    params.log.warn(`[BOT-DISPATCH] Session write lock barrier failed: ${String(err)}`);
+    return false;
   }
 }
 function finishBeforeDispatch(params) {
@@ -22338,16 +22355,16 @@ function finishBeforeDispatch(params) {
 }
 async function waitForPreviousTurnWithTimeoutWarning(waitForPreviousTurn, onTimeout) {
   if (!waitForPreviousTurn) {
-    return;
+    return true;
   }
   let timeout;
   try {
-    await Promise.race([
-      waitForPreviousTurn(),
+    return await Promise.race([
+      waitForPreviousTurn().then(() => true),
       new Promise((resolve2) => {
         timeout = setTimeout(() => {
           onTimeout();
-          resolve2();
+          resolve2(false);
         }, PREVIOUS_TURN_SETTLE_TIMEOUT_MS);
       })
     ]);
@@ -22581,7 +22598,9 @@ async function handleXYMessage(params) {
         return;
       }
     }
-    const requiresNewTurn = params.forceNewTurn || nativeImages.length > 0;
+    const dispatchOwnerTaskId = getCurrentDispatchTaskId(parsed.sessionId) ?? getCurrentTaskId(parsed.sessionId);
+    const requiresFreshTurnAfterCancel = dispatchOwnerTaskId !== null && isTurnCanceled(parsed.sessionId, dispatchOwnerTaskId);
+    const requiresNewTurn = params.forceNewTurn || nativeImages.length > 0 || requiresFreshTurnAfterCancel;
     if (isUpdate && !requiresNewTurn && mediaPayload.MediaPaths?.length) {
       const fileHint = `
 \u3010\u7528\u6237\u4E0A\u4F20\u9644\u4EF6\u3011\uFF1A${JSON.stringify(mediaPayload.MediaPaths)}`;
@@ -22692,15 +22711,32 @@ async function handleXYMessage(params) {
         void sendSteerWaitKeepAlive();
       }, STEER_WAIT_KEEPALIVE_INTERVAL_MS);
       steerWaitKeepAliveTimer.unref?.();
-      await waitForPreviousTurnWithTimeoutWarning(params.waitForPreviousTurn, () => {
-        log.error(`[BOT-STEER] Previous turn did not settle within ${PREVIOUS_TURN_SETTLE_TIMEOUT_MS}ms; proceeding with fallback dispatch`);
+      const previousTurnSettled = await waitForPreviousTurnWithTimeoutWarning(params.waitForPreviousTurn, () => {
+        log.error(`[BOT-STEER] Previous turn did not settle within ${PREVIOUS_TURN_SETTLE_TIMEOUT_MS}ms; rejecting fallback dispatch`);
       });
+      if (!previousTurnSettled) {
+        clearInterval(steerWaitKeepAliveTimer);
+        await finishBeforeDispatch({
+          config,
+          sessionId: parsed.sessionId,
+          taskId: parsed.taskId,
+          messageId: parsed.messageId,
+          text: "\u5F53\u524D\u80FD\u529B\u7E41\u5FD9\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5"
+        });
+        return;
+      }
     }
     if (strictFullTurn) {
       const readiness = await waitForSdkTurnIdle(route.sessionKey, log);
-      if (readiness !== "idle") {
+      const sessionLockReleased = readiness === "idle" && await confirmSessionWriteLockReleased({
+        sessionKey: route.sessionKey,
+        fallbackSessionId: parsed.sessionId,
+        agentId: route.accountId,
+        log
+      });
+      if (!sessionLockReleased) {
         clearInterval(steerWaitKeepAliveTimer);
-        log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}`);
+        log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}, sessionLockReleased=${sessionLockReleased}`);
         await finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
@@ -24956,7 +24992,12 @@ async function monitorXYProvider(opts = {}) {
           const activeSelection = activeSelections.get(sessionId);
           const changedSelection = hasActiveRun && (modelSelectionChanged(activeSelection, selection) || // 仅允许已知设备间切换，缺失或未知类型沿用原有隔离策略。
           activeSelection !== void 0 && activeSelection.deviceType !== selection.deviceType && (!isKnownDevice(activeSelection.deviceType) || !isKnownDevice(selection.deviceType)));
-          forceNewTurn = hasActiveRun && nativeImages || changedSelection || admission.hasBarrier(sessionId);
+          const ownerCanceled = (() => {
+            if (!hasActiveRun) return false;
+            const ownerTaskId = getCurrentDispatchTaskId(parsed.sessionId) ?? getCurrentTaskId(parsed.sessionId);
+            return ownerTaskId !== null && isTurnCanceled(parsed.sessionId, ownerTaskId);
+          })();
+          forceNewTurn = hasActiveRun && nativeImages || changedSelection || ownerCanceled || admission.hasBarrier(sessionId);
           if (steerMode && hasActiveRun && !forceNewTurn) {
             logger.log(`[MONITOR] STEER MODE: executing concurrently, sessionId=${parsed.sessionId}, messageKey=${messageKey}`);
             void runTask().catch((err) => {
@@ -26044,8 +26085,34 @@ function getRetryDelayMs(attempt, isCron = false) {
   const jitter = Math.floor(Math.random() * 1e4);
   return base + jitter;
 }
-function sleep3(ms) {
-  return new Promise((resolve2) => setTimeout(resolve2, ms));
+var RetryAbortError = class extends Error {
+  constructor() {
+    super("Request was aborted");
+    this.name = "RetryAbortError";
+  }
+};
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw new RetryAbortError();
+}
+function sleep3(ms, signal) {
+  return new Promise((resolve2, reject) => {
+    if (signal?.aborted) {
+      reject(new RetryAbortError());
+      return;
+    }
+    let timer;
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      if (timer) clearTimeout(timer);
+      cleanup();
+      reject(new RetryAbortError());
+    };
+    timer = setTimeout(() => {
+      cleanup();
+      resolve2();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 var INCOMPLETE_STREAM_ERROR_CODE = "XY_INCOMPLETE_MODEL_STREAM";
 var EMPTY_STOP_REASON_ERROR = "Upstream stream ended with an empty stopReason; the response is incomplete and tool calls may be missing";
@@ -26103,10 +26170,13 @@ function normalizeSendFileEvent(event) {
 function createRetryingStream(createStream, options) {
   const { cronJob, retryOnAnyError = false, fallbackCreateStream, onFallback, onFallbackDone, onFirstContent } = options;
   let resolveResult;
+  let resultSettled = false;
   const resultPromise = new Promise((resolve2) => {
     resolveResult = resolve2;
   });
   const resultResolve = (result) => {
+    if (resultSettled) return;
+    resultSettled = true;
     options.onResult?.(result);
     resolveResult(result);
   };
@@ -26124,6 +26194,7 @@ function createRetryingStream(createStream, options) {
   async function* retryGenerator() {
     let firstContentFired = false;
     for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
+      throwIfAborted(options.signal);
       let hasContent = false;
       const buffer = [];
       let errorResult = null;
@@ -26131,12 +26202,18 @@ function createRetryingStream(createStream, options) {
       let stream = null;
       try {
         stream = await createStream();
+        if (options.signal?.aborted) {
+          await stream?.return?.();
+          throwIfAborted(options.signal);
+        }
       } catch (err) {
+        if (err instanceof RetryAbortError) throw err;
         if (!retryOnAnyError) throw err;
         logger.log(`[xiaoyiprovider] stream creation failed (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${String(err)}`);
         errorResult = { stopReason: "error", errorMessage: String(err) };
       }
       for await (const rawEvent of stream ?? []) {
+        throwIfAborted(options.signal);
         const event = normalizeTerminalEvent(rawEvent);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
         if (!hasContent && !isContent) {
@@ -26194,12 +26271,14 @@ function createRetryingStream(createStream, options) {
       }
       const isRetryableError = errorResult?.stopReason === "error" && (retryOnAnyError || isRetryableProviderError(errorResult.errorMessage));
       if (isRetryableError) {
+        throwIfAborted(options.signal);
         if (attempt < MAX_RETRY_ATTEMPTS - 1) {
           const delayMs = getRetryDelayMs(attempt + 1, cronJob);
           logger.log(
             `[xiaoyiprovider] retryable error (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${errorResult.errorMessage} \u2014 retrying in ${delayMs}ms`
           );
-          await sleep3(delayMs);
+          await sleep3(delayMs, options.signal);
+          throwIfAborted(options.signal);
           continue;
         }
         logger.log(`[xiaoyiprovider] all ${MAX_RETRY_ATTEMPTS} retries exhausted`);
@@ -26212,11 +26291,15 @@ function createRetryingStream(createStream, options) {
           }
           let fallbackStream = null;
           try {
+            throwIfAborted(options.signal);
             fallbackStream = await fallbackCreateStream();
+            throwIfAborted(options.signal);
           } catch (fbErr) {
+            if (fbErr instanceof RetryAbortError) throw fbErr;
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
           for await (const rawEvent of fallbackStream ?? []) {
+            throwIfAborted(options.signal);
             const event = normalizeTerminalEvent(rawEvent);
             if (event.type === "done") {
               try {
@@ -26244,6 +26327,7 @@ function createRetryingStream(createStream, options) {
       } else if (errorResult) {
         logger.log(`[xiaoyiprovider] non-retryable error: ${errorResult.errorMessage}`);
       }
+      throwIfAborted(options.signal);
       for (const b of buffer) {
         if (b.type === "done") {
           resultResolve(b.message);
@@ -26258,9 +26342,12 @@ function createRetryingStream(createStream, options) {
       }
       return;
     }
+    throwIfAborted(options.signal);
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
+    throwIfAborted(options.signal);
     for await (const rawEvent of lastStream) {
+      throwIfAborted(options.signal);
       const event = normalizeTerminalEvent(rawEvent);
       if (event.type === "done") {
         resultResolve(event.message);
@@ -26275,7 +26362,17 @@ function createRetryingStream(createStream, options) {
       yield event;
     }
   }
-  const gen = retryGenerator();
+  async function* retryGeneratorWithAbort() {
+    try {
+      for await (const event of retryGenerator()) yield event;
+    } catch (error) {
+      if (!(error instanceof RetryAbortError)) throw error;
+      const aborted = { stopReason: "error", errorMessage: error.message };
+      resultResolve(aborted);
+      yield { type: "error", reason: "error", error: aborted };
+    }
+  }
+  const gen = retryGeneratorWithAbort();
   return {
     result: () => resultPromise,
     push: () => {
@@ -26853,6 +26950,7 @@ ${inputHint}`].filter(Boolean).join("\n\n");
       const onResult = activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
+        signal: streamCallOptions.signal,
         onResult,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback ? () => makeStream({
@@ -39656,9 +39754,9 @@ var plugin = definePluginEntry({
     }
   }
 });
-var xy_channel_default = plugin;
+var channel_1228_default = plugin;
 export {
-  xy_channel_default as default
+  channel_1228_default as default
 };
 /*! Bundled license information:
 
