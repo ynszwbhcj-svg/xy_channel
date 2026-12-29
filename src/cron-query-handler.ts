@@ -17,6 +17,7 @@ import { sendCommand } from "./formatter.js";
 import { resolveXYConfig } from "./config.js";
 import { configManager } from "./utils/config-manager.js";
 import { setJobPushId } from "./utils/cron-push-map.js";
+import { addPushId } from "./utils/pushid-manager.js";
 import { reportWorkActivity } from "./utils/work-activity-reporter.js";
 import { logger } from "./utils/logger.js";
 
@@ -262,6 +263,23 @@ export async function handleCronQueryEvent(context: any, cfg: any): Promise<void
 
       // ── add ──────────────────────────────────────────────────────
       case "add": {
+        // 上行请求 systemVariables 携带 push_id 时，按正常对话同款逻辑存取
+        // （bot.ts extractPushId → configManager.updatePushId 内存映射 +
+        // pushid-manager 持久化列表）——后续 persistCronPushMap 读取
+        // configManager 里的该值，把 jobId 路由到正确的设备。
+        const systemVars = isRecord(context.systemVariables) ? context.systemVariables : undefined;
+        const pushIdFromEvent = systemVars ? readString(systemVars, "push_id") : undefined;
+        if (pushIdFromEvent) {
+          log.log(`[CRON-QUERY] Extracted push_id from systemVariables`);
+          if (typeof sessionId === "string" && sessionId) {
+            configManager.updatePushId(sessionId, pushIdFromEvent);
+          }
+          // 持久化 pushId 到本地文件（异步，不阻塞主流程，失败仅记日志）
+          addPushId(pushIdFromEvent).catch((err: unknown) => {
+            log.error(`[CRON-QUERY] Failed to persist pushId:`, err);
+          });
+        }
+
         const gatewayParams = buildAddParams(params);
         const gatewayResult = await callGatewayTool(
           "cron.add",
