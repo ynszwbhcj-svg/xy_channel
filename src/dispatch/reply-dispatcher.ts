@@ -567,7 +567,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
             // A later final can repeat streamed body text. Prefer the current model call's matched error at close.
             const entitlementReply = getSelectedEntitlementFailureReply(getCurrentTask(sessionId));
             if (entitlementReply) assembler.onFinalText(entitlementReply);
-            const { fullText: fullFinalText, resolvedLastText, diagnostic } = assembler.finalize();
+            const { finalText, resolvedLastText, diagnostic } = assembler.finalize();
             if (diagnostic === "patched-tail") {
               scopedLog().log(`[ON-IDLE] Streamed text missing tail, patched from final payload, canonical.length=${resolvedLastText.length}`);
             } else if (diagnostic === "canonical-shorter") {
@@ -719,8 +719,8 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
                     sessionId,
                     taskId: terminalTaskId,
                     messageId: terminalMessageId,
-                    text: fullFinalText || "",
-                    append: !fullFinalText,
+                    text: finalText || "",
+                    append: !finalText,
                     final: true,
                     lastChunk: true,
                   }),
@@ -734,7 +734,7 @@ export function createXYReplyDispatcher(params: CreateXYReplyDispatcherParams): 
               }
               setSessionState(sessionId, "completed");
               scopedLog().log(
-                `[ON-IDLE] Sent final response (${fullFinalText ? `append=false, full text length=${fullFinalText.length}` : "append=true, empty stream-end"})`,
+                `[ON-IDLE] Sent final response (${finalText ? `append=false, full text length=${finalText.length}` : "append=true, empty stream-end"})`,
               );
             } catch (err) {
               scopedLog().error(`[ON-IDLE] Failed to send final response:`, err);
