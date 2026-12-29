@@ -1112,8 +1112,9 @@ export async function deliverSubagentFinalResult(params: {
       messageId: state.messageId,
     });
     // 正文轮次收尾卡：最后一轮正文没有「下一轮正文」触发 close，由终态
-    // 序列补发（index 复用其 open 卡槽位，isFinal=true，不带 thinkIndex
-    // —— 最后一轮正文保持展开）。排在文件/引用帧之前。
+    // 序列补发（index 复用其 open 卡槽位，isFinal=true）。thinkIndex 与
+    // 轮中 close 卡同规则增量迁移：open 卡携带的已闭合思考块快照 + open
+    // 后增量闭合的思考块 + 本完成轮正文槽位。排在文件/引用帧之前。
     {
       const openRoundCardIndex = takeOpenBodyRoundCardIndex(state.taskId);
       if (openRoundCardIndex !== undefined) {
@@ -1129,8 +1130,9 @@ export async function deliverSubagentFinalResult(params: {
               text: "生成回复已完成",
               isFinal: true,
               taskUniqIndexId: openRoundCardIndex,
-              // 显式空数组：本卡不参与工具卡 thinkIndex 捎带
-              thinkIndex: [],
+              // 显式携带（不消费工具卡捎带）：已闭合思考块 + 本正文槽位
+              thinkIndex: [...peekClosedReasoningSlots(state.taskId), String(openRoundCardIndex)]
+                .sort((a, b) => Number(a) - Number(b)),
             }),
         });
       }

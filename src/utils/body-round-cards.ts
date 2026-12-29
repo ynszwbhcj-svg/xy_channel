@@ -9,7 +9,9 @@
 //     发出（text="生成回复已完成"，isFinal=true），taskUniqIndexId 复用
 //     open 卡的槽位，thinkIndex=[已闭合思考块槽位..., 完成轮正文的槽位]
 //     （端侧一并折叠思考块与该轮正文）；最后一轮正文没有"下一轮"，close
-//     卡由 turn 终态序列补发（不携带 thinkIndex —— 最后一轮正文保持展开）。
+//     卡由 turn 终态序列补发 —— thinkIndex 与轮中同规则增量迁移：open
+//     卡携带的已闭合思考块快照（peek 为累计快照，天然包含 open 时值）+
+//     open 后增量闭合的思考块 + 本完成轮正文槽位。
 //
 // 本模块只维护记账状态：已闭合思考块槽位列表（open 卡 thinkIndex 数据源）
 // 与当前未闭合正文轮次的 open 卡槽位（close 卡复用）。下发逻辑见
