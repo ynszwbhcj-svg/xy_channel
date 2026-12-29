@@ -45,13 +45,11 @@ export interface SubagentWaitState {
    */
   finalDeliveryStarted: boolean;
   /**
-   * subagent 文本流专用 streamingTextId（高版本链路）：subagent 进程启动时
-   * 下发 start 帧建立文本流，后续捕获的完成文本帧与合并终帧复用同一 id
-   * —— subagent 场景不允许只发一个 final 帧。创建等待态时生成。
+   * subagent 文本流专用 streamingTextId（高版本链路）：过程帧与合并终帧复用
+   * 同一 id —— spawn 不再下发空文本 start 帧（首内容帧建流），subagent 场景
+   * 不允许只发一个 final 帧。创建等待态时生成。
    */
   streamingTextId?: string;
-  /** start 帧是否已下发（补发/重复 spawn 不重复下发）。 */
-  startFrameSent?: boolean;
 }
 
 export interface SubagentWaitTransition {

@@ -193,9 +193,10 @@ export const xyOutbound: ChannelOutboundAdapter = {
           log.log(`[xyOutbound.sendText] Subagent completion text captured, len=${(text as string)?.length ?? 0}`);
           const accumulatedText = addCompletionText(targetSessionId, targetTaskId, text as string);
           // subagent 文本流过程帧（高版本链路）：捕获的完成文本以 append:false
-          // 累计帧下发，pin start 帧建立的 streamingTextId —— 端侧随 subagent
-          // 产出增量渲染，不允许 subagent 场景只发一个 final。start 帧未下发
-          // 时（config 缺失等降级）帧仍 pin 同 id，合并终帧同 id 收口。
+          // 累计帧下发，pin 等待态专用 streamingTextId —— spawn 不再下发空文本
+          // start 帧，第一张过程帧即文本流首帧（首内容帧建流：端侧按流首帧
+          // 位置锚定排布，spawn 后产生的状态卡得以排在正文之前）；端侧随
+          // subagent 产出增量渲染，不允许 subagent 场景只发一个 final。
           if (
             accumulatedText &&
             waitState.streamingTextId &&
