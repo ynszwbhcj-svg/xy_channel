@@ -832,9 +832,10 @@ export function markSubagentSpawned(sessionKey: string): number {
       parentSettled: false,
       finalizationClaimed: false,
       finalDeliveryStarted: false,
-      // subagent 文本流专用 id：start 帧/过程帧/合并终帧复用（高版本链路）
+      // subagent 文本流专用 id：过程帧/合并终帧复用（高版本链路）。spawn 不再
+      // 下发空文本 start 帧 —— 第一张过程帧即文本流首帧（首内容帧建流），
+      // 端侧按流首帧位置锚定排布，spawn 后产生的状态卡得以排在正文之前。
       streamingTextId: randomUUID(),
-      startFrameSent: false,
     };
     states.push(state);
   }
@@ -842,53 +843,10 @@ export function markSubagentSpawned(sessionKey: string): number {
   state.expectedCompletions = Math.max(1, state.expectedCompletions + 1);
   session.subagentWaits = states;
 
-  // subagent 进程已启动：下发 start 帧建立文本流（高版本链路）—— 后续捕获
-  // 的完成文本帧与合并终帧复用同一 streamingTextId，不允许 subagent 场景
-  // 只发一个 final。fire-and-forget，失败仅记日志（过程帧/终帧仍 pin 同 id）。
-  maybeSendSubagentStartFrame(state);
-
   logger.withContext(sessionId, taskId).log(
     `[SUBAGENT-WAIT] Subagent spawned, expected=${state.expectedCompletions}`,
   );
   return state.expectedCompletions;
-}
-
-/**
- * subagent 文本流 start 帧（高版本链路）：subagent 进程启动（spawn）时下发
- * 一帧空文本 artifact-update，pin 等待态专用 streamingTextId —— 建立文本流，
- * 后续捕获的完成文本帧与合并终帧复用同一 id。start 帧走会话出站队列保序；
- * 低版本链路 / config 缺失 / 已下发过为 no-op。
- */
-function maybeSendSubagentStartFrame(state: SubagentWaitState): void {
-  if (state.startFrameSent || !state.streamingTextId) return;
-  if (isLegacyAppVersion(state.taskId)) return;
-  const config = getCachedXYConfig() as XYChannelConfig | null;
-  if (!config) return;
-  const session = sessions.get(state.sessionId);
-  if (!session) return;
-  state.startFrameSent = true;
-  // 帧身份跟随任务链末尾（与 deliverSubagentFinalResult 的 effective 身份一致）
-  const effectiveTaskId = getCurrentTaskId(state.sessionId) ?? state.taskId;
-  const effectiveMessageId = getCurrentMessageId(state.sessionId) ?? state.messageId;
-  session.outboundQueue.enqueue({
-    taskId: effectiveTaskId,
-    label: "subagent-start",
-    send: () =>
-      sendA2AResponse({
-        config,
-        sessionId: state.sessionId,
-        taskId: effectiveTaskId,
-        messageId: effectiveMessageId,
-        text: "",
-        append: false,
-        final: false,
-        lastChunk: false,
-        streamingTextId: state.streamingTextId,
-      }),
-  });
-  logger.withContext(state.sessionId, state.taskId).log(
-    `[SUBAGENT-WAIT] Start frame enqueued, streamingTextId=${state.streamingTextId}`,
-  );
 }
 
 /**
@@ -1054,8 +1012,8 @@ export async function deliverSubagentFinalResult(params: {
       append: false,
       final: true,
       lastChunk: true,
-      // subagent 文本流 start 帧已下发时，合并终帧复用同一 streamingTextId
-      // 收尾（高版本链路，不允许只发一个 final）
+      // 合并终帧复用等待态专用 streamingTextId 收尾（高版本链路：spawn
+      // 不再下发空文本 start 帧，文本流由首内容帧建立，不允许只发一个 final）
       streamingTextId: state.streamingTextId,
     });
   // 引用来源帧：工具攒批的引用在合并终帧之前下发；streamingTextId 由
