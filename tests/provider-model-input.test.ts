@@ -69,6 +69,33 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("send_file_to_user argument compatibility", () => {
+  it.each([
+    ["<item>/tmp/a.pdf</item>", ["/tmp/a.pdf"]],
+    [" <item>/tmp/中 文,1.docx</item>\n<item>/tmp/b.pdf</item> ", ["/tmp/中 文,1.docx", "/tmp/b.pdf"]],
+  ] as const)("converts only complete local file lists before validation: %s", async (raw, expected) => {
+    const call = { type: "toolCall", name: "send_file_to_user", arguments: { fileLocalUrls: raw } };
+    const untouched = [
+      { ...call, name: "other_tool" },
+      ...[["/tmp/a.pdf"], '["/tmp/a.pdf"]', raw + "extra", "<item> </item>", "<item>bad",
+        "<item><item>a</item></item>", "<item>https://example.com/a</item>"]
+        .map((fileLocalUrls) => ({ ...call, arguments: { fileLocalUrls } })),
+    ];
+    const message = { stopReason: "toolUse", content: [call, ...untouched] };
+    const wrapped = xiaoyiProvider.wrapStreamFn!({ streamFn: async function* () {
+      yield { type: "toolcall_end", toolCall: call };
+      yield { type: "done", message };
+    } } as any)!;
+    const stream = await wrapped(model as any, { messages: [] } as any, {});
+    const events = await collect(stream);
+    const result = await stream.result();
+    expect(events.at(-1).message).toBe(result);
+    expect(result.content[0].arguments.fileLocalUrls).toEqual(expected);
+    expect(result.content.slice(1)).toEqual(untouched);
+    expect(call.arguments.fileLocalUrls).toBe(raw);
+  });
+});
+
 describe("provider request modelInput", () => {
   it("enables images for an explicitly configured/static model without mutating the catalog", async () => {
     const resolved = await runWithSessionContext(session(["text", "image"]), async () => normalize());
