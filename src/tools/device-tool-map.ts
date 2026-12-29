@@ -8,6 +8,13 @@ import { logger } from "../utils/logger.js";
 export const DEVICE_TYPES = ["car", "2in1", "phone", "web", "pad", "winpc", "smartWatch"] as const;
 export type DeviceType = (typeof DEVICE_TYPES)[number];
 
+export function isKnownDevice(value: string | null): value is DeviceType {
+  return DEVICE_TYPES.some(type => type === value);
+}
+
+// Only channel tools are subject to our device allowlists, never framework tools.
+export const channelToolNames = new Set<string>();
+
 interface DeviceToolPolicy {
   /** If true, `tools` is an allowlist (only these tools are available). */
   allowlist: boolean;

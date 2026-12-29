@@ -14,7 +14,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import type { RunCrossTaskContext, SentFileCard, XYChannelConfig } from "../types.js";
 import type { ModelInputCapabilities } from "../model-input.js";
 import { logger } from "../utils/logger.js";
-import { getCurrentTaskId, getCurrentMessageId } from "../conversation/conversation-manager.js";
+import { getCurrentTask } from "../conversation/conversation-manager.js";
 
 export interface SessionContext {
   config: XYChannelConfig;
@@ -24,6 +24,7 @@ export interface SessionContext {
   messageId: string;
   agentId: string;
   deviceType?: string;
+  crossDeviceSteer?: boolean;
   /** App version extracted from A2A systemVariables (variables.systemVariables.app_ver). */
   appVer?: string;
   /** SDK API version extracted from A2A systemVariables (variables.systemVariables.sdk_api_version). */
@@ -183,14 +184,18 @@ export function runWithSessionContext<T>(
 export function getCurrentSessionContext(): SessionContext | null {
   const ctx = asyncLocalStorage.getStore() ?? null;
   if (ctx) {
-    const latestTaskId = getCurrentTaskId(ctx.sessionId);
-    const latestMessageId = getCurrentMessageId(ctx.sessionId);
-    if (latestTaskId && latestTaskId !== ctx.taskId) {
+    const current = getCurrentTask(ctx.sessionId);
+    if (current && (current.taskId !== ctx.taskId || current.steerClient)) {
       logger.log(
         `[ALS-PROOF] getCurrentSessionContext ALS hit (enriched) sessionId=${ctx.sessionId} ` +
-        `taskId=${ctx.taskId}→${latestTaskId}`,
+        `taskId=${ctx.taskId}→${current.taskId}`,
       );
-      return { ...ctx, taskId: latestTaskId, messageId: latestMessageId ?? ctx.messageId };
+      const client = current.steerClient;
+      const identity = { taskId: current.taskId, messageId: current.messageId };
+      if (client && client.deviceType !== ctx.deviceType && !ctx.isCron) {
+        return { ...ctx, ...identity, ...client, crossDeviceSteer: true };
+      }
+      return { ...ctx, ...identity };
     }
     logger.log(
       `[ALS-PROOF] getCurrentSessionContext ALS hit sessionId=${ctx.sessionId} taskId=${ctx.taskId}`,

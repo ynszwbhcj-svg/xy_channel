@@ -116,7 +116,12 @@ export function setSessionState(sessionId: string, state: ConversationSession["s
  * 注册或更新 session 的活跃 taskId。
  * Returns true if this was an update (session already had an active task).
  */
-export function registerTask(sessionId: string, taskId: string, messageId: string): boolean {
+export function registerTask(
+  sessionId: string,
+  taskId: string,
+  messageId: string,
+  steerClient?: TaskEntry["steerClient"],
+): boolean {
   const session = getOrCreateSession(sessionId);
   const isUpdate = session.tasks.length > 0;
   if (isUpdate) {
@@ -125,7 +130,7 @@ export function registerTask(sessionId: string, taskId: string, messageId: strin
     logger.log(`[TASK_MANAGER] Registered new taskId: ${taskId}`);
   }
   session.tasks = session.tasks.filter((entry) => entry.taskId !== taskId);
-  session.tasks.push({ taskId, messageId, updatedAt: Date.now() });
+  session.tasks.push({ taskId, messageId, steerClient, updatedAt: Date.now() });
   // 新 turn 开始：会话状态复位为 working —— 上一 turn 终态后状态停留在
   // completing/completed/failed，而心跳 tick 的状态门（仅 working /
   // waiting-subagent 发保活帧）依赖这里复位，否则后续 turn 心跳永久哑掉。
