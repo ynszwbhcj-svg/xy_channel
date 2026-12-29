@@ -165,6 +165,39 @@ describe("delta-text-tracker registry", () => {
     computeBodyDelta(sessionId, "abcd");
     expect(computeFinalBodyDelta(sessionId, "abcde")).toBe("e");
   });
+
+  it.each([
+    {
+      name: "按块快照 + canonical 块间换行",
+      snapshots: ["好的", "，那我就用"],
+      canonical: "好的\n，那我就用",
+    },
+    {
+      name: "调用级累计快照 + canonical 块间换行",
+      snapshots: ["好的", "好的，那我就用"],
+      canonical: "好的\n，那我就用",
+    },
+    {
+      name: "自然段落 + CRLF 块间换行",
+      snapshots: ["第一段分析结束。", "第二段建议如下。"],
+      canonical: "第一段分析结束。\r\n第二段建议如下。",
+    },
+  ])("computeFinalBodyDelta: $name → 空载不重复", ({ snapshots, canonical }) => {
+    for (const snapshot of snapshots) computeBodyDelta(sessionId, snapshot);
+    expect(computeFinalBodyDelta(sessionId, canonical)).toBe("");
+  });
+
+  it("computeFinalBodyDelta: 块间换行失配 + 流式缺尾 → 只补真实尾段", () => {
+    computeBodyDelta(sessionId, "好的");
+    computeBodyDelta(sessionId, "，那我就用");
+    expect(computeFinalBodyDelta(sessionId, "好的\n，那我就用。")).toBe("。");
+  });
+
+  it("computeFinalBodyDelta: canonical 换行不同且更短 → 空载不重复", () => {
+    computeBodyDelta(sessionId, "AB");
+    computeBodyDelta(sessionId, "C");
+    expect(computeFinalBodyDelta(sessionId, "A\nB")).toBe("");
+  });
 });
 
 describe("legacy dispatcher delta-append streaming", () => {
@@ -293,6 +326,28 @@ describe("legacy dispatcher delta-append streaming", () => {
     const frames = bodyFrames();
     expect(frames.every((p) => p.append === true)).toBe(true);
     expect(frames.map((p) => p.text).join("")).toBe("commonsandbox-v15-8bd45-12050830-17fb150b");
+    expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
+  });
+
+  it("text/thinking/text + canonical 块间换行：终帧空载，不整段重复", async () => {
+    const sessionId = "sess-legacy-interleave-newline";
+    const taskId = "task-legacy-interleave-newline";
+    const messageId = "msg-legacy-interleave-newline";
+    registerTask(sessionId, taskId, messageId);
+    const turn = createDispatcher(sessionId, taskId, messageId);
+
+    await turn.replyOptions.onReasoningStream({ text: "思考" });
+    await turn.replyOptions.onPartialReply({ text: "好的" });
+    await turn.replyOptions.onReasoningStream({ text: "回复。" });
+    await turn.replyOptions.onPartialReply({ text: "，那我就用" });
+
+    await turn.dispatcher.deliver({ text: "好的\n，那我就用" }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const frames = bodyFrames();
+    expect(frames.every((p) => p.append === true)).toBe(true);
+    expect(frames.map((p) => p.text).join("")).toBe("好的，那我就用");
     expect(frames.at(-1)).toMatchObject({ text: "", append: true, final: true });
   });
 

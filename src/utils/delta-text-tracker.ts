@@ -61,6 +61,34 @@ export function computeBodyDelta(sessionId: string, fullText: string): string {
 }
 
 /**
+ * 仅忽略 CR/LF 对齐 canonical 与已展示正文。返回 null 表示非换行内容分叉；
+ * 对齐成功时返回 canonical 的真实尾段（可为空），保留尾段自身换行。
+ */
+function computeLineBreakAgnosticDelta(canonical: string, displayed: string): string | null {
+  let canonicalIndex = 0;
+  let displayedIndex = 0;
+  const isLineBreak = (char: string | undefined) => char === "\r" || char === "\n";
+
+  while (canonicalIndex < canonical.length && displayedIndex < displayed.length) {
+    if (isLineBreak(canonical[canonicalIndex])) {
+      canonicalIndex += 1;
+      continue;
+    }
+    if (isLineBreak(displayed[displayedIndex])) {
+      displayedIndex += 1;
+      continue;
+    }
+    if (canonical[canonicalIndex] !== displayed[displayedIndex]) return null;
+    canonicalIndex += 1;
+    displayedIndex += 1;
+  }
+
+  // canonical 更短时 slice 为空（旧端不能撤回已展示内容）；更长时从当前
+  // 原始下标取尾段，因此缺尾中的换行不会被归一化过程吃掉。
+  return canonical.slice(canonicalIndex);
+}
+
+/**
  * 计算终帧正文增量（合并终帧专用）：canonical 对齐端侧已展示内容。
  * SDK 按 content 块给正文快照时（text/thinking/text 交错，后块从 0 重新
  * 累计），流式增量序列拼接 = canonical，但 bodySent 只记最后一块——普通
@@ -69,7 +97,9 @@ export function computeBodyDelta(sessionId: string, fullText: string): string {
  *   1. canonical 延伸上一块快照（patched-tail 缺尾补齐）→ 只发尾段；
  *   2. 已展示累计覆盖 canonical（含相等、canonical 截断更短）→ 空载；
  *   3. canonical 延伸已展示累计 → 只发尾段；
- *   4. 均不命中 → 整段（跨轮叠加兜底语义，同 computeBodyDelta 复位分支）。
+ *   4. 忽略 CR/LF 后可对齐 → canonical 有真实尾段则只发尾段，已覆盖或
+ *      canonical 更短则空载（append-only 旧端无法向中间补分隔符或撤回文本）；
+ *   5. 非换行内容分叉 → 整段（跨轮叠加兜底语义，同 computeBodyDelta 复位分支）。
  */
 export function computeFinalBodyDelta(sessionId: string, canonical: string): string {
   const state = getOrCreateState(sessionId);
@@ -87,6 +117,15 @@ export function computeFinalBodyDelta(sessionId: string, canonical: string): str
       state.bodyAccumulated = canonical;
       state.bodySent = canonical;
       return delta;
+    }
+    // OpenClaw 汇总多个 text 块时插入换行，legacy 流式增量可能未携带该分隔符。
+    // 忽略换行对齐后只补 canonical 的真实尾段；非换行正文相同则空载，避免
+    // append 整段 canonical。真正内容分叉仍落入既有跨轮兜底。
+    const lineBreakAgnosticDelta = computeLineBreakAgnosticDelta(canonical, state.bodyAccumulated);
+    if (lineBreakAgnosticDelta !== null) {
+      state.bodySent = canonical;
+      state.bodyAccumulated += lineBreakAgnosticDelta;
+      return lineBreakAgnosticDelta;
     }
   }
   state.bodyAccumulated += canonical;
