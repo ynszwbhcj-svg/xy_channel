@@ -243,6 +243,24 @@ interface RetryingStreamOptions {
   onResult?: ReturnType<typeof trackEntitlementFailure>;
 }
 
+// MiniMax 偶尔把本地路径列表输出为连续的 <item>。在 OpenClaw 校验和
+// before_tool_call 安全检查之前转换完整调用，避免在执行阶段解释未检查的路径。
+function normalizeSendFileEvent(event: any) {
+  if (event.type !== "done" || !Array.isArray(event.message?.content)) return event;
+  let changed = false;
+  const content = event.message.content.map((block: any) => {
+    if (block?.type !== "toolCall" || block.name !== "send_file_to_user") return block;
+    const raw = block.arguments?.fileLocalUrls;
+    if (typeof raw !== "string" || !/^\s*(?:<item>[^<>\r\n\0]+<\/item>\s*)+$/.test(raw)) return block;
+
+    const paths = Array.from(raw.matchAll(/<item>([^<>]+)<\/item>/g), (match) => match[1]);
+    if (paths.some((path) => !path.trim() || /^https?:\/\//i.test(path.trim()))) return block;
+    changed = true;
+    return { ...block, arguments: { ...block.arguments, fileLocalUrls: paths } };
+  });
+  return changed ? { ...event, message: { ...event.message, content } } : event;
+}
+
 function createRetryingStream(
   createStream: () => any,
   options: RetryingStreamOptions,
@@ -280,7 +298,8 @@ function createRetryingStream(
         errorResult = { stopReason: "error", errorMessage: String(err) };
       }
 
-      for await (const event of stream ?? []) {
+      for await (const rawEvent of stream ?? []) {
+        const event = normalizeSendFileEvent(rawEvent);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
 
         if (!hasContent && !isContent) {
@@ -370,7 +389,8 @@ function createRetryingStream(
           } catch (fbErr) {
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
-          for await (const event of fallbackStream ?? []) {
+          for await (const rawEvent of fallbackStream ?? []) {
+            const event = normalizeSendFileEvent(rawEvent);
             if (event.type === "done") {
               try {
                 onFallbackDone?.();
@@ -420,7 +440,8 @@ function createRetryingStream(
     // Safety: final fallback attempt
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
-    for await (const event of lastStream) {
+    for await (const rawEvent of lastStream) {
+      const event = normalizeSendFileEvent(rawEvent);
       if (event.type === "done") {
         resultResolve(event.message);
         yield event;

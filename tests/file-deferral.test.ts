@@ -245,6 +245,22 @@ describe("send_file_to_user tool deferral", () => {
     expect(JSON.parse(result.content[0].text).count).toBe(1);
   });
 
+  it.each([
+    { fileNames: ["rename.pdf"] },
+    { fileNames: '["rename.pdf","other.pdf"]' },
+  ])("keeps local filenames even with redundant fileNames: $fileNames", async ({ fileNames }) => {
+    await sendFileToUserTool.execute("tc-local", { fileLocalUrls: '["/tmp/a.pdf"]', fileNames });
+    expect(mocks.uploadFileAndGetIdAndUrl).toHaveBeenCalledWith("/tmp/a.pdf");
+    expect(drainPendingFiles(taskId).map((file) => file.fileName)).toEqual(["a.pdf"]);
+  });
+
+  it.each([{}, { fileLocalUrls: ["/tmp/a.pdf"] }])("still checks names against remote files only", async (local) => {
+    await expect(sendFileToUserTool.execute("tc-remote", {
+      ...local, fileRemoteUrls: ["https://example.com/b.pdf"], fileNames: ["a.pdf", "b.pdf"],
+    })).rejects.toThrow("fileNames length (2) must match fileRemoteUrls length (1)");
+    expect(mocks.uploadFileAndGetIdAndUrl).not.toHaveBeenCalled();
+  });
+
   it("logs object shape and tool call ID without logging the invalid value", async () => {
     const signedUrl = "https://example.com/a.pdf?token=example-signature";
     const shape = "object(keys=1,numericKeys=1,sameField=false,arrayValues=0)";
