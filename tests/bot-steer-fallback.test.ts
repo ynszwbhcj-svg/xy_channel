@@ -158,10 +158,13 @@ import { releaseAppVersion } from "../src/utils/app-version.js";
 import {
   bindSessionKey,
   deleteSession,
+  getCurrentTask,
   getCurrentTaskId,
   getOrCreateSession,
+  isTurnCanceled,
   listSessions,
   markTurnCanceled,
+  noteDispatcherTaskId,
   registerTask,
 } from "../src/conversation/conversation-manager.js";
 import { isSteerSuppressed, markSteerSuppression } from "../src/utils/steer-suppression.js";
@@ -250,6 +253,39 @@ describe("bot steer fallback sequencing", () => {
     );
   });
 
+  function cancelTask(taskId: string) {
+    return handleXYMessage({
+      cfg: {}, runtime: { error: mocks.error }, accountId: "default",
+      message: { method: "tasks/cancel", id: "cancel-request", params: { sessionId: "session-steer", id: taskId } } as any,
+    });
+  }
+
+  it("ignores a late cancel addressed to the previous device task", async () => {
+    noteDispatcherTaskId("session-steer", "task-new");
+    registerTask("session-steer", "task-new", "message-new");
+    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("new-run");
+
+    await cancelTask("task-old");
+
+    expect(mocks.sendTasksCancelResponse).toHaveBeenCalledOnce();
+    expect(mocks.abortAgentHarnessRun).not.toHaveBeenCalled();
+    expect(isTurnCanceled("session-steer", "task-new")).toBe(false);
+  });
+
+  it("direct steer registers steerClient with latest device info", async () => {
+    noteDispatcherTaskId("session-steer", "task-old");
+    mocks.tryDirectSteer.mockReturnValue({ ok: true, mode: "direct" });
+
+    await handleXYMessage({ cfg: {}, runtime: { error: mocks.error }, message, accountId: "default" });
+
+    // 跨设备 steer：最新插话设备的 deviceType/appVer/sdkApiVersion 随
+    // steerClient 登记进任务链（getCurrentSessionContext 富化为
+    // crossDeviceSteer，供执行期工具权限校验）
+    expect(getCurrentTask("session-steer")?.steerClient).toMatchObject({
+      deviceType: "phone",
+      appVer: "11.7.10.212",
+    });
+  });
   it("queue rejection waits for the old turn before dispatching unmodified user text", async () => {
     const order: string[] = [];
     mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });

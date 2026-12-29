@@ -28,6 +28,7 @@ vi.mock("../src/transport/client.js", () => ({
 }));
 vi.mock("../src/formatter.js", () => ({ sendCommand: mocks.sendCommand }));
 
+import { registerTask, deleteSession } from "../src/conversation/conversation-manager.js";
 import { callDeviceTool } from "../src/tools/call-device-tool.js";
 import { getContactToolSchemaTool } from "../src/tools/get-contact-tool-schema.js";
 import { cliBeforeToolCallHandler, executeCLI } from "../src/tools/hmos-cli.js";
@@ -71,6 +72,20 @@ beforeAll(() => {
 afterAll(() => rmSync(mocks.home, { recursive: true, force: true }));
 
 describe("device tool execution policy", () => {
+  it("enforces winpc restrictions after direct steer inside a phone run", async () => {
+    const ctx = context("phone");
+    try {
+      await runWithSessionContext(ctx, async () => {
+        registerTask(ctx.sessionId, "pc-task", "pc-message", { deviceType: "winpc" });
+        await expect(callDeviceTool.execute("call", { toolName: "create_note", arguments: {} }))
+          .rejects.toThrow("call_device_tool");
+        expect(mocks.sendCommand).not.toHaveBeenCalled();
+      });
+    } finally {
+      deleteSession(ctx.sessionId);
+    }
+  });
+
   it.each(["search_contact", "call_phone", "search_message", "send_message"])(
     "blocks the restricted 2in1 tool %s before dispatch", async (toolName) => {
       await expect(runWithSessionContext(context("2in1"), () =>

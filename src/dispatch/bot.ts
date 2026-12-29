@@ -515,7 +515,13 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
             log.error(`[BOT-STEER] Failed to close previous device task:`, err);
           }
         }
-        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+        // 跨设备 steer：以最新插话设备登记任务上下文（steerClient 携带
+        // deviceType/appVer/sdkApiVersion，供执行期工具权限校验使用）
+        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId, deviceType ? {
+          deviceType,
+          appVer: appVer ?? undefined,
+          sdkApiVersion: sdkApiVersion ?? undefined,
+        } : undefined);
         log.log(`[BOT-STEER] Direct steer succeeded — message injected into active run`);
         // 第 N+1 轮起始卡补发：steer 成功路径不经过正常派发的入站发卡点，
         // 必须在这里显式补上 —— 出站队列刚被 purge、N+1 内容要等 run 继续才

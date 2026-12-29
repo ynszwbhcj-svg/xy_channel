@@ -6,6 +6,7 @@ import { getXYWebSocketManager, diagnoseAllManagers, cleanupOrphanConnections, r
 import { handleXYMessage } from "./bot.js";
 import { extractFileParts, extractModelInput, extractModelName, extractAppVer, extractDeviceType, parseA2AMessage } from "../parser.js";
 import { inheritSelectedModelName, isImageAttachment, modelSelectionChanged, type ModelSelection } from "../model-input.js";
+import { isKnownDevice } from "../tools/device-tool-map.js";
 import { createInboundAdmissionQueue } from "./inbound-admission.js";
 import { hasActiveTask, listActiveTaskBindings } from "../conversation/conversation-manager.js";
 import { sendA2AResponse, sendDisplayTaskCardData, sendTasksCancelResponse } from "../formatter.js";
@@ -331,8 +332,9 @@ export async function monitorXYProvider(opts: MonitorXYOpts = {}): Promise<void>
           const activeSelection = activeSelections.get(sessionId);
           const changedSelection = hasActiveRun && (
             modelSelectionChanged(activeSelection, selection) ||
-            // A direct steer reuses the active run's tool list and device context.
-            (activeSelection !== undefined && activeSelection.deviceType !== selection.deviceType)
+            // 仅允许已知设备间切换，缺失或未知类型沿用原有隔离策略。
+            (activeSelection !== undefined && activeSelection.deviceType !== selection.deviceType &&
+              (!isKnownDevice(activeSelection.deviceType) || !isKnownDevice(selection.deviceType)))
           );
           forceNewTurn = (hasActiveRun && nativeImages) || changedSelection || admission.hasBarrier(sessionId);
 
