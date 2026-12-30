@@ -18627,6 +18627,25 @@ async function rotateStreamingTextForReasoningStart(params) {
   } else if (session) {
     await session.outboundQueue.whenIdle();
   }
+  if (session) {
+    const prevRoundIndex = takeOpenBodyRoundCardIndex(taskId);
+    if (prevRoundIndex !== void 0) {
+      session.outboundQueue.enqueue({
+        taskId,
+        label: "body-round-close-at-reasoning",
+        send: () => sendExecuteStatusCard({
+          config,
+          sessionId,
+          taskId,
+          messageId,
+          text: "\u751F\u6210\u56DE\u590D\u5DF2\u5B8C\u6210",
+          isFinal: true,
+          taskUniqIndexId: prevRoundIndex,
+          thinkIndex: [...peekClosedReasoningSlots(taskId), String(prevRoundIndex)].sort((a, b) => Number(a) - Number(b))
+        })
+      });
+    }
+  }
   assembler?.cutSegment(true);
   cutReasoningSegment(taskId);
   const newId = rotateStreamingTextId(taskId);
@@ -19194,8 +19213,8 @@ async function deliverSubagentFinalResult(params) {
             text: "\u751F\u6210\u56DE\u590D\u5DF2\u5B8C\u6210",
             isFinal: true,
             taskUniqIndexId: openRoundCardIndex,
-            // 显式携带（不消费工具卡捎带）：已闭合思考块 + 本正文槽位
-            thinkIndex: [...peekClosedReasoningSlots(state2.taskId), String(openRoundCardIndex)].sort((a, b) => Number(a) - Number(b))
+            // 显式携带（不消费工具卡捎带）：仅已闭合思考块槽位
+            thinkIndex: peekClosedReasoningSlots(state2.taskId)
           })
         });
       }
@@ -20585,8 +20604,8 @@ function createXYReplyDispatcher(params) {
                     text: "\u751F\u6210\u56DE\u590D\u5DF2\u5B8C\u6210",
                     isFinal: true,
                     taskUniqIndexId: openRoundCardIndex,
-                    // 显式携带（不消费工具卡捎带）：已闭合思考块 + 本正文槽位
-                    thinkIndex: [...peekClosedReasoningSlots(terminalTaskId), String(openRoundCardIndex)].sort((a, b) => Number(a) - Number(b))
+                    // 显式携带（不消费工具卡捎带）：仅已闭合思考块槽位
+                    thinkIndex: peekClosedReasoningSlots(terminalTaskId)
                   })
                 });
               }
