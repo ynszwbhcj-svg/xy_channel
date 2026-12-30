@@ -514,6 +514,32 @@ export async function rotateStreamingTextForReasoningStart(params: {
     await session.outboundQueue.whenIdle();
   }
 
+  // 正文轮次收尾：正文→思考切换即当前正文轮次结束 —— 立即补发 close 卡
+  // （thinkIndex=[已闭合思考块槽位..., 完成轮正文槽位]，端侧一并折叠思考块
+  // 与该轮正文），不等下一轮正文 open 卡触发。否则中间隔着思考/工具卡时
+  // 该轮正文长期保持展开、呈现为"遗漏折叠"（close 卡发得太晚）。
+  if (session) {
+    const prevRoundIndex = takeOpenBodyRoundCardIndex(taskId);
+    if (prevRoundIndex !== undefined) {
+      session.outboundQueue.enqueue({
+        taskId,
+        label: "body-round-close-at-reasoning",
+        send: () =>
+          sendExecuteStatusCard({
+            config,
+            sessionId,
+            taskId,
+            messageId,
+            text: "生成回复已完成",
+            isFinal: true,
+            taskUniqIndexId: prevRoundIndex,
+            thinkIndex: [...peekClosedReasoningSlots(taskId), String(prevRoundIndex)]
+              .sort((a, b) => Number(a) - Number(b)),
+          }),
+      });
+    }
+  }
+
   // 装配器带基线切分：后续正文帧只携带增量（剥离切换前快照前缀）
   assembler?.cutSegment(true);
   // 思考段基线切分：新 id 的思考帧不得携带切换前文本（兜底全量快照
