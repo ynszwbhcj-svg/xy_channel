@@ -358,10 +358,11 @@ describe("reply dispatcher turn ownership", () => {
       mocks.sendA2AResponse.mock.invocationCallOrder[firstBodyIdx],
     );
     // 末轮正文的 close 卡由终态序列补发：同 index，isFinal=true，thinkIndex
-    // 与轮中同规则增量迁移（已闭合思考块 seq=1 + 本完成轮正文槽位 seq=2）
+    // 增量迁移 open 卡携带值（仅已闭合思考块 seq=1），不携带本完成轮正文
+    // 槽位（最后一轮正文保持展开，不被折叠）
     const closeCards = cards.filter((p) => p.text === "生成回复已完成");
     expect(closeCards).toHaveLength(1);
-    expect(closeCards[0]).toMatchObject({ isFinal: true, taskUniqIndexId: 2, thinkIndex: ["1", "2"] });
+    expect(closeCards[0]).toMatchObject({ isFinal: true, taskUniqIndexId: 2, thinkIndex: ["1"] });
     // 终态汇总状态卡已下线：不再发送"任务处理已完成" status 卡
     expect(cards.filter((p) => p.text === "任务处理已完成")).toHaveLength(0);
   });
@@ -409,11 +410,12 @@ describe("reply dispatcher turn ownership", () => {
     expect(openCards[1]).toMatchObject({ isFinal: false, taskUniqIndexId: 7, thinkIndex: ["1", "5"] });
 
     // close 卡两张：段一的由下一轮正文开始触发（thinkIndex=已闭合思考块
-    // 槽位+完成轮正文槽位），末轮的由终态序列补发（同规则增量迁移：
-    // open 卡二携带的 ["1","5"] + 本完成轮正文槽位 7）
+    // 槽位+完成轮正文槽位，轮中折叠完成轮正文），末轮的由终态序列补发
+    // （增量迁移 open 卡二携带的 ["1","5"]，不携带本完成轮正文槽位 ——
+    // 最后一轮正文保持展开）
     expect(closeCards).toHaveLength(2);
     expect(closeCards[0]).toMatchObject({ isFinal: true, taskUniqIndexId: 2, thinkIndex: ["1", "2", "5"] });
-    expect(closeCards[1]).toMatchObject({ isFinal: true, taskUniqIndexId: 7, thinkIndex: ["1", "5", "7"] });
+    expect(closeCards[1]).toMatchObject({ isFinal: true, taskUniqIndexId: 7, thinkIndex: ["1", "5"] });
 
     // 时序：open 卡二先于段一的 close 卡（"下一个正文发送开始之后"），
     // 两者都排在正文段二首帧之前
