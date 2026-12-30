@@ -128,4 +128,24 @@ describe("cron outbound full-text delivery", () => {
     }));
     expect(mocks.closeCronTurn).toHaveBeenCalledWith("job-cron-00000000", "announce-delivered");
   });
+
+  it("closes an announce turn with a failure reason when broadcasting throws", async () => {
+    mocks.gateCronSendText.mockReturnValue({
+      gate: "announce",
+      text: "完整提醒",
+      jobId: "job-delivery-failure",
+      meta: { jobId: "job-delivery-failure", jobTitle: "提醒" },
+    });
+    mocks.pushBroadcast.mockRejectedValue(new Error("simulated transport failure"));
+
+    await expect(xyOutbound.sendText({
+      cfg: {},
+      to: "default",
+      text: "完整提醒",
+      accountId: "default",
+    })).rejects.toThrow("simulated transport failure");
+
+    expect(mocks.closeCronTurn).toHaveBeenCalledWith("job-delivery-failure", "announce-delivery-failed");
+    expect(mocks.closeCronTurn).not.toHaveBeenCalledWith("job-delivery-failure", "announce-delivered");
+  });
 });
