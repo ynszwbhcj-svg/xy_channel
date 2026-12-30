@@ -429,6 +429,50 @@ describe("reply dispatcher turn ownership", () => {
     expect(cards.filter((p) => p.text === "任务处理已完成")).toHaveLength(0);
   });
 
+  it("closes the current body round promptly at body→thinking switch", async () => {
+    const sessionId = "sess-switch-close";
+    registerTask(sessionId, "task-sw", "msg-sw");
+    const turn = createDispatcher(sessionId, "task-sw", "msg-sw");
+
+    // 思考块一（seq=1）→ thinking_end 收尾（登记已闭合思考块 "1"）
+    await turn.replyOptions.onReasoningStream({ text: "思考块一" });
+    await turn.replyOptions.onReasoningEnd();
+    // 正文段一：思考→正文切换推进到 seq=2，open 卡认领（thinkIndex=["1"]）
+    await turn.replyOptions.onPartialReply({ text: "正文段一" });
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+    // 正文→思考切换（思考块二开始）：当前正文轮次应立即补发 close 卡，
+    // 不等下一轮正文 open 卡 —— thinkIndex=已闭合思考块 ["1"] + 完成轮
+    // 正文槽位 2
+    await turn.replyOptions.onReasoningStream({ text: "思考块二" });
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const closeCards = mocks.sendExecuteStatusCard.mock.calls
+      .map(([params]) => params)
+      .filter((p) => p.text === "生成回复已完成");
+    expect(closeCards).toHaveLength(1);
+    expect(closeCards[0]).toMatchObject({
+      isFinal: true,
+      taskUniqIndexId: 2,
+      thinkIndex: ["1", "2"],
+    });
+
+    // 思考块二（seq=3）→ thinking_end 收尾；正文段二 open 卡不再重复补发
+    // 段一的 close 卡（已在切换点消费）；终态序列补发段二 close 卡 ——
+    // 仅已闭合思考块 ["1","3"]，末轮正文保持展开
+    await turn.replyOptions.onReasoningEnd();
+    await turn.replyOptions.onPartialReply({ text: "正文段二" });
+    await turn.dispatcher.deliver({ text: "正文段二" }, { kind: "final" });
+    await turn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const allCloseCards = mocks.sendExecuteStatusCard.mock.calls
+      .map(([params]) => params)
+      .filter((p) => p.text === "生成回复已完成");
+    expect(allCloseCards).toHaveLength(2);
+    expect(allCloseCards[0]).toMatchObject({ taskUniqIndexId: 2, thinkIndex: ["1", "2"] });
+    expect(allCloseCards[1]).toMatchObject({ isFinal: true, thinkIndex: ["1", "3"] });
+  });
+
   it("wraps session write lock errors in the response body", async () => {
     const sessionId = "sess-lock-deliver";
     registerTask(sessionId, "task-lock", "msg-lock");
