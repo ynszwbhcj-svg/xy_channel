@@ -283,6 +283,35 @@ describe("cron assistant text aggregation", () => {
       { cronJobId: otherJobId, cronTitle: title },
     );
   });
+
+  it("does not run grace or safety flush after announce delivery has started", async () => {
+    vi.useFakeTimers();
+    const jobId = "job-announce-in-flight";
+    openCronTurn(jobId);
+    expect(gateCronSendText("豆浆提醒", false, config).gate).toBe("swallow");
+    notifyCronAgentEnd(jobId);
+
+    expect(gateCronSendText("豆浆提醒", true, config).gate).toBe("announce");
+    await vi.advanceTimersByTimeAsync(120_000);
+    await Promise.resolve();
+
+    expect(mocks.savePushData).not.toHaveBeenCalled();
+    expect(mocks.pushBroadcast).not.toHaveBeenCalled();
+    expect(mocks.log).toHaveBeenCalledWith(expect.stringContaining("Cron delivery started"));
+  });
+
+  it("suppresses a duplicate announce while the first delivery is in flight", () => {
+    const jobId = "job-duplicate-announce";
+    openCronTurn(jobId);
+    captureCronAssistantText(jobId, "唯一提醒");
+    notifyCronAgentEnd(jobId);
+
+    expect(gateCronSendText("唯一提醒", true, config).gate).toBe("announce");
+    const duplicate = gateCronSendText("唯一提醒", true, config);
+
+    expect(duplicate).toMatchObject({ gate: "swallow", jobId });
+    expect(mocks.log).toHaveBeenCalledWith(expect.stringContaining("Duplicate announce suppressed"));
+  });
 });
 
 describe("isCronAnnounceTarget", () => {

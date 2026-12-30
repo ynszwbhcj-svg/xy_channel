@@ -25749,6 +25749,7 @@ function notifyCronDetected(jobId, jobTitle) {
     startedAt: Date.now(),
     endedAt: 0,
     agentEnded: false,
+    deliveryInFlight: false,
     bufferedTexts: [],
     currentAssistantText: "",
     safetyTimer: armSafetyTimer(key)
@@ -25769,6 +25770,11 @@ function armSafetyTimer(key) {
   const timer = setTimeout(() => {
     const turn = getTurnRegistry().get(key);
     if (!turn) return;
+    if (turn.deliveryInFlight) {
+      logger.log(`[CRON-BUFFER] Safety timeout deferred while delivery in flight, jobId=${turn.jobId ?? "-"}`);
+      turn.safetyTimer = armSafetyTimer(key);
+      return;
+    }
     logger.warn(`[CRON-BUFFER] Safety timeout (${CRON_SAFETY_TIMEOUT_MS}ms) reached, jobId=${turn.jobId ?? "-"}, agentEnded=${turn.agentEnded}, buffered=${turn.bufferedTexts.length}`);
     const flushed = getBufferedTexts(turn);
     const meta = { jobId: turn.jobId, jobTitle: turn.jobTitle };
@@ -25807,6 +25813,10 @@ function startGrace(turn, key) {
   turn.graceTimer = setTimeout(() => {
     const t2 = getTurnRegistry().get(key);
     if (!t2) return;
+    if (t2.deliveryInFlight) {
+      logger.warn(`[CRON-BUFFER] Announce grace expired during delivery, jobId=${t2.jobId ?? "-"}; duplicate flush skipped`);
+      return;
+    }
     logger.log(`[CRON-BUFFER] Announce grace expired, jobId=${t2.jobId ?? "-"}, buffered=${t2.bufferedTexts.length}`);
     const flushed = getBufferedTexts(t2);
     const meta = { jobId: t2.jobId, jobTitle: t2.jobTitle };
@@ -25847,9 +25857,19 @@ function gateCronSendText(swallowedText, announceLike, config) {
     const ended = turns.filter((t2) => t2.agentEnded).sort((a, b) => a.endedAt - b.endedAt);
     if (ended.length > 0) {
       const t2 = ended[0];
+      if (t2.deliveryInFlight) {
+        logger.log(`[CRON-BUFFER] Duplicate announce suppressed while delivery in flight, jobId=${t2.jobId ?? "-"}`);
+        return { gate: "swallow", meta: null, jobId: t2.jobId };
+      }
       if (config) t2.config = config;
       latchAssistantText(t2);
       appendBufferedText(t2, swallowedText);
+      t2.deliveryInFlight = true;
+      if (t2.graceTimer) {
+        clearTimeout(t2.graceTimer);
+        t2.graceTimer = void 0;
+      }
+      logger.log(`[CRON-BUFFER] Cron delivery started, jobId=${t2.jobId ?? "-"}, source=announce`);
       return buildCronAnnounce(t2);
     }
     const active2 = turns.filter((t2) => !t2.agentEnded);
@@ -27593,14 +27613,21 @@ var xyOutbound = {
     const title = outboundText.split("\n")[0].slice(0, 57);
     const pushText = outboundText.length > 1e3 ? outboundText.slice(0, 1e3) : outboundText;
     logger.log(`[xyOutbound.sendText] Broadcasting push via outbound-gateway...`);
-    await pushBroadcast({
-      config,
-      text: pushText,
-      title,
-      to: actualTo,
-      pushDataId,
-      ...cronMeta ? { cronJobId: cronMeta.jobId, cronTitle: cronMeta.jobTitle } : {}
-    });
+    try {
+      await pushBroadcast({
+        config,
+        text: pushText,
+        title,
+        to: actualTo,
+        pushDataId,
+        ...cronMeta ? { cronJobId: cronMeta.jobId, cronTitle: cronMeta.jobTitle } : {}
+      });
+    } catch (error) {
+      if (cronGate === "announce") {
+        closeCronTurn(cronMeta?.jobId, "announce-delivery-failed");
+      }
+      throw error;
+    }
     if (cronGate === "announce") {
       closeCronTurn(cronMeta?.jobId, "announce-delivered");
     }
