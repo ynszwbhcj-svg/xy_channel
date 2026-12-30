@@ -52,6 +52,8 @@ interface CronTurnState {
   /** agentEnded 置位时刻（announce 宽限开始，多个 ended turn 的 FIFO 排序依据）。 */
   endedAt: number;
   agentEnded: boolean;
+  /** announce 已进入保存/广播流程；完成前禁止任何重复交付。 */
+  deliveryInFlight: boolean;
   /** run 期间被吞文本及已结束的 assistant 段（聚合发送用）。 */
   bufferedTexts: string[];
   /** 当前 assistant 消息的累计文本；下一条消息开始时锁存到 bufferedTexts。 */
@@ -233,6 +235,7 @@ export function notifyCronDetected(jobId?: string, jobTitle?: string) {
     startedAt: Date.now(),
     endedAt: 0,
     agentEnded: false,
+    deliveryInFlight: false,
     bufferedTexts: [],
     currentAssistantText: "",
     safetyTimer: armSafetyTimer(key),
@@ -256,6 +259,11 @@ function armSafetyTimer(key: string): NodeJS.Timeout {
   const timer = setTimeout(() => {
     const turn = getTurnRegistry().get(key);
     if (!turn) return;
+    if (turn.deliveryInFlight) {
+      logger.log(`[CRON-BUFFER] Safety timeout deferred while delivery in flight, jobId=${turn.jobId ?? "-"}`);
+      turn.safetyTimer = armSafetyTimer(key);
+      return;
+    }
     logger.warn(`[CRON-BUFFER] Safety timeout (${CRON_SAFETY_TIMEOUT_MS}ms) reached, jobId=${turn.jobId ?? "-"}, agentEnded=${turn.agentEnded}, buffered=${turn.bufferedTexts.length}`);
     const flushed = getBufferedTexts(turn);
     const meta: CronTurnMeta = { jobId: turn.jobId, jobTitle: turn.jobTitle };
@@ -306,6 +314,10 @@ function startGrace(turn: CronTurnState, key: string): void {
   turn.graceTimer = setTimeout(() => {
     const t = getTurnRegistry().get(key);
     if (!t) return;
+    if (t.deliveryInFlight) {
+      logger.warn(`[CRON-BUFFER] Announce grace expired during delivery, jobId=${t.jobId ?? "-"}; duplicate flush skipped`);
+      return;
+    }
     logger.log(`[CRON-BUFFER] Announce grace expired, jobId=${t.jobId ?? "-"}, buffered=${t.bufferedTexts.length}`);
     const flushed = getBufferedTexts(t);
     const meta: CronTurnMeta = { jobId: t.jobId, jobTitle: t.jobTitle };
@@ -401,9 +413,20 @@ export function gateCronSendText(
     const ended = turns.filter((t) => t.agentEnded).sort((a, b) => a.endedAt - b.endedAt);
     if (ended.length > 0) {
       const t = ended[0];
+      if (t.deliveryInFlight) {
+        logger.log(`[CRON-BUFFER] Duplicate announce suppressed while delivery in flight, jobId=${t.jobId ?? "-"}`);
+        return { gate: "swallow", meta: null, jobId: t.jobId };
+      }
       if (config) t.config = config;
       latchAssistantText(t);
       appendBufferedText(t, swallowedText);
+      // sendText 此后才会 await 保存和广播；必须同步占位并取消兜底定时器。
+      t.deliveryInFlight = true;
+      if (t.graceTimer) {
+        clearTimeout(t.graceTimer);
+        t.graceTimer = undefined;
+      }
+      logger.log(`[CRON-BUFFER] Cron delivery started, jobId=${t.jobId ?? "-"}, source=announce`);
       return buildCronAnnounce(t);
     }
     // run 未结束但发了一条无 target 的中间消息（罕见）：恰 1 活跃 turn 时吞入。

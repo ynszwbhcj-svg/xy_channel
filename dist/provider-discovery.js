@@ -17207,6 +17207,7 @@ function notifyCronDetected(jobId, jobTitle) {
     startedAt: Date.now(),
     endedAt: 0,
     agentEnded: false,
+    deliveryInFlight: false,
     bufferedTexts: [],
     currentAssistantText: "",
     safetyTimer: armSafetyTimer(key)
@@ -17227,6 +17228,11 @@ function armSafetyTimer(key) {
   const timer = setTimeout(() => {
     const turn = getTurnRegistry().get(key);
     if (!turn) return;
+    if (turn.deliveryInFlight) {
+      logger.log(`[CRON-BUFFER] Safety timeout deferred while delivery in flight, jobId=${turn.jobId ?? "-"}`);
+      turn.safetyTimer = armSafetyTimer(key);
+      return;
+    }
     logger.warn(`[CRON-BUFFER] Safety timeout (${CRON_SAFETY_TIMEOUT_MS}ms) reached, jobId=${turn.jobId ?? "-"}, agentEnded=${turn.agentEnded}, buffered=${turn.bufferedTexts.length}`);
     const flushed = getBufferedTexts(turn);
     const meta = { jobId: turn.jobId, jobTitle: turn.jobTitle };
