@@ -235,14 +235,21 @@ export const xyOutbound: ChannelOutboundAdapter = {
     const pushText = outboundText.length > 1000 ? outboundText.slice(0, 1000) : outboundText;
 
     logger.log(`[xyOutbound.sendText] Broadcasting push via outbound-gateway...`);
-    await pushBroadcast({
-      config,
-      text: pushText,
-      title,
-      to: actualTo,
-      pushDataId,
-      ...(cronMeta ? { cronJobId: cronMeta.jobId, cronTitle: cronMeta.jobTitle } : {}),
-    });
+    try {
+      await pushBroadcast({
+        config,
+        text: pushText,
+        title,
+        to: actualTo,
+        pushDataId,
+        ...(cronMeta ? { cronJobId: cronMeta.jobId, cronTitle: cronMeta.jobTitle } : {}),
+      });
+    } catch (error) {
+      if (cronGate === "announce") {
+        closeCronTurn(cronMeta?.jobId, "announce-delivery-failed");
+      }
+      throw error;
+    }
 
     // announce 最终结果已送达 —— 关闭该 job 的 cron turn（并发下不误关其它 job）
     if (cronGate === "announce") {
