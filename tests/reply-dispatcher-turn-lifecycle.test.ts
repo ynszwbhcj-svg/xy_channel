@@ -122,6 +122,43 @@ describe("reply dispatcher turn ownership", () => {
     expect(mocks.sendStatusUpdate).not.toHaveBeenCalled();
   });
 
+  it("canceled old final reply cannot leak into or terminate the replacement turn", async () => {
+    const sessionId = "sess-canceled-late-final-reply";
+    registerTask(sessionId, "task-old", "message-old");
+    const oldTurn = createDispatcher(sessionId, "task-old", "message-old");
+    markTurnCanceled(sessionId, "task-old");
+
+    registerTask(sessionId, "task-new", "message-new");
+    const newTurn = createDispatcher(sessionId, "task-new", "message-new");
+    const staleReply = "上一轮合成回复";
+    const currentReply = "当前任务合成回复";
+
+    // Match DTS2026112830623: the replacement has started producing its answer
+    // before the canceled old turn's non-error final and onIdle arrive late.
+    await newTurn.replyOptions.onPartialReply({ text: currentReply });
+    await oldTurn.dispatcher.deliver({ text: staleReply }, { kind: "final" });
+    await oldTurn.dispatcher.onIdle();
+    await newTurn.dispatcher.deliver({ text: currentReply }, { kind: "final" });
+    await newTurn.dispatcher.onIdle();
+    await getOrCreateSession(sessionId).outboundQueue.whenIdle();
+
+    const outbound = mocks.sendA2AResponse.mock.calls.map(([params]) => params);
+    expect(outbound).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: staleReply }),
+      ]),
+    );
+    const finalCalls = outbound.filter((params) => params.final === true);
+    expect(finalCalls).toHaveLength(1);
+    expect(finalCalls[0]).toMatchObject({
+      taskId: "task-new",
+      messageId: "message-new",
+      text: currentReply,
+      append: false,
+      lastChunk: true,
+    });
+  });
+
   it("superseded failure cannot truncate the replacement turn's full final text", async () => {
     const sessionId = "sess-superseded-final";
     registerTask(sessionId, "task-old", "message-old");
