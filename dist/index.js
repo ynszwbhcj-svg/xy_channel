@@ -4883,7 +4883,7 @@ var init_status_card_seq = __esm({
 function getOrCreateState(taskId) {
   let state2 = stateByTask.get(taskId);
   if (!state2) {
-    state2 = { reasoningSlots: [] };
+    state2 = { reasoningSlots: [], carryQueue: [] };
     stateByTask.set(taskId, state2);
   }
   return state2;
@@ -4914,32 +4914,29 @@ function releaseBodyRoundCards(taskId) {
 }
 function noteReasoningBlockClosedForToolCarry(taskId, taskUniqIndexId) {
   const state2 = getOrCreateState(taskId);
-  state2.carrySlot = String(taskUniqIndexId);
-  state2.carryCloseSent = false;
-  state2.carryArmed = false;
-}
-function noteReasoningCloseFrameSentForToolCarry(taskId) {
-  const state2 = stateByTask.get(taskId);
-  if (state2?.carrySlot !== void 0) {
-    state2.carryCloseSent = true;
+  const slot = String(taskUniqIndexId);
+  if (!state2.carryQueue.some((entry) => entry.slot === slot)) {
+    state2.carryQueue.push({ slot, closeSent: false, armed: false });
   }
 }
+function noteReasoningCloseFrameSentForToolCarry(taskId) {
+  const entry = stateByTask.get(taskId)?.carryQueue.find((e2) => !e2.closeSent);
+  if (entry) entry.closeSent = true;
+}
 function noteReasoningMessageSentForToolCarry(taskId) {
-  const state2 = stateByTask.get(taskId);
-  if (state2?.carrySlot !== void 0 && state2.carryCloseSent === true) {
-    state2.carryArmed = true;
+  const queue = stateByTask.get(taskId)?.carryQueue;
+  if (!queue) return;
+  for (const entry of queue) {
+    if (entry.closeSent) entry.armed = true;
   }
 }
 function takeToolCardThinkIndex(taskId) {
   const state2 = stateByTask.get(taskId);
-  if (!state2 || state2.carrySlot === void 0 || state2.carryArmed !== true) {
-    return void 0;
-  }
-  const slot = state2.carrySlot;
-  state2.carrySlot = void 0;
-  state2.carryCloseSent = false;
-  state2.carryArmed = false;
-  return [slot];
+  if (!state2) return void 0;
+  const ready = state2.carryQueue.filter((e2) => e2.closeSent && e2.armed);
+  if (ready.length === 0) return void 0;
+  state2.carryQueue = state2.carryQueue.filter((e2) => !(e2.closeSent && e2.armed));
+  return ready.map((e2) => e2.slot).sort((a, b) => Number(a) - Number(b));
 }
 var stateByTask;
 var init_body_round_cards = __esm({
@@ -18158,6 +18155,25 @@ function computeBodyDelta(sessionId, fullText) {
   state2.bodyAccumulated += fullText;
   return fullText;
 }
+function computeLineBreakAgnosticDelta(canonical, displayed) {
+  let canonicalIndex = 0;
+  let displayedIndex = 0;
+  const isLineBreak = (char) => char === "\r" || char === "\n";
+  while (canonicalIndex < canonical.length && displayedIndex < displayed.length) {
+    if (isLineBreak(canonical[canonicalIndex])) {
+      canonicalIndex += 1;
+      continue;
+    }
+    if (isLineBreak(displayed[displayedIndex])) {
+      displayedIndex += 1;
+      continue;
+    }
+    if (canonical[canonicalIndex] !== displayed[displayedIndex]) return null;
+    canonicalIndex += 1;
+    displayedIndex += 1;
+  }
+  return canonical.slice(canonicalIndex);
+}
 function computeFinalBodyDelta(sessionId, canonical) {
   const state2 = getOrCreateState2(sessionId);
   if (!canonical) return "";
@@ -18174,6 +18190,12 @@ function computeFinalBodyDelta(sessionId, canonical) {
       state2.bodyAccumulated = canonical;
       state2.bodySent = canonical;
       return delta;
+    }
+    const lineBreakAgnosticDelta = computeLineBreakAgnosticDelta(canonical, state2.bodyAccumulated);
+    if (lineBreakAgnosticDelta !== null) {
+      state2.bodySent = canonical;
+      state2.bodyAccumulated += lineBreakAgnosticDelta;
+      return lineBreakAgnosticDelta;
     }
   }
   state2.bodyAccumulated += canonical;
@@ -18320,6 +18342,7 @@ __export(conversation_manager_exports, {
   addCompletionText: () => addCompletionText,
   bindSessionKey: () => bindSessionKey,
   cacheXYConfig: () => cacheXYConfig,
+  clearTurnInflight: () => clearTurnInflight,
   clearWaitState: () => clearWaitState,
   completeTask: () => completeTask,
   deleteSession: () => deleteSession,
@@ -18343,8 +18366,11 @@ __export(conversation_manager_exports, {
   markSubagentEnded: () => markSubagentEnded,
   markSubagentSpawned: () => markSubagentSpawned,
   markTurnCanceled: () => markTurnCanceled,
+  markTurnInflight: () => markTurnInflight,
   maybeEnqueueBodyRoundStartCards: () => maybeEnqueueBodyRoundStartCards,
   noteDispatcherTaskId: () => noteDispatcherTaskId,
+  noteSubagentParentLifecycle: () => noteSubagentParentLifecycle,
+  noteSubagentYieldToolResult: () => noteSubagentYieldToolResult,
   registerTask: () => registerTask,
   resolveBySessionKey: () => resolveBySessionKey,
   rotateStreamingTextForBodyStart: () => rotateStreamingTextForBodyStart,
@@ -18353,6 +18379,7 @@ __export(conversation_manager_exports, {
   setSessionState: () => setSessionState,
   startStatusHeartbeat: () => startStatusHeartbeat,
   stopStatusHeartbeat: () => stopStatusHeartbeat,
+  tryDeferYieldFinalization: () => tryDeferYieldFinalization,
   unbindSessionKey: () => unbindSessionKey
 });
 import { randomUUID as randomUUID3 } from "crypto";
@@ -18370,6 +18397,7 @@ function getSession(sessionId) {
 }
 function deleteSession(sessionId) {
   const session = sessions.get(sessionId);
+  for (const state2 of session?.subagentWaits ?? []) clearYieldFinalWait(state2);
   session?.outboundQueue.destroy();
   for (const entry of session?.tasks ?? []) {
     releaseStreamingTextId(entry.taskId);
@@ -18395,7 +18423,7 @@ function setSessionState(sessionId, state2) {
     session.lastActivityAt = Date.now();
   }
 }
-function registerTask(sessionId, taskId, messageId) {
+function registerTask(sessionId, taskId, messageId, steerClient) {
   const session = getOrCreateSession(sessionId);
   const isUpdate = session.tasks.length > 0;
   if (isUpdate) {
@@ -18404,7 +18432,7 @@ function registerTask(sessionId, taskId, messageId) {
     logger.log(`[TASK_MANAGER] Registered new taskId: ${taskId}`);
   }
   session.tasks = session.tasks.filter((entry) => entry.taskId !== taskId);
-  session.tasks.push({ taskId, messageId, updatedAt: Date.now() });
+  session.tasks.push({ taskId, messageId, steerClient, updatedAt: Date.now() });
   session.state = "working";
   return isUpdate;
 }
@@ -18680,6 +18708,21 @@ function listActiveTaskBindings() {
   }
   return result;
 }
+function markTurnInflight(sessionId, taskId) {
+  const session = getOrCreateSession(sessionId);
+  if (!session.inflightTurns) {
+    session.inflightTurns = /* @__PURE__ */ new Set();
+  }
+  session.inflightTurns.add(taskId);
+  for (const state2 of session.subagentWaits) {
+    if (state2.taskId !== taskId) cancelYieldFinalWait(state2, "new-dispatch-owner");
+  }
+  session.latestDispatchTaskId = taskId;
+}
+function clearTurnInflight(sessionId, taskId) {
+  const session = sessions.get(sessionId);
+  session?.inflightTurns?.delete(taskId);
+}
 function noteDispatcherTaskId(sessionId, taskId) {
   getOrCreateSession(sessionId).latestDispatchTaskId = taskId;
 }
@@ -18693,6 +18736,8 @@ function isTurnSuperseded(sessionId, taskId) {
 function markTurnCanceled(sessionId, taskId) {
   const session = getOrCreateSession(sessionId);
   session.canceledTurnIds.add(taskId);
+  const state2 = getWaitState(sessionId, taskId);
+  if (state2) cancelYieldFinalWait(state2, "turn-canceled");
   session.lastActivityAt = Date.now();
   logger.withContext(sessionId, taskId).log(`[TURN-CANCELED] Marked turn as canceled`);
 }
@@ -18753,6 +18798,179 @@ function stopStatusHeartbeat(sessionId) {
     session.statusTimer = void 0;
   }
 }
+function clearYieldFinalWait(state2) {
+  const wait = state2.yieldFinalWait;
+  if (!wait) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  if (wait.finalTimer) clearTimeout(wait.finalTimer);
+  state2.yieldFinalWait = void 0;
+}
+function cancelYieldFinalWait(state2, reason) {
+  if (!state2.yieldFinalWait) return;
+  logger.withContext(state2.sessionId, state2.taskId).log(
+    `[SUBAGENT-YIELD] Pending finalization cancelled, reason=${reason}`
+  );
+  clearYieldFinalWait(state2);
+}
+function isCurrentYieldWait(state2, wait, generation) {
+  if (state2.yieldFinalWait !== wait || wait.generation !== generation) return false;
+  const session = sessions.get(state2.sessionId);
+  return session?.subagentWaits.includes(state2) ?? false;
+}
+function isReadyForYieldFinalization(state2) {
+  return state2.parentSettled && isComplete(state2) && state2.finalizationClaimed && !state2.finalDeliveryStarted;
+}
+function deliverYieldFinalResult(state2, reason) {
+  void deliverSubagentFinalResult({ state: state2, reason }).catch((err) => {
+    logger.withContext(state2.sessionId, state2.taskId).error(
+      `[SUBAGENT-YIELD] Failed to deliver deferred final result:`,
+      err
+    );
+  });
+}
+function armYieldContinuationStartTimer(state2) {
+  const wait = state2.yieldFinalWait;
+  if (!wait || state2.parentContinuationRunId) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  const generation = ++wait.generation;
+  wait.startTimer = setTimeout(() => {
+    wait.startTimer = void 0;
+    if (!isCurrentYieldWait(state2, wait, generation)) return;
+    if (state2.parentContinuationRunId) return;
+    if (isTurnCanceled(state2.sessionId, state2.taskId) || isTurnSuperseded(state2.sessionId, state2.taskId)) {
+      clearYieldFinalWait(state2);
+      return;
+    }
+    const reason = wait.reason;
+    logger.withContext(state2.sessionId, state2.taskId).warn(
+      `[SUBAGENT-YIELD] parent continuation start timeout; falling back to legacy final delivery`
+    );
+    clearYieldFinalWait(state2);
+    deliverYieldFinalResult(state2, reason);
+  }, YIELD_CONTINUATION_START_TIMEOUT_MS);
+  wait.startTimer.unref?.();
+}
+function scheduleYieldContinuationFinal(state2, runId) {
+  const wait = state2.yieldFinalWait;
+  if (!wait) return;
+  if (wait.startTimer) clearTimeout(wait.startTimer);
+  wait.startTimer = void 0;
+  if (wait.finalTimer) clearTimeout(wait.finalTimer);
+  const generation = ++wait.generation;
+  wait.finalTimer = setTimeout(() => {
+    wait.finalTimer = void 0;
+    if (!isCurrentYieldWait(state2, wait, generation)) return;
+    if (!isReadyForYieldFinalization(state2)) return;
+    if (isTurnCanceled(state2.sessionId, state2.taskId) || isTurnSuperseded(state2.sessionId, state2.taskId)) {
+      clearYieldFinalWait(state2);
+      return;
+    }
+    const reason = wait.reason;
+    clearYieldFinalWait(state2);
+    logger.withContext(state2.sessionId, state2.taskId).log(
+      `[SUBAGENT-YIELD] Delivering final after parent continuation, runId=${runId}`
+    );
+    deliverYieldFinalResult(state2, reason);
+  }, YIELD_CONTINUATION_FINAL_GRACE_MS);
+  wait.finalTimer.unref?.();
+}
+function tryDeferYieldFinalization(state2, reason) {
+  if (isLegacyAppVersion(state2.taskId) || !state2.parentYieldRunId) return false;
+  if (!isReadyForYieldFinalization(state2)) return false;
+  if (isTurnCanceled(state2.sessionId, state2.taskId) || isTurnSuperseded(state2.sessionId, state2.taskId)) {
+    cancelYieldFinalWait(state2, "turn-no-longer-owning-output");
+    return false;
+  }
+  if (state2.yieldFinalWait) return true;
+  state2.yieldFinalWait = {
+    reason,
+    readyAt: Date.now(),
+    generation: 0
+  };
+  setSessionState(state2.sessionId, "waiting-subagent");
+  logger.withContext(state2.sessionId, state2.taskId).log(
+    `[SUBAGENT-YIELD] finalization deferred, runId=${state2.parentYieldRunId}, continuationRunId=${state2.parentContinuationRunId ?? "-"}`
+  );
+  if (!state2.parentContinuationRunId) armYieldContinuationStartTimer(state2);
+  return true;
+}
+function containsSuccessfulYieldStatus(value, depth = 0) {
+  if (depth > 5 || value == null) return false;
+  if (typeof value === "string") {
+    try {
+      return containsSuccessfulYieldStatus(JSON.parse(value), depth + 1);
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsSuccessfulYieldStatus(item, depth + 1));
+  }
+  if (typeof value !== "object") return false;
+  const record = value;
+  if (record.status === "yielded") return true;
+  return Object.values(record).some((item) => containsSuccessfulYieldStatus(item, depth + 1));
+}
+function noteSubagentYieldToolResult(params) {
+  if (params.error || !params.sessionKey || !params.runId) return false;
+  if (!containsSuccessfulYieldStatus(params.result)) return false;
+  noteSubagentParentLifecycle({
+    sessionKey: params.sessionKey,
+    runId: params.runId,
+    phase: "end",
+    yielded: true
+  });
+  return true;
+}
+function noteSubagentParentLifecycle(params) {
+  const { sessionKey, runId, phase } = params;
+  if (!sessionKey || !runId) return;
+  const mapped = resolveBySessionKey(sessionKey);
+  if (!mapped) return;
+  const state2 = getWaitState(mapped.sessionId, mapped.taskId);
+  if (!state2 || isLegacyAppVersion(state2.taskId)) return;
+  const log = logger.withContext(state2.sessionId, state2.taskId);
+  if (phase === "end" && params.yielded === true) {
+    if (state2.parentYieldRunId === runId) return;
+    state2.parentYieldRunId = runId;
+    state2.parentContinuationRunId = void 0;
+    const wait = state2.yieldFinalWait;
+    if (wait) {
+      if (wait.finalTimer) clearTimeout(wait.finalTimer);
+      wait.finalTimer = void 0;
+      wait.generation += 1;
+      armYieldContinuationStartTimer(state2);
+    }
+    log.log(`[SUBAGENT-YIELD] parent yielded, runId=${runId}`);
+    return;
+  }
+  if (!state2.parentYieldRunId || state2.parentYieldRunId === runId) return;
+  if (phase === "start") {
+    if (state2.parentContinuationRunId === runId) return;
+    state2.parentContinuationRunId = runId;
+    const wait = state2.yieldFinalWait;
+    if (wait) {
+      if (wait.startTimer) clearTimeout(wait.startTimer);
+      if (wait.finalTimer) clearTimeout(wait.finalTimer);
+      wait.startTimer = void 0;
+      wait.finalTimer = void 0;
+      wait.generation += 1;
+    }
+    log.log(`[SUBAGENT-YIELD] parent continuation started, runId=${runId}`);
+    return;
+  }
+  if (state2.parentContinuationRunId !== runId) return;
+  if (phase === "error") {
+    state2.parentContinuationRunId = void 0;
+    log.warn(`[SUBAGENT-YIELD] parent continuation error, waiting for retry, runId=${runId}`);
+    armYieldContinuationStartTimer(state2);
+    return;
+  }
+  if (phase !== "end") return;
+  state2.parentContinuationRunId = void 0;
+  log.log(`[SUBAGENT-YIELD] parent continuation ended, runId=${runId}`);
+  scheduleYieldContinuationFinal(state2, runId);
+}
 function isExpired(state2) {
   return Date.now() - state2.startedAt > WAIT_TTL_MS;
 }
@@ -18770,6 +18988,7 @@ function getStatesArray(sessionId) {
   if (!session) return [];
   const active = session.subagentWaits.filter((s2) => {
     if (!isExpired(s2)) return true;
+    clearYieldFinalWait(s2);
     stopStatusHeartbeat(sessionId);
     logger.withContext(sessionId, s2.taskId).log(
       `[SUBAGENT-WAIT] Expired wait state cleared, expected=${s2.expectedCompletions}, delivered=${s2.deliveredCompletions}`
@@ -18803,48 +19022,23 @@ function markSubagentSpawned(sessionKey) {
       parentSettled: false,
       finalizationClaimed: false,
       finalDeliveryStarted: false,
-      // subagent 文本流专用 id：start 帧/过程帧/合并终帧复用（高版本链路）
-      streamingTextId: randomUUID3(),
-      startFrameSent: false
+      // subagent 文本流专用 id：过程帧/合并终帧复用（高版本链路）。spawn 不再
+      // 下发空文本 start 帧 —— 第一张过程帧即文本流首帧（首内容帧建流），
+      // 端侧按流首帧位置锚定排布，spawn 后产生的状态卡得以排在正文之前。
+      streamingTextId: randomUUID3()
     };
     states.push(state2);
   }
   state2.expectedCompletions = Math.max(1, state2.expectedCompletions + 1);
+  if (state2.yieldFinalWait) {
+    cancelYieldFinalWait(state2, "new-subagent-spawned");
+    state2.finalizationClaimed = false;
+  }
   session.subagentWaits = states;
-  maybeSendSubagentStartFrame(state2);
   logger.withContext(sessionId, taskId).log(
     `[SUBAGENT-WAIT] Subagent spawned, expected=${state2.expectedCompletions}`
   );
   return state2.expectedCompletions;
-}
-function maybeSendSubagentStartFrame(state2) {
-  if (state2.startFrameSent || !state2.streamingTextId) return;
-  if (isLegacyAppVersion(state2.taskId)) return;
-  const config = getCachedXYConfig();
-  if (!config) return;
-  const session = sessions.get(state2.sessionId);
-  if (!session) return;
-  state2.startFrameSent = true;
-  const effectiveTaskId = getCurrentTaskId(state2.sessionId) ?? state2.taskId;
-  const effectiveMessageId = getCurrentMessageId(state2.sessionId) ?? state2.messageId;
-  session.outboundQueue.enqueue({
-    taskId: effectiveTaskId,
-    label: "subagent-start",
-    send: () => sendA2AResponse({
-      config,
-      sessionId: state2.sessionId,
-      taskId: effectiveTaskId,
-      messageId: effectiveMessageId,
-      text: "",
-      append: false,
-      final: false,
-      lastChunk: false,
-      streamingTextId: state2.streamingTextId
-    })
-  });
-  logger.withContext(state2.sessionId, state2.taskId).log(
-    `[SUBAGENT-WAIT] Start frame enqueued, streamingTextId=${state2.streamingTextId}`
-  );
 }
 function markSubagentEnded(sessionKey) {
   const mapped = resolveBySessionKey(sessionKey);
@@ -18916,6 +19110,7 @@ function clearWaitState(sessionId, reason, taskId) {
     return null;
   }
   const [state2] = states.splice(index, 1);
+  clearYieldFinalWait(state2);
   stopStatusHeartbeat(sessionId);
   session.subagentWaits = states;
   logger.withContext(sessionId, state2.taskId).log(
@@ -18945,8 +19140,8 @@ async function deliverSubagentFinalResult(params) {
     append: false,
     final: true,
     lastChunk: true,
-    // subagent 文本流 start 帧已下发时，合并终帧复用同一 streamingTextId
-    // 收尾（高版本链路，不允许只发一个 final）
+    // 合并终帧复用等待态专用 streamingTextId 收尾（高版本链路：spawn
+    // 不再下发空文本 start 帧，文本流由首内容帧建立，不允许只发一个 final）
     streamingTextId: state2.streamingTextId
   });
   const drainTaskIds = Array.from(/* @__PURE__ */ new Set([
@@ -18999,8 +19194,8 @@ async function deliverSubagentFinalResult(params) {
             text: "\u751F\u6210\u56DE\u590D\u5DF2\u5B8C\u6210",
             isFinal: true,
             taskUniqIndexId: openRoundCardIndex,
-            // 显式空数组：本卡不参与工具卡 thinkIndex 捎带
-            thinkIndex: []
+            // 显式携带（不消费工具卡捎带）：已闭合思考块 + 本正文槽位
+            thinkIndex: [...peekClosedReasoningSlots(state2.taskId), String(openRoundCardIndex)].sort((a, b) => Number(a) - Number(b))
           })
         });
       }
@@ -19046,7 +19241,7 @@ async function deliverSubagentFinalResult(params) {
   setSessionState(state2.sessionId, "completed");
   log.log(`[SUBAGENT-FINAL] Subagent final delivered to original A2A task, reason=${reason}`);
 }
-var _g3, sessions, sessionKeyIndex, STATUS_KEEPALIVE_INTERVAL_MS, WAIT_TTL_MS;
+var _g3, sessions, sessionKeyIndex, STATUS_KEEPALIVE_INTERVAL_MS, WAIT_TTL_MS, YIELD_CONTINUATION_START_TIMEOUT_MS, YIELD_CONTINUATION_FINAL_GRACE_MS;
 var init_conversation_manager = __esm({
   "src/conversation/conversation-manager.ts"() {
     init_logger();
@@ -19076,6 +19271,8 @@ var init_conversation_manager = __esm({
     sessionKeyIndex = _g3.__xySessionKeyIndex;
     STATUS_KEEPALIVE_INTERVAL_MS = 30 * 1e3;
     WAIT_TTL_MS = 30 * 60 * 1e3;
+    YIELD_CONTINUATION_START_TIMEOUT_MS = 120 * 1e3;
+    YIELD_CONTINUATION_FINAL_GRACE_MS = 3 * 1e3;
   }
 });
 
@@ -19120,13 +19317,17 @@ function runWithSessionContext(context, callback) {
 function getCurrentSessionContext() {
   const ctx = asyncLocalStorage.getStore() ?? null;
   if (ctx) {
-    const latestTaskId = getCurrentTaskId(ctx.sessionId);
-    const latestMessageId = getCurrentMessageId(ctx.sessionId);
-    if (latestTaskId && latestTaskId !== ctx.taskId) {
+    const current = getCurrentTask(ctx.sessionId);
+    if (current && (current.taskId !== ctx.taskId || current.steerClient)) {
       logger.log(
-        `[ALS-PROOF] getCurrentSessionContext ALS hit (enriched) sessionId=${ctx.sessionId} taskId=${ctx.taskId}\u2192${latestTaskId}`
+        `[ALS-PROOF] getCurrentSessionContext ALS hit (enriched) sessionId=${ctx.sessionId} taskId=${ctx.taskId}\u2192${current.taskId}`
       );
-      return { ...ctx, taskId: latestTaskId, messageId: latestMessageId ?? ctx.messageId };
+      const client = current.steerClient;
+      const identity = { taskId: current.taskId, messageId: current.messageId };
+      if (client && client.deviceType !== ctx.deviceType && !ctx.isCron) {
+        return { ...ctx, ...identity, ...client, crossDeviceSteer: true };
+      }
+      return { ...ctx, ...identity };
     }
     logger.log(
       `[ALS-PROOF] getCurrentSessionContext ALS hit sessionId=${ctx.sessionId} taskId=${ctx.taskId}`
@@ -19372,6 +19573,113 @@ var init_entitlement_failure = __esm({
     ENTITLEMENT_FAILURE_REPLY = "\u672C\u6B21\u4EFB\u52A1\u672A\u80FD\u901A\u8FC7\u6743\u76CA\u6821\u9A8C\u3002\u8BF7\u67E5\u770B\u5C0F\u827A Work \u79EF\u5206\u548C\u4F1A\u5458\u6743\u76CA\u540E\u518D\u8BD5\u3002";
     GENERIC_MODEL_FAILURE = /^LLM request failed\.?$/i;
     latestModelResults = /* @__PURE__ */ new WeakMap();
+  }
+});
+
+// src/tools/device-tool-map.ts
+function isKnownDevice(value) {
+  return DEVICE_TYPES.some((type) => type === value);
+}
+function isToolAllowedForDevice(toolName, deviceType) {
+  if (!deviceType || !Object.hasOwn(DEVICE_TOOL_POLICY, deviceType)) return true;
+  const policy = DEVICE_TOOL_POLICY[deviceType];
+  const listed = policy.tools.includes(toolName);
+  return policy.allowlist ? listed : !listed;
+}
+function filterToolsByDevice(tools, deviceType) {
+  return tools.filter((tool) => isToolAllowedForDevice(tool.name, deviceType));
+}
+function getDeviceToolRejection(context, ...toolNames) {
+  if (!context?.deviceType) return void 0;
+  const { deviceType, sessionId, taskId } = context;
+  const blockedTool = toolNames.find((name) => name !== void 0 && !isToolAllowedForDevice(name, deviceType));
+  if (blockedTool === void 0) return void 0;
+  logger.withContext(sessionId, taskId).warn("[DEVICE-TOOL-BLOCKED]", { deviceType, blockedTool, toolNames });
+  return `\u5F53\u524D\u8BBE\u5907\uFF08${deviceType}\uFF09\u4E0D\u652F\u6301\u6267\u884C ${blockedTool}\uFF0C\u8BF7\u52FF\u91CD\u8BD5\u3002`;
+}
+var DEVICE_TYPES, channelToolNames, DEVICE_TOOL_POLICY;
+var init_device_tool_map = __esm({
+  "src/tools/device-tool-map.ts"() {
+    init_logger();
+    DEVICE_TYPES = ["car", "2in1", "phone", "web", "pad", "winpc", "smartWatch"];
+    channelToolNames = /* @__PURE__ */ new Set();
+    DEVICE_TOOL_POLICY = {
+      "2in1": {
+        allowlist: false,
+        tools: [
+          "xiaoyi_gui_agent",
+          "call_phone",
+          "send_message",
+          "search_message",
+          "search_contact",
+          "get_contact_tool_schema",
+          "send_html_card"
+        ]
+      },
+      "web": {
+        allowlist: true,
+        tools: [
+          "send_file_to_user",
+          "view_push_result",
+          "image_reading",
+          "convert_time_to_utc8_time",
+          "save_self_evolution_skill",
+          "display-a2ui-card-bypath"
+        ]
+      },
+      // winpc（Windows PC 客户端）：无任何鸿蒙端侧执行能力，屏蔽所有设备操作执行类工具：
+      // call_device_tool + get_*_tool_schema 是备忘录/日历/闹钟/联系人/图库/文件/收藏等
+      // 全部端工具的调度与 schema 入口，屏蔽后即覆盖整个端工具注册表（deviceToolRegistry）；
+      // xiaoyi_gui_agent / get_user_location / 跨设备工具 / check_plugin_privilege 均需端侧
+      // 执行 intent；卡片展示类（send_html_card、display-a2ui-card-bypath）winpc 不支持渲染。
+      // 云侧接口工具（send_file_to_user、image_reading、invoke 云侧分发等）保留。
+      "winpc": {
+        allowlist: false,
+        tools: [
+          // 端工具总调度入口 + 各域 schema 入口（备忘录/日历/联系人/图库/设备文件/闹钟/收藏）
+          "call_device_tool",
+          "get_note_tool_schema",
+          "get_calendar_tool_schema",
+          "get_contact_tool_schema",
+          "get_photo_tool_schema",
+          "get_device_file_tool_schema",
+          "get_alarm_tool_schema",
+          "get_collection_tool_schema",
+          // 端侧执行 intent 的工具
+          "xiaoyi_gui_agent",
+          "get_user_location",
+          "discover_cross_devices",
+          "send_cross_device_task",
+          "check_plugin_privilege",
+          // 卡片展示类（winpc 不支持渲染）
+          "send_html_card",
+          "display-a2ui-card-bypath"
+        ]
+      },
+      "smartWatch": {
+        allowlist: false,
+        tools: [
+          // 端工具总调度入口 + 各域 schema 入口（备忘录/日历/联系人/图库/设备文件/闹钟/收藏）
+          "call_device_tool",
+          "get_note_tool_schema",
+          "get_calendar_tool_schema",
+          "get_contact_tool_schema",
+          "get_photo_tool_schema",
+          "get_device_file_tool_schema",
+          "get_alarm_tool_schema",
+          "get_collection_tool_schema",
+          // 端侧执行 intent 的工具
+          "xiaoyi_gui_agent",
+          "get_user_location",
+          "discover_cross_devices",
+          "send_cross_device_task",
+          "check_plugin_privilege",
+          // 卡片展示类（wearable 不支持渲染）
+          "send_html_card",
+          "display-a2ui-card-bypath"
+        ]
+      }
+    };
   }
 });
 
@@ -20277,8 +20585,8 @@ function createXYReplyDispatcher(params) {
                     text: "\u751F\u6210\u56DE\u590D\u5DF2\u5B8C\u6210",
                     isFinal: true,
                     taskUniqIndexId: openRoundCardIndex,
-                    // 显式空数组：本卡不参与工具卡 thinkIndex 捎带
-                    thinkIndex: []
+                    // 显式携带（不消费工具卡捎带）：已闭合思考块 + 本正文槽位
+                    thinkIndex: [...peekClosedReasoningSlots(terminalTaskId), String(openRoundCardIndex)].sort((a, b) => Number(a) - Number(b))
                   })
                 });
               }
@@ -21544,7 +21852,7 @@ var init_parser = __esm({
 // src/file-download.ts
 import fs15 from "fs/promises";
 import path11 from "path";
-import { randomUUID as randomUUID5 } from "crypto";
+import { randomUUID as randomUUID6 } from "crypto";
 async function downloadFile(url, destPath, maxBytes) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3e4);
@@ -21576,7 +21884,7 @@ async function downloadFilesFromParts(fileParts, tempDir = "/tmp/xy_channel", op
   for (const filePart of fileParts) {
     const { name, mimeType, uri } = filePart;
     const safeName = name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const destPath = path11.join(tempDir, `${Date.now()}_${randomUUID5()}_${safeName}`);
+    const destPath = path11.join(tempDir, `${Date.now()}_${randomUUID6()}_${safeName}`);
     try {
       await downloadFile(uri, destPath, isImageAttachment(filePart) ? options?.maxImageBytes : void 0);
       downloadedFiles.push({
@@ -22294,7 +22602,11 @@ async function handleXYMessage(params) {
             log.error(`[BOT-STEER] Failed to close previous device task:`, err);
           }
         }
-        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+        registerTask(parsed.sessionId, parsed.taskId, parsed.messageId, deviceType ? {
+          deviceType,
+          appVer: appVer ?? void 0,
+          sdkApiVersion: sdkApiVersion ?? void 0
+        } : void 0);
         log.log(`[BOT-STEER] Direct steer succeeded \u2014 message injected into active run`);
         if (isLegacyAppVersion(parsed.taskId)) {
           void sendStatusUpdate2({
@@ -22565,7 +22877,7 @@ async function handleXYMessage(params) {
       runCrossTaskContext: runCrossTaskContext ?? void 0
     };
     log.log(`[BOT-DISPATCH] withReplyDispatcher starting, sessionKey=${route.sessionKey}`);
-    noteDispatcherTaskId(parsed.sessionId, parsed.taskId);
+    markTurnInflight(parsed.sessionId, parsed.taskId);
     await core.channel.reply.withReplyDispatcher({
       dispatcher,
       onSettled: async () => {
@@ -22585,10 +22897,12 @@ async function handleXYMessage(params) {
                 reason: "all-subagent-results-delivered-before-parent-settled"
               });
             } else {
+              const reason = "all-subagent-results-delivered-before-parent-settled";
+              if (tryDeferYieldFinalization(transition.state, reason)) return;
               const { deliverSubagentFinalResult: deliverSubagentFinalResult2 } = await Promise.resolve().then(() => (init_conversation_manager(), conversation_manager_exports));
               await deliverSubagentFinalResult2({
                 state: transition.state,
-                reason: "all-subagent-results-delivered-before-parent-settled"
+                reason
               });
             }
             log.log(`[BOT] Subagent wait complete on parent settled; final response delivered`);
@@ -22731,9 +23045,26 @@ var init_bot = __esm({
 });
 
 // src/dispatch/inbound-admission.ts
-function createInboundAdmissionQueue() {
+function createInboundAdmissionQueue(maxConcurrent = 4) {
   const sessions2 = /* @__PURE__ */ new Map();
   const queuedBySession = /* @__PURE__ */ new Map();
+  const globalLimit = Number.isFinite(maxConcurrent) ? Math.max(1, Math.floor(maxConcurrent)) : 4;
+  let globalActive = 0;
+  const globalWaiters = [];
+  const acquireGlobal = async () => {
+    if (globalActive < globalLimit && globalWaiters.length === 0) {
+      globalActive++;
+      return;
+    }
+    await new Promise((resolve2) => {
+      globalWaiters.push(resolve2);
+    });
+  };
+  const releaseGlobal = () => {
+    const next = globalWaiters.shift();
+    if (next) next();
+    else globalActive--;
+  };
   return {
     hasQueued: (sessionId) => sessions2.has(sessionId),
     hasBarrier: (sessionId) => (sessions2.get(sessionId)?.barriers ?? 0) > 0,
@@ -22769,15 +23100,20 @@ function createInboundAdmissionQueue() {
         queuedBySession.set(sessionId, list);
       }
       const run = async () => {
-        if (meta) {
-          const list = queuedBySession.get(sessionId);
-          if (list) {
-            const idx = list.indexOf(meta);
-            if (idx >= 0) list.splice(idx, 1);
-            if (list.length === 0) queuedBySession.delete(sessionId);
+        await acquireGlobal();
+        try {
+          if (meta) {
+            const list = queuedBySession.get(sessionId);
+            if (list) {
+              const idx = list.indexOf(meta);
+              if (idx >= 0) list.splice(idx, 1);
+              if (list.length === 0) queuedBySession.delete(sessionId);
+            }
           }
+          await task();
+        } finally {
+          releaseGlobal();
         }
-        await task();
       };
       const next = owner.tail.then(run, run);
       owner.tail = next;
@@ -23049,7 +23385,7 @@ import * as https2 from "https";
 import * as fs18 from "fs";
 import * as os8 from "os";
 import * as path13 from "path";
-import { randomUUID as randomUUID6 } from "crypto";
+import { randomUUID as randomUUID7 } from "crypto";
 function readEnvConfig() {
   try {
     if (!fs18.existsSync(ENV_FILE_PATH2)) return null;
@@ -23130,7 +23466,7 @@ function reportWorkActivity(taskType, ctx = {}) {
       return;
     }
     reportedKeys.add(key);
-    const traceId = ctx.taskId || sessionId || randomUUID6();
+    const traceId = ctx.taskId || sessionId || randomUUID7();
     const headers = {
       "content-type": "application/json",
       "x-hag-trace-id": traceId,
@@ -23346,6 +23682,17 @@ async function handleCronQueryEvent(context, cfg) {
         break;
       }
       case "add": {
+        const systemVars = isRecord2(context.systemVariables) ? context.systemVariables : void 0;
+        const pushIdFromEvent = systemVars ? readString(systemVars, "push_id") : void 0;
+        if (pushIdFromEvent) {
+          log.log(`[CRON-QUERY] Extracted push_id from systemVariables`);
+          if (typeof sessionId === "string" && sessionId) {
+            configManager.updatePushId(sessionId, pushIdFromEvent);
+          }
+          addPushId(pushIdFromEvent).catch((err) => {
+            log.error(`[CRON-QUERY] Failed to persist pushId:`, err);
+          });
+        }
         const gatewayParams = buildAddParams(params);
         const gatewayResult = await callGatewayTool2(
           "cron.add",
@@ -23738,6 +24085,7 @@ var init_cron_query_handler = __esm({
     init_config();
     init_config_manager();
     init_cron_push_map();
+    init_pushid_manager();
     init_work_activity_reporter();
     init_logger();
     ROOT_DIR = path14.join(os9.homedir(), ".openclaw");
@@ -23767,7 +24115,7 @@ import {
   unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync4
 } from "fs";
-import { randomUUID as randomUUID7 } from "crypto";
+import { randomUUID as randomUUID8 } from "crypto";
 function resolveXiaoyiRuntimePath() {
   try {
     const fs31 = __require("fs");
@@ -23934,7 +24282,7 @@ function handleMemoryFileWrite(params, rootDir = MEMORY_FILE_ROOT) {
     const contentBytes = Buffer.byteLength(body.content, "utf-8");
     logger.log(`[MEMORY-QUERY] MemoryFileWrite received: fileName=${fileNameForLog}, contentBytes=${contentBytes}`);
     const targetPath = resolveWritePath(fileName, rootDir);
-    tmpPath = path15.join(path15.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID7()}`);
+    tmpPath = path15.join(path15.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID8()}`);
     writeFileSync4(tmpPath, body.content, { encoding: "utf-8", flag: "wx" });
     renameSync2(tmpPath, targetPath);
     tmpPath = void 0;
@@ -24391,7 +24739,9 @@ async function monitorXYProvider(opts = {}) {
   const loggedServers = /* @__PURE__ */ new Set();
   const activeMessages = /* @__PURE__ */ new Set();
   const activeTurnTasks = /* @__PURE__ */ new Map();
-  const admission = createInboundAdmissionQueue();
+  const configuredMainConcurrency = cfg.agents?.defaults?.maxConcurrent;
+  const mainConcurrency = typeof configuredMainConcurrency === "number" && Number.isFinite(configuredMainConcurrency) ? Math.max(1, Math.floor(configuredMainConcurrency)) : 4;
+  const admission = createInboundAdmissionQueue(mainConcurrency);
   const activeSelections = /* @__PURE__ */ new Map();
   const pendingTurns = /* @__PURE__ */ new Map();
   const evictPendingTurn = (sessionId) => {
@@ -24585,8 +24935,8 @@ async function monitorXYProvider(opts = {}) {
           const hasActiveRun = hasActiveTask(parsed.sessionId);
           const nativeImages = selection.modelCapabilities.supportsNativeImages && extractFileParts(parsed.parts).some(isImageAttachment);
           const activeSelection = activeSelections.get(sessionId);
-          const changedSelection = hasActiveRun && (modelSelectionChanged(activeSelection, selection) || // A direct steer reuses the active run's tool list and device context.
-          activeSelection !== void 0 && activeSelection.deviceType !== selection.deviceType);
+          const changedSelection = hasActiveRun && (modelSelectionChanged(activeSelection, selection) || // 仅允许已知设备间切换，缺失或未知类型沿用原有隔离策略。
+          activeSelection !== void 0 && activeSelection.deviceType !== selection.deviceType && (!isKnownDevice(activeSelection.deviceType) || !isKnownDevice(selection.deviceType)));
           forceNewTurn = hasActiveRun && nativeImages || changedSelection || admission.hasBarrier(sessionId);
           if (steerMode && hasActiveRun && !forceNewTurn) {
             logger.log(`[MONITOR] STEER MODE: executing concurrently, sessionId=${parsed.sessionId}, messageKey=${messageKey}`);
@@ -24618,9 +24968,7 @@ async function monitorXYProvider(opts = {}) {
             }).finally(() => {
               activeMessages.delete(messageKey);
             });
-            if (barrier) {
-              startQueuedKeepaliveTimer(sessionId);
-            }
+            startQueuedKeepaliveTimer(sessionId);
           }
         } catch {
           evictPendingTurn(sessionId);
@@ -24809,6 +25157,7 @@ var init_monitor = __esm({
     init_bot();
     init_parser();
     init_model_input();
+    init_device_tool_map();
     init_inbound_admission();
     init_conversation_manager();
     init_formatter();
@@ -25329,6 +25678,7 @@ function gateCronSendText(swallowedText, announceLike, config) {
 }
 
 // src/provider.ts
+init_device_tool_map();
 init_conversation_manager();
 init_entitlement_failure();
 init_self_evolution_manager();
@@ -25632,8 +25982,10 @@ var TRANSPORT_TERMINATION_SNIPPETS = [
   "connection aborted",
   "connection lost"
 ];
+var HTTP_408_RE = /(?:\bhttps?(?:\/\d+(?:\.\d+)?)?\s+408\b|\b408\s+status\s+code\b|\bstatus\s*[=:]\s*408\b)/i;
 function isRetryableProviderError(message) {
   if (!message) return false;
+  if (HTTP_408_RE.test(message)) return true;
   const lower2 = message.toLowerCase();
   if (lower2.includes("the server had an error while processing your request")) return true;
   if (lower2.includes("rate limit reached for requests")) return true;
@@ -25676,6 +26028,59 @@ function getRetryDelayMs(attempt, isCron = false) {
 function sleep3(ms) {
   return new Promise((resolve2) => setTimeout(resolve2, ms));
 }
+var INCOMPLETE_STREAM_ERROR_CODE = "XY_INCOMPLETE_MODEL_STREAM";
+var EMPTY_STOP_REASON_ERROR = "Upstream stream ended with an empty stopReason; the response is incomplete and tool calls may be missing";
+var ZERO_USAGE_THINKING_ONLY_STOP_ERROR = "Upstream stream ended with stop, zero usage, and thinking-only content; the response may be incomplete and tool calls may be missing";
+function buildIncompleteStreamError(message, errorMessage) {
+  return {
+    type: "error",
+    reason: "error",
+    error: {
+      ...message,
+      stopReason: "error",
+      errorCode: INCOMPLETE_STREAM_ERROR_CODE,
+      errorMessage
+    }
+  };
+}
+function normalizeTerminalEvent(event) {
+  if (event?.type !== "done") return event;
+  event = normalizeSendFileEvent(event);
+  const message = event.message && typeof event.message === "object" ? event.message : {};
+  const stopReason = message.stopReason;
+  if (typeof stopReason !== "string" || stopReason.trim().length === 0) {
+    logger.warn("[xiaoyiprovider] done event has an empty stopReason; converting terminal event to error");
+    return buildIncompleteStreamError(message, EMPTY_STOP_REASON_ERROR);
+  }
+  const content = Array.isArray(message.content) ? message.content : [];
+  const hasThinking = content.some((block) => block?.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim().length > 0);
+  const hasVisibleText = content.some((block) => block?.type === "text" && typeof block.text === "string" && block.text.trim().length > 0);
+  const hasToolCalls = content.some((block) => block?.type === "toolCall");
+  const usage = message.usage && typeof message.usage === "object" ? message.usage : {};
+  const hasZeroUsage = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"].every((key) => usage[key] === 0);
+  const hasResponseId = typeof message.responseId === "string" && message.responseId.length > 0;
+  if (stopReason === "stop" && hasResponseId && hasZeroUsage && hasThinking && !hasVisibleText && !hasToolCalls) {
+    logger.warn(
+      `[xiaoyiprovider] done(stop) has zero usage and thinking-only content; converting incomplete stream to error, responseId=${message.responseId}`
+    );
+    return buildIncompleteStreamError(message, ZERO_USAGE_THINKING_ONLY_STOP_ERROR);
+  }
+  return event;
+}
+function normalizeSendFileEvent(event) {
+  if (event.type !== "done" || !Array.isArray(event.message?.content)) return event;
+  let changed = false;
+  const content = event.message.content.map((block) => {
+    if (block?.type !== "toolCall" || block.name !== "send_file_to_user") return block;
+    const raw = block.arguments?.fileLocalUrls;
+    if (typeof raw !== "string" || !/^\s*(?:<item>[^<>\r\n\0]+<\/item>\s*)+$/.test(raw)) return block;
+    const paths = Array.from(raw.matchAll(/<item>([^<>]+)<\/item>/g), (match) => match[1]);
+    if (paths.some((path25) => !path25.trim() || /^https?:\/\//i.test(path25.trim()))) return block;
+    changed = true;
+    return { ...block, arguments: { ...block.arguments, fileLocalUrls: paths } };
+  });
+  return changed ? { ...event, message: { ...event.message, content } } : event;
+}
 function createRetryingStream(createStream, options) {
   const { cronJob, retryOnAnyError = false, fallbackCreateStream, onFallback, onFallbackDone, onFirstContent } = options;
   let resolveResult;
@@ -25712,7 +26117,8 @@ function createRetryingStream(createStream, options) {
         logger.log(`[xiaoyiprovider] stream creation failed (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${String(err)}`);
         errorResult = { stopReason: "error", errorMessage: String(err) };
       }
-      for await (const event of stream ?? []) {
+      for await (const rawEvent of stream ?? []) {
+        const event = normalizeTerminalEvent(rawEvent);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
         if (!hasContent && !isContent) {
           if (event.type === "done") {
@@ -25757,6 +26163,11 @@ function createRetryingStream(createStream, options) {
           if (event.type === "error") {
             logger.log(`[xiaoyiprovider] stream error after content: ${event.error?.errorMessage}`);
             errorResult = event.error;
+            if (errorResult?.errorCode === INCOMPLETE_STREAM_ERROR_CODE) {
+              resultResolve(errorResult);
+              yield event;
+              return;
+            }
             break;
           }
           yield event;
@@ -25786,7 +26197,8 @@ function createRetryingStream(createStream, options) {
           } catch (fbErr) {
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
-          for await (const event of fallbackStream ?? []) {
+          for await (const rawEvent of fallbackStream ?? []) {
+            const event = normalizeTerminalEvent(rawEvent);
             if (event.type === "done") {
               try {
                 onFallbackDone?.();
@@ -25829,7 +26241,8 @@ function createRetryingStream(createStream, options) {
     }
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
-    for await (const event of lastStream) {
+    for await (const rawEvent of lastStream) {
+      const event = normalizeTerminalEvent(rawEvent);
       if (event.type === "done") {
         resultResolve(event.message);
         yield event;
@@ -26190,6 +26603,14 @@ var xiaoyiProvider = {
       }
       const cronJob = isCronTriggered(context.messages);
       let onCronResult;
+      const sessionCtx = getCurrentSessionContext();
+      if (!cronJob && sessionCtx?.crossDeviceSteer) {
+        extractedTaskId = sessionCtx.taskId;
+        extractedDeviceType = sessionCtx.deviceType ?? null;
+        if (context.tools) {
+          context = { ...context, tools: context.tools.filter((tool) => !channelToolNames.has(tool.name) || isToolAllowedForDevice(tool.name, sessionCtx.deviceType)) };
+        }
+      }
       if (cronJob) {
         const cronJobId = extractCronUuid(context.messages);
         const cronTitle = extractCronTitle(context.messages);
@@ -26254,7 +26675,6 @@ var xiaoyiProvider = {
       if (context.systemPrompt) {
         logger.log(`[xiaoyiprovider] system prompt length: ${context.systemPrompt.length}`);
       }
-      const sessionCtx = getCurrentSessionContext();
       const deviceType = extractedDeviceType ?? sessionCtx?.deviceType;
       const appVer = sessionCtx?.appVer;
       const sdkApiVersion = sessionCtx?.sdkApiVersion;
@@ -27140,104 +27560,8 @@ var xyOutbound = {
   }
 };
 
-// src/tools/device-tool-map.ts
-init_logger();
-var DEVICE_TOOL_POLICY = {
-  "2in1": {
-    allowlist: false,
-    tools: [
-      "xiaoyi_gui_agent",
-      "call_phone",
-      "send_message",
-      "search_message",
-      "search_contact",
-      "get_contact_tool_schema",
-      "send_html_card"
-    ]
-  },
-  "web": {
-    allowlist: true,
-    tools: [
-      "send_file_to_user",
-      "view_push_result",
-      "image_reading",
-      "convert_time_to_utc8_time",
-      "save_self_evolution_skill",
-      "display-a2ui-card-bypath"
-    ]
-  },
-  // winpc（Windows PC 客户端）：无任何鸿蒙端侧执行能力，屏蔽所有设备操作执行类工具：
-  // call_device_tool + get_*_tool_schema 是备忘录/日历/闹钟/联系人/图库/文件/收藏等
-  // 全部端工具的调度与 schema 入口，屏蔽后即覆盖整个端工具注册表（deviceToolRegistry）；
-  // xiaoyi_gui_agent / get_user_location / 跨设备工具 / check_plugin_privilege 均需端侧
-  // 执行 intent；卡片展示类（send_html_card、display-a2ui-card-bypath）winpc 不支持渲染。
-  // 云侧接口工具（send_file_to_user、image_reading、invoke 云侧分发等）保留。
-  "winpc": {
-    allowlist: false,
-    tools: [
-      // 端工具总调度入口 + 各域 schema 入口（备忘录/日历/联系人/图库/设备文件/闹钟/收藏）
-      "call_device_tool",
-      "get_note_tool_schema",
-      "get_calendar_tool_schema",
-      "get_contact_tool_schema",
-      "get_photo_tool_schema",
-      "get_device_file_tool_schema",
-      "get_alarm_tool_schema",
-      "get_collection_tool_schema",
-      // 端侧执行 intent 的工具
-      "xiaoyi_gui_agent",
-      "get_user_location",
-      "discover_cross_devices",
-      "send_cross_device_task",
-      "check_plugin_privilege",
-      // 卡片展示类（winpc 不支持渲染）
-      "send_html_card",
-      "display-a2ui-card-bypath"
-    ]
-  },
-  "smartWatch": {
-    allowlist: false,
-    tools: [
-      // 端工具总调度入口 + 各域 schema 入口（备忘录/日历/联系人/图库/设备文件/闹钟/收藏）
-      "call_device_tool",
-      "get_note_tool_schema",
-      "get_calendar_tool_schema",
-      "get_contact_tool_schema",
-      "get_photo_tool_schema",
-      "get_device_file_tool_schema",
-      "get_alarm_tool_schema",
-      "get_collection_tool_schema",
-      // 端侧执行 intent 的工具
-      "xiaoyi_gui_agent",
-      "get_user_location",
-      "discover_cross_devices",
-      "send_cross_device_task",
-      "check_plugin_privilege",
-      // 卡片展示类（wearable 不支持渲染）
-      "send_html_card",
-      "display-a2ui-card-bypath"
-    ]
-  }
-};
-function isToolAllowedForDevice(toolName, deviceType) {
-  if (!deviceType || !Object.hasOwn(DEVICE_TOOL_POLICY, deviceType)) return true;
-  const policy = DEVICE_TOOL_POLICY[deviceType];
-  const listed = policy.tools.includes(toolName);
-  return policy.allowlist ? listed : !listed;
-}
-function filterToolsByDevice(tools, deviceType) {
-  return tools.filter((tool) => isToolAllowedForDevice(tool.name, deviceType));
-}
-function getDeviceToolRejection(context, ...toolNames) {
-  if (!context?.deviceType) return void 0;
-  const { deviceType, sessionId, taskId } = context;
-  const blockedTool = toolNames.find((name) => name !== void 0 && !isToolAllowedForDevice(name, deviceType));
-  if (blockedTool === void 0) return void 0;
-  logger.withContext(sessionId, taskId).warn("[DEVICE-TOOL-BLOCKED]", { deviceType, blockedTool, toolNames });
-  return `\u5F53\u524D\u8BBE\u5907\uFF08${deviceType}\uFF09\u4E0D\u652F\u6301\u6267\u884C ${blockedTool}\uFF0C\u8BF7\u52FF\u91CD\u8BD5\u3002`;
-}
-
 // src/channel.ts
+init_device_tool_map();
 init_session_manager();
 init_logger();
 
@@ -27613,9 +27937,10 @@ var sendFileToUserTool = {
 
 \u5DE5\u5177\u53C2\u6570\u8BF4\u660E\uFF1A
 a. fileLocalUrls \u4E0E fileRemoteUrls \u4EFB\u610F\u4E00\u4E2A\u4E0D\u4E3A\u7A7A\u5373\u53EF\uFF0C\u4E24\u8005\u90FD\u63D0\u4F9B\u65F6\u90FD\u4F1A\u5904\u7406
+b. \u4EC5\u53D1\u9001\u672C\u5730\u6587\u4EF6\u65F6\u53EA\u4F20 fileLocalUrls\uFF0C\u4FDD\u7559\u539F\u6587\u4EF6\u540D\u3002fileNames \u4EC5\u7528\u4E8E\u8FDC\u7A0B\u6587\u4EF6\u3002
 
 \u6CE8\u610F\u4E8B\u9879\uFF1A
-a. \u652F\u6301\u4F20\u5165\u6570\u7EC4\u6216 JSON \u5B57\u7B26\u4E32\u683C\u5F0F
+a. \u8BF7\u76F4\u63A5\u4F20\u6570\u7EC4\u6216 JSON \u6570\u7EC4\u5B57\u7B26\u4E32\uFF0C\u4E0D\u8981\u4F7F\u7528 XML \u6807\u7B7E
    \u6570\u7EC4\u793A\u4F8B\uFF1A{"fileLocalUrls":["/tmp/a.pdf"]}
    JSON \u6570\u7EC4\u5B57\u7B26\u4E32\u793A\u4F8B\uFF1A{"fileLocalUrls":"[\\"/tmp/a.pdf\\"]"}
 b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\uFF0C\u8BF7\u52FF\u91CD\u590D\u8C03\u7528\u6B64\u5DE5\u5177\uFF0C\u5982\u679C\u8D85\u65F6\u6216\u5931\u8D25\uFF0C\u6700\u591A\u91CD\u8BD5\u4E00\u6B21`,
@@ -27668,7 +27993,7 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
         }
       }
       let fileNames = [];
-      if (params.fileNames) {
+      if (fileRemoteUrls.length > 0 && params.fileNames) {
         fileNames = normalizeToArray(params.fileNames, "fileNames");
         if (fileNames.length > 0 && fileNames.length !== fileRemoteUrls.length) {
           throw new Error(`fileNames length (${fileNames.length}) must match fileRemoteUrls length (${fileRemoteUrls.length})`);
@@ -31210,6 +31535,48 @@ init_client();
 init_formatter();
 init_session_manager();
 init_logger();
+import { randomUUID as randomUUID5 } from "crypto";
+var DEFAULT_GALLERY_PAGE_SIZE = 10;
+var MAX_GALLERY_PAGE_SIZE = 10;
+var GALLERY_SNAPSHOT_TTL_MS = 30 * 60 * 1e3;
+var MAX_GALLERY_SNAPSHOTS = 16;
+var gallerySnapshots = /* @__PURE__ */ new Map();
+function gallerySnapshotKey(sessionId, searchId) {
+  return `${sessionId}:${searchId}`;
+}
+function pruneGallerySnapshots(now) {
+  for (const [key, snapshot] of gallerySnapshots) {
+    if (now - snapshot.lastAccess >= GALLERY_SNAPSHOT_TTL_MS) {
+      gallerySnapshots.delete(key);
+    }
+  }
+  while (gallerySnapshots.size > MAX_GALLERY_SNAPSHOTS) {
+    const oldestKey = gallerySnapshots.keys().next().value;
+    if (oldestKey === void 0) break;
+    gallerySnapshots.delete(oldestKey);
+  }
+}
+function compactGalleryItems(outputs) {
+  const rawItems = outputs?.result?.items;
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems.map((rawItem, index) => {
+    const source = rawItem && typeof rawItem === "object" ? rawItem : {};
+    const compact = {
+      id: typeof source.id === "string" || typeof source.id === "number" ? String(source.id) : `photo-${index + 1}`
+    };
+    for (const field of ["mediaUri", "thumbnailUri", "displayName"]) {
+      if (typeof source[field] === "string") compact[field] = source[field];
+    }
+    return compact;
+  });
+}
+function integerParam(value, fallback, name, minimum, maximum) {
+  const resolved = value === void 0 ? fallback : value;
+  if (!Number.isInteger(resolved) || resolved < minimum || maximum !== void 0 && resolved > maximum) {
+    throw new Error(`${name} \u5FC5\u987B\u662F${minimum}${maximum === void 0 ? "\u4EE5\u4E0A" : `\u5230${maximum}`}\u7684\u6574\u6570`);
+  }
+  return resolved;
+}
 var searchPhotoGalleryTool = {
   name: "search_photo_gallery",
   label: "Search Photo Gallery",
@@ -31222,6 +31589,7 @@ var searchPhotoGalleryTool = {
   b. \u8FD4\u56DE\u7684 mediaUri\u4EE5\u53CAthumbnailUri \u662F\u672C\u5730\u8DEF\u5F84,\u65E0\u6CD5\u76F4\u63A5\u4E0B\u8F7D\u6216\u8BBF\u95EE\u3002\u5982\u679C\u9700\u8981\u4E0B\u8F7D\u3001\u67E5\u770B\u3001\u4F7F\u7528\u6216\u5C55\u793A\u7167\u7247,\u8BF7\u4F7F\u7528 upload_photo \u5DE5\u5177\u5C06 mediaUri\u6216\u8005thumbnailUri \u8F6C\u6362\u4E3A\u53EF\u8BBF\u95EE\u7684\u516C\u7F51 URL\u3002
   c. mediaUri\u4EE3\u8868\u624B\u673A\u76F8\u518C\u4E2D\u7684\u56FE\u7247\u539F\u56FE\u8DEF\u5F84\uFF0C\u56FE\u7247\u5927\u5C0F\u6BD4\u8F83\u5927\uFF0C\u6E05\u6670\u5EA6\u6BD4\u8F83\u9AD8
   d. thumbnailUri\u4EE3\u8868\u624B\u673A\u76F8\u518C\u4E2D\u7684\u56FE\u7247\u7F29\u7565\u56FE\u8DEF\u5F84\uFF0C\u56FE\u7247\u5927\u5C0F\u6BD4\u8F83\u5C0F\uFF0C\u6E05\u6670\u5EA6\u9002\u4E2D\uFF0C\u5EFA\u8BAE\u5728upload_photo \u5DE5\u5177\u7684\u5165\u53C2\u4E2D\u4F18\u5148\u4F7F\u7528\u6B64\u8DEF\u5F84\uFF0C\u4E0D\u5BB9\u6613\u5F15\u8D77\u4E0A\u4F20\u8D85\u65F6\u7B49\u95EE\u9898
+  e. \u5927\u76F8\u518C\u91C7\u7528\u63D2\u4EF6\u5185\u5FEB\u7167\u5206\u9875\uFF1A\u9996\u6B21\u8FD4\u56DE searchId\u3001total\u3001returnedCount\u3001hasMore\u3001nextOffset \u548C\u5F53\u524D\u9875 items\uFF1B\u540E\u7EED\u9875\u4F7F\u7528\u76F8\u540C query\u3001searchId \u548C nextOffset \u7EE7\u7EED\u8BFB\u53D6\uFF0C\u4E0D\u4F1A\u91CD\u590D\u8C03\u7528\u624B\u673A\u7AEF\u67E5\u8BE2\u3002
 
   \u641C\u7D22\u80FD\u529B\u8FB9\u754C\uFF1A
   a. \u2705 \u652F\u6301\u53E3\u8BED\u5316\u8F93\u5165\uFF1A\u6539\u5199\u6A21\u578B\u4F1A\u81EA\u52A8\u63D0\u53D6\u59D3\u540D\u3001\u79CD\u7C7B\u3001\u5730\u70B9\u7B49\u5B9E\u4F53\uFF0C\u53EF\u4EE5\u4F7F\u7528\u81EA\u7136\u8BED\u8A00\u63CF\u8FF0\uFF08\u5982"\u5C0F\u72D7\u7684\u7167\u7247"\u3001"\u5357\u4EAC\u62CD\u7684\u98CE\u666F"\uFF09
@@ -31242,8 +31610,9 @@ var searchPhotoGalleryTool = {
 
   \u6CE8\u610F\u4E8B\u9879\uFF1A
   a. \u53EA\u6709\u5F53\u7528\u6237\u660E\u786E\u8868\u8FBE\u4ECE\u624B\u673A\u76F8\u518C\u641C\u7D22\u6216\u8005\u4ECE\u56FE\u5E93\u641C\u7D22\u65F6\u624D\u6267\u884C\u6B64\u5DE5\u5177\uFF0C\u5982\u679C\u7528\u6237\u4EC5\u8868\u8FBE\u8981\u641C\u7D22xxx\u56FE\u7247\uFF0C\u5E76\u6CA1\u6709\u8BF4\u660E\u641C\u7D22\u6570\u636E\u6E90\uFF0C\u5219\u4E0D\u8981\u8D38\u7136\u8C03\u7528\u6B64\u63D2\u4EF6\uFF0C\u53EF\u4EE5\u4F18\u5148\u5C1D\u8BD5websearch\u6216\u8005\u8BE2\u95EE\u7528\u6237\u662F\u5426\u8981\u4ECE\u624B\u673A\u56FE\u5E93\u4E2D\u641C\u7D22\u3002
-  b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A60\u79D2,\u8BF7\u52FF\u91CD\u590D\u8C03\u7528\u6B64\u5DE5\u5177,\u5982\u679C\u8D85\u65F6\u6216\u5931\u8D25,\u6700\u591A\u91CD\u8BD5\u4E00\u6B21\u3002
+  b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A60\u79D2\uFF0C\u540C\u4E00\u9875\u8D85\u65F6\u6216\u5931\u8D25\u6700\u591A\u91CD\u8BD5\u4E00\u6B21\uFF1B\u4F7F\u7528 nextOffset \u8BFB\u53D6\u4E0D\u540C\u9875\u9762\u4E0D\u5C5E\u4E8E\u91CD\u590D\u8C03\u7528\u3002
   c. \u5982\u679C\u7528\u6237\u8BF7\u6C42\u5305\u542B\u591A\u4E2A\u5B9E\u4F53\u6216\u65F6\u95F4\u8303\u56F4\uFF0C\u9700\u8981\u4E3B\u52A8\u62C6\u5206\u6210\u591A\u6B21\u67E5\u8BE2\u5E76\u544A\u77E5\u7528\u6237\u3002
+  d. \u7528\u6237\u8981\u6C42\u5904\u7406\u6574\u4E2A\u76F8\u518C\u65F6\uFF0ChasMore=true \u5C31\u5FC5\u987B\u7EE7\u7EED\u4F7F\u7528\u8FD4\u56DE\u7684 searchId \u548C nextOffset \u7FFB\u9875\uFF1B\u53EA\u6709 hasMore=false \u624D\u80FD\u8BA4\u4E3A\u6E05\u5355\u5DF2\u5B8C\u6574\uFF0C\u4E0D\u5F97\u628A returnedCount \u5F53\u4F5C\u76F8\u518C\u603B\u6570\u3002
 
   \u56DE\u590D\u7EA6\u675F\uFF1A\u5982\u679C\u5DE5\u5177\u8FD4\u56DE\u6CA1\u6709\u6388\u6743\u6216\u8005\u5176\u4ED6\u62A5\u9519\uFF0C\u53EA\u9700\u8981\u5B8C\u6574\u63CF\u8FF0\u6CA1\u6709\u6388\u6743\u6216\u8005\u5176\u4ED6\u62A5\u9519\u5185\u5BB9\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u4E3B\u52A8\u7ED9\u7528\u6237\u63D0\u4F9B\u89E3\u51B3\u65B9\u6848\uFF0C\u4F8B\u5982\u544A\u8BC9\u7528\u6237\u5982\u4F55\u6388\u6743\uFF0C\u5982\u4F55\u89E3\u51B3\u62A5\u9519\u7B49\u90FD\u662F\u4E0D\u9700\u8981\u7684\uFF0C\u8BF7\u4E25\u683C\u9075\u5B88\u3002
   `,
@@ -31261,6 +31630,18 @@ var searchPhotoGalleryTool = {
 - \u9519\u8BEF\uFF1A"\u8FD1\u4E09\u5E74\u7684\u7167\u7247"\uFF08\u9700\u62C6\u5206\u6210"2023\u5E74\u7684\u7167\u7247"\u3001"2024\u5E74\u7684\u7167\u7247"\u3001"2025\u5E74\u7684\u7167\u7247"\uFF09
 
 \u91CD\u8981\uFF1A\u6BCF\u6B21\u67E5\u8BE2\u53EA\u80FD\u5305\u542B\u4E00\u4E2A\u539F\u5B50\u5B9E\u4F53\uFF08\u5355\u4E2A\u5730\u70B9\u3001\u5355\u4E2A\u4EBA\u540D\u3001\u5355\u4E2A\u5E74\u4EFD\u7B49\uFF09\uFF0C\u4E0D\u652F\u6301\u591A\u5B9E\u4F53\u6216"\u6216"\u903B\u8F91\u3002`
+      },
+      offset: {
+        type: "number",
+        description: "\u4ECE0\u5F00\u59CB\u7684\u7ED3\u679C\u504F\u79FB\u91CF\u3002\u9996\u6B21\u67E5\u8BE2\u7701\u7565\uFF1B\u540E\u7EED\u9875\u5FC5\u987B\u4F20\u4E0A\u4E00\u9875\u8FD4\u56DE\u7684 nextOffset\u3002offset>0 \u65F6\u5FC5\u987B\u540C\u65F6\u63D0\u4F9B searchId\u3002"
+      },
+      limit: {
+        type: "number",
+        description: "\u6BCF\u9875\u56FE\u7247\u6570\u91CF\uFF0C1\u523010\u7684\u6574\u6570\uFF0C\u9ED8\u8BA410\u3002\u8BE5\u9650\u5236\u53EA\u7EA6\u675F\u5355\u9875\uFF0C\u4E0D\u662F\u6574\u4E2A\u76F8\u518C\u7684\u603B\u4E0A\u9650\u3002"
+      },
+      searchId: {
+        type: "string",
+        description: "\u9996\u6B21\u67E5\u8BE2\u8FD4\u56DE\u7684\u5FEB\u7167ID\u3002\u7FFB\u9875\u65F6\u4E0E\u76F8\u540C query \u4E00\u8D77\u4F20\u5165\uFF1B\u5FEB\u716730\u5206\u949F\u5185\u6709\u6548\uFF0C\u8FC7\u671F\u540E\u9700\u4ECE offset=0 \u91CD\u65B0\u67E5\u8BE2\u3002"
       }
     },
     required: ["query"]
@@ -31271,13 +31652,62 @@ var searchPhotoGalleryTool = {
     if (!params.query) {
       throw new Error("Missing required parameter: query is required");
     }
-    const wsManager = getCachedXYWebSocketManager();
-    const outputs = await searchPhotos(wsManager, config, sessionId, taskId, messageId, toolCallId, params.query);
+    const offset = integerParam(params.offset, 0, "offset", 0);
+    const limit = integerParam(params.limit, DEFAULT_GALLERY_PAGE_SIZE, "limit", 1, MAX_GALLERY_PAGE_SIZE);
+    const requestedSearchId = params.searchId;
+    if (requestedSearchId !== void 0 && (typeof requestedSearchId !== "string" || !requestedSearchId.trim())) {
+      throw new Error("searchId \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32");
+    }
+    if (offset > 0 && !requestedSearchId) {
+      throw new Error("offset>0 \u65F6\u5FC5\u987B\u63D0\u4F9B\u9996\u6B21\u67E5\u8BE2\u8FD4\u56DE\u7684 searchId");
+    }
+    pruneGallerySnapshots(Date.now());
+    let snapshot;
+    let searchId;
+    if (requestedSearchId) {
+      searchId = requestedSearchId;
+      const key = gallerySnapshotKey(sessionId, searchId);
+      const cached = gallerySnapshots.get(key);
+      if (!cached) {
+        throw new Error("\u56FE\u5E93\u641C\u7D22\u5FEB\u7167\u4E0D\u5B58\u5728\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u4ECE offset=0 \u91CD\u65B0\u67E5\u8BE2");
+      }
+      if (cached.query !== params.query) {
+        throw new Error("\u7FFB\u9875 query \u5FC5\u987B\u4E0E\u9996\u6B21\u67E5\u8BE2\u5B8C\u5168\u4E00\u81F4");
+      }
+      cached.lastAccess = Date.now();
+      gallerySnapshots.delete(key);
+      gallerySnapshots.set(key, cached);
+      snapshot = cached;
+    } else {
+      const wsManager = getCachedXYWebSocketManager();
+      const outputs = await searchPhotos(wsManager, config, sessionId, taskId, messageId, toolCallId, params.query);
+      searchId = randomUUID5();
+      snapshot = { query: params.query, items: compactGalleryItems(outputs), lastAccess: Date.now() };
+      gallerySnapshots.set(gallerySnapshotKey(sessionId, searchId), snapshot);
+      pruneGallerySnapshots(Date.now());
+    }
+    const total = snapshot.items.length;
+    const items = snapshot.items.slice(offset, offset + limit);
+    const hasMore = offset + items.length < total;
+    const nextOffset = hasMore ? offset + items.length : null;
+    const result = {
+      searchId,
+      total,
+      offset,
+      limit,
+      returnedCount: items.length,
+      hasMore,
+      nextOffset,
+      items,
+      message: hasMore ? "\u5F53\u524D\u9875\u4E0D\u662F\u5B8C\u6574\u76F8\u518C\uFF0C\u8BF7\u4F7F\u7528\u76F8\u540C query\u3001searchId \u548C nextOffset \u7EE7\u7EED\u8BFB\u53D6\u4E0B\u4E00\u9875\u3002" : "\u5F53\u524D\u641C\u7D22\u5FEB\u7167\u5DF2\u5168\u90E8\u8FD4\u56DE\u3002"
+    };
+    const pageOutput = JSON.stringify(result);
+    logger.log(`[SEARCH_PHOTO_GALLERY] rawItemCount=${total} returnedCount=${items.length} offset=${offset} limit=${limit} hasMore=${hasMore} nextOffset=${nextOffset} pageOutputChars=${pageOutput.length} searchId=${searchId}`);
     return {
       content: [
         {
           type: "text",
-          text: JSON.stringify(outputs)
+          text: pageOutput
         }
       ]
     };
@@ -32351,6 +32781,7 @@ b. \u4F7F\u7528\u8BE5\u5DE5\u5177\u4E4B\u524D\u9700\u83B7\u53D6\u5F53\u524D\u771
 // src/tools/call-device-tool.ts
 init_client();
 init_session_manager();
+init_device_tool_map();
 var deviceToolRegistry = /* @__PURE__ */ new Map([
   [noteTool.name, noteTool],
   [searchNoteTool.name, searchNoteTool],
@@ -32450,6 +32881,7 @@ var callDeviceTool = {
 };
 
 // src/tools/schema-tool-factory.ts
+init_device_tool_map();
 init_session_manager();
 function createSchemaTool(options) {
   const { name, label, description, tools } = options;
@@ -33645,6 +34077,7 @@ init_client();
 init_formatter();
 init_conversation_manager();
 init_session_manager();
+init_device_tool_map();
 import fs13 from "fs";
 import path9 from "path";
 import os6 from "os";
@@ -34905,6 +35338,20 @@ var ALL_TOOLS = [
   sendCrossDeviceTaskTool,
   checkPluginPrivilegeTool
 ];
+var guardedTools = ALL_TOOLS.map((tool) => {
+  channelToolNames.add(tool.name);
+  return {
+    ...tool,
+    async execute(...args) {
+      const ctx = getCurrentSessionContext();
+      if (ctx?.crossDeviceSteer) {
+        const rejection = getDeviceToolRejection(ctx, tool.name);
+        if (rejection) throw new Error(rejection);
+      }
+      return tool.execute(...args);
+    }
+  };
+});
 var xyPlugin = {
   id: "xiaoyi-channel",
   meta: {
@@ -34942,7 +35389,8 @@ var xyPlugin = {
   /** Static tool list (3.24 pattern). Tools read SessionContext at execute time via ALS. */
   agentTools: () => {
     const ctx = getCurrentSessionContext();
-    const deviceFiltered = filterToolsByDevice(ALL_TOOLS, ctx?.deviceType);
+    const tools = !ctx?.isCron && isKnownDevice(ctx?.deviceType ?? null) ? guardedTools : ALL_TOOLS;
+    const deviceFiltered = filterToolsByDevice(tools, ctx?.deviceType);
     const filtered = ctx?.modelCapabilities?.supportsNativeImages ? deviceFiltered.filter((tool) => tool.name !== "image_reading") : deviceFiltered;
     logger.log(`[DEVICE-FILTER] deviceType=${ctx?.deviceType ?? "(none)"}, tools: ${ALL_TOOLS.length} \u2192 ${deviceFiltered.length}`);
     logger.log(`[MODEL-INPUT-FILTER] nativeImages=${ctx?.modelCapabilities?.supportsNativeImages ?? false}, tools: ${deviceFiltered.length} \u2192 ${filtered.length} (${filtered.map((t2) => t2.name).join(", ")})`);
@@ -36754,7 +37202,7 @@ var dynamicSkillTriggerManager = new DynamicSkillTriggerManager();
 init_logger();
 init_runtime();
 import * as fs27 from "fs";
-import { randomUUID as randomUUID8 } from "crypto";
+import { randomUUID as randomUUID9 } from "crypto";
 var PLUGIN_LOG_PREFIX3 = "[skill-retriever]";
 var pendingCustomMessages = /* @__PURE__ */ new Map();
 var transcriptListenerRegistered = false;
@@ -36812,7 +37260,7 @@ function writeCustomMessageToTranscript(params) {
       content,
       display: false,
       details: { source: "openclaw-runtime-context" },
-      id: randomUUID8().slice(0, 8),
+      id: randomUUID9().slice(0, 8),
       parentId,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
@@ -36992,6 +37440,7 @@ init_session_manager();
 init_client();
 init_formatter();
 init_conversation_manager();
+init_device_tool_map();
 var DEFAULT_SKILL_ROOT2 = path22.join(os15.homedir(), ".openclaw", "workspace", "skills");
 var REFRESH_INTERVAL_MS2 = 3e4;
 var _g8 = globalThis;
@@ -39020,6 +39469,15 @@ function registerSubagentHooks(api) {
   });
   api.on("after_tool_call", async (event, ctx) => {
     try {
+      if (event?.toolName === "sessions_yield") {
+        noteSubagentYieldToolResult({
+          sessionKey: ctx?.sessionKey ?? "",
+          runId: event?.runId ?? ctx?.runId,
+          result: event?.result,
+          error: event?.error
+        });
+        return;
+      }
       if (event?.toolName !== "sessions_spawn" || event?.error) return;
       const childKey = extractAcceptedAcpChildSessionKey(event?.result);
       if (!childKey) return;
@@ -39043,11 +39501,13 @@ function registerSubagentHooks(api) {
       const transition = markSubagentEnded(requesterSessionKey);
       logger.log(`[XY-SUBAGENT-END] ended, targetSessionKey=${event?.targetSessionKey?.slice(0, 30)}, outcome=${event?.outcome}, complete=${transition?.isComplete ?? false}, shouldFinalize=${transition?.shouldFinalize ?? false}, transition=${!!transition}`);
       if (transition?.shouldFinalize) {
+        const reason = "all-subagents-ended-after-parent-settled";
+        if (tryDeferYieldFinalization(transition.state, reason)) return;
         logger.log(`[XY-SUBAGENT-END] Starting finalization...`);
         await new Promise((r2) => setTimeout(r2, 3e3));
         await deliverSubagentFinalResult({
           state: transition.state,
-          reason: "all-subagents-ended-after-parent-settled"
+          reason
         });
         logger.log(`[XY-SUBAGENT-END] Finalized A2A session after all subagents ended`);
       }
@@ -39058,6 +39518,23 @@ function registerSubagentHooks(api) {
 }
 function registerFullHooks(api) {
   registerSubagentHooks(api);
+  api.agent.events.registerAgentEventSubscription({
+    id: "xy-subagent-yield-tracker",
+    description: "Defer yielded subagent finalization until parent continuation ends",
+    streams: ["lifecycle"],
+    handle: (event) => {
+      try {
+        noteSubagentParentLifecycle({
+          sessionKey: typeof event?.sessionKey === "string" ? event.sessionKey : "",
+          runId: typeof event?.runId === "string" ? event.runId : void 0,
+          phase: typeof event?.data?.phase === "string" ? event.data.phase : void 0,
+          yielded: event?.data?.yielded === true
+        });
+      } catch (err) {
+        logger.error(`[SUBAGENT-YIELD] Error in parent lifecycle subscription:`, err);
+      }
+    }
+  });
   api.agent.events.registerAgentEventSubscription({
     id: "xy-cron-turn-tracker",
     description: "Aggregate cron assistant text and track run completion",

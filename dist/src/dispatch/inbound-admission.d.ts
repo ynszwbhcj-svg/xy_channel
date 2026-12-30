@@ -10,7 +10,7 @@ export interface QueuedInboundMessage {
      *  缺省按新链路处理（与 isLegacyAppVersion 默认 false 一致）。 */
     isLegacy?: boolean;
 }
-export declare function createInboundAdmissionQueue(): {
+export declare function createInboundAdmissionQueue(maxConcurrent?: number): {
     hasQueued: (sessionId: string) => boolean;
     hasBarrier: (sessionId: string) => boolean;
     /**

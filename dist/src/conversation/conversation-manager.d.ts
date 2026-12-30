@@ -10,7 +10,7 @@ export declare function setSessionState(sessionId: string, state: ConversationSe
  * 注册或更新 session 的活跃 taskId。
  * Returns true if this was an update (session already had an active task).
  */
-export declare function registerTask(sessionId: string, taskId: string, messageId: string): boolean;
+export declare function registerTask(sessionId: string, taskId: string, messageId: string, steerClient?: TaskEntry["steerClient"]): boolean;
 /**
  * 移除 session 的活跃 taskId（消息处理完成时调用）。
  * 同时释放该 task 对应 turn 的 streamingTextId（本轮文本流已结束）。
@@ -148,6 +148,14 @@ export declare function listActiveTaskBindings(): Array<{
     currentMessageId: string;
     updatedAt: number;
 }>;
+/**
+ * dispatch 时登记在途 turn（bot.ts 创建 dispatcher 后调用）。
+ * 注意：steer 直接注入成功的路径不 dispatch，不得登记。
+ * 新 owner 接管输出时取消其它任务等待中的 yield 延迟终态（new-dispatch-owner）。
+ */
+export declare function markTurnInflight(sessionId: string, taskId: string): void;
+/** turn 不再产生流式帧时清除在途标记（onIdle 入口 / onSettled 兜底）。 */
+export declare function clearTurnInflight(sessionId: string, taskId: string): void;
 /** dispatch 时记录最新创建 dispatcher 的 taskId；直接 steer 不创建 dispatcher，不会改写它。 */
 export declare function noteDispatcherTaskId(sessionId: string, taskId: string): void;
 /** 最近创建 dispatcher 的 taskId；直接 steer 不创建 dispatcher，不会改写它。 */
@@ -183,6 +191,28 @@ export declare function getCachedXYConfig(): unknown;
  */
 export declare function startStatusHeartbeat(sessionId: string): void;
 export declare function stopStatusHeartbeat(sessionId: string): void;
+/**
+ * 仅在“高版本 + 明确 sessions_yield + 原子任务终态就绪 + 原 turn 仍拥有输出”时
+ * 延迟终态。返回值 true 表示调用方不得再执行原有即时/3 秒交付路径。
+ */
+export declare function tryDeferYieldFinalization(state: SubagentWaitState, reason: string): boolean;
+/**
+ * 直接从成功的 sessions_yield 工具结果建立首轮标记。部分运行包不会把
+ * yielded 元数据传到全局 lifecycle 订阅，工具结果是与实际调用同序的可靠信号。
+ */
+export declare function noteSubagentYieldToolResult(params: {
+    sessionKey: string;
+    runId?: string;
+    result?: unknown;
+    error?: string;
+}): boolean;
+/** 消费 embedded agent lifecycle；其他会话、低版本和非 yield 等待态均为 no-op。 */
+export declare function noteSubagentParentLifecycle(params: {
+    sessionKey: string;
+    runId?: string;
+    phase?: string;
+    yielded?: boolean;
+}): void;
 /**
  * subagent_spawned hook 调用。递增 expected completion 计数。
  * 若等待态尚不存在则创建（sessions_spawn 可能先于 sessions_yield）。
