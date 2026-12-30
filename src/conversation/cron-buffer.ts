@@ -58,6 +58,9 @@ interface CronTurnState {
   currentAssistantText: string;
   latestModelResult?: { entitlementFailed: boolean };
   entitlementNoticeBuffered?: boolean;
+  /** Exact cron self-disable permission rejection observed for this turn. */
+  selfDisableRejection?: { toolCallId?: string };
+  selfDisableNoticeBuffered?: boolean;
   /** 吞没 sendText 时保存的 config（flush 用，进程内可靠来源）。 */
   config?: XYChannelConfig;
   safetyTimer: NodeJS.Timeout;
@@ -73,6 +76,11 @@ const MAX_BUFFERED_KEPT = 20;
 /** jobId 缺失（无法归属）时的兜底桶。 */
 const UNKNOWN_JOB_KEY = "__unknown__";
 const CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
+const CRON_SELF_DISABLE_FAILURE_REASON = "⚠️ ⏰ Cron failed";
+
+function buildSelfDisableFailureNotice(title: string): string {
+  return `⚠️ 定时任务「${title}」自动暂停失败，任务仍然启用。请在定时任务管理中手动暂停。`;
+}
 
 function normalizeKey(jobId?: string): string {
   return jobId ?? UNKNOWN_JOB_KEY;
@@ -99,6 +107,10 @@ function getBufferedTexts(turn: CronTurnState): string[] {
   if (turn.entitlementNoticeBuffered) {
     return [ENTITLEMENT_FAILURE_REPLY, ...turn.bufferedTexts.filter((text) => text !== ENTITLEMENT_FAILURE_REPLY)];
   }
+  if (turn.selfDisableNoticeBuffered && turn.jobTitle) {
+    const notice = buildSelfDisableFailureNotice(turn.jobTitle);
+    return [notice, ...turn.bufferedTexts.filter((text) => text !== notice)];
+  }
   return turn.bufferedTexts.slice();
 }
 
@@ -110,6 +122,15 @@ function findEntitlementFailureTurn(turns: CronTurnState[], text: string | undef
   const matches = turns.filter((turn) => turn.jobTitle === notice[1]);
   const turn = matches[0];
   if (matches.length === 1 && turn.jobId && turn.latestModelResult?.entitlementFailed) return turn;
+}
+
+function findSelfDisableFailureTurn(turns: CronTurnState[], text: string | undefined): CronTurnState | undefined {
+  const notice = text?.trim().match(CRON_FAILURE_NOTICE);
+  if (!notice || notice[2].trim() !== CRON_SELF_DISABLE_FAILURE_REASON) return;
+  // The outbound notice has no jobId. Title is only a secondary lookup key:
+  // exactly one turn must also carry this run's exact tool/job permission error.
+  const matches = turns.filter((turn) => turn.jobTitle === notice[1] && turn.selfDisableRejection);
+  if (matches.length === 1 && matches[0].jobId) return matches[0];
 }
 
 /**
@@ -155,6 +176,21 @@ if (!(_g.__xyCronTurns instanceof Map)) {
 
 function getTurnRegistry(): Map<string, CronTurnState> {
   return _g.__xyCronTurns as Map<string, CronTurnState>;
+}
+
+/** Record exact evidence on an existing turn; never create or mutate a cron job. */
+export function noteCronSelfDisableRejected(jobId: string, toolCallId?: string): boolean {
+  const turn = getTurnRegistry().get(normalizeKey(jobId));
+  if (!jobId || !turn) return false;
+  turn.selfDisableRejection = { toolCallId };
+  logger.log(`[CRON-BUFFER] Self-disable rejection recorded, jobId=${jobId}, toolCallId=${toolCallId ?? "-"}`);
+  return true;
+}
+
+/** A later cron error invalidates the earlier self-disable attribution. */
+export function clearCronSelfDisableRejection(jobId: string): void {
+  const turn = getTurnRegistry().get(normalizeKey(jobId));
+  if (turn) turn.selfDisableRejection = undefined;
 }
 
 /** 关闭指定 job 的 cron turn（清理全部定时器）。 */
@@ -395,6 +431,19 @@ export function gateCronSendText(
     // Failed runs may emit only lifecycle error. The existing safety timeout
     // flushes the notice along with any buffered content in a single push.
     return { gate: "swallow", meta: null, jobId: failedTurn.jobId };
+  }
+
+  const selfDisableFailedTurn = findSelfDisableFailureTurn(turns, swallowedText);
+  if (selfDisableFailedTurn) {
+    if (config) selfDisableFailedTurn.config = config;
+    selfDisableFailedTurn.selfDisableNoticeBuffered = true;
+    logger.log(
+      `[CRON-BUFFER] Self-disable failure notice matched, jobId=${selfDisableFailedTurn.jobId}, ` +
+      `toolCallId=${selfDisableFailedTurn.selfDisableRejection?.toolCallId ?? "-"}`,
+    );
+    // This is already OpenClaw's terminal failure notification, so deliver the
+    // accurate warning immediately even when the failed run has no lifecycle end.
+    return buildCronAnnounce(selfDisableFailedTurn);
   }
 
   if (announceLike) {

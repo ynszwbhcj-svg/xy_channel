@@ -11,6 +11,10 @@ export interface CronTurnMeta {
  * sessionKey 已在 index.ts 中解析成 jobId，因此并发 cron 不会串文本。
  */
 export declare function captureCronAssistantText(jobId: string | undefined, text: string | undefined, replace?: boolean): void;
+/** Record exact evidence on an existing turn; never create or mutate a cron job. */
+export declare function noteCronSelfDisableRejected(jobId: string, toolCallId?: string): boolean;
+/** A later cron error invalidates the earlier self-disable attribution. */
+export declare function clearCronSelfDisableRejection(jobId: string): void;
 /** 关闭指定 job 的 cron turn（清理全部定时器）。 */
 export declare function closeCronTurn(jobId: string | undefined, reason: string): void;
 /**

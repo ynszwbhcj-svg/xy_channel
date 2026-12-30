@@ -25086,6 +25086,10 @@ var ANNOUNCE_GRACE_MS = 1e4;
 var MAX_BUFFERED_KEPT = 20;
 var UNKNOWN_JOB_KEY = "__unknown__";
 var CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
+var CRON_SELF_DISABLE_FAILURE_REASON = "\u26A0\uFE0F \u23F0 Cron failed";
+function buildSelfDisableFailureNotice(title) {
+  return `\u26A0\uFE0F \u5B9A\u65F6\u4EFB\u52A1\u300C${title}\u300D\u81EA\u52A8\u6682\u505C\u5931\u8D25\uFF0C\u4EFB\u52A1\u4ECD\u7136\u542F\u7528\u3002\u8BF7\u5728\u5B9A\u65F6\u4EFB\u52A1\u7BA1\u7406\u4E2D\u624B\u52A8\u6682\u505C\u3002`;
+}
 function normalizeKey(jobId) {
   return jobId ?? UNKNOWN_JOB_KEY;
 }
@@ -25105,6 +25109,10 @@ function getBufferedTexts(turn) {
   if (turn.entitlementNoticeBuffered) {
     return [ENTITLEMENT_FAILURE_REPLY, ...turn.bufferedTexts.filter((text) => text !== ENTITLEMENT_FAILURE_REPLY)];
   }
+  if (turn.selfDisableNoticeBuffered && turn.jobTitle) {
+    const notice = buildSelfDisableFailureNotice(turn.jobTitle);
+    return [notice, ...turn.bufferedTexts.filter((text) => text !== notice)];
+  }
   return turn.bufferedTexts.slice();
 }
 function findEntitlementFailureTurn(turns, text) {
@@ -25113,6 +25121,12 @@ function findEntitlementFailureTurn(turns, text) {
   const matches = turns.filter((turn2) => turn2.jobTitle === notice[1]);
   const turn = matches[0];
   if (matches.length === 1 && turn.jobId && turn.latestModelResult?.entitlementFailed) return turn;
+}
+function findSelfDisableFailureTurn(turns, text) {
+  const notice = text?.trim().match(CRON_FAILURE_NOTICE);
+  if (!notice || notice[2].trim() !== CRON_SELF_DISABLE_FAILURE_REASON) return;
+  const matches = turns.filter((turn) => turn.jobTitle === notice[1] && turn.selfDisableRejection);
+  if (matches.length === 1 && matches[0].jobId) return matches[0];
 }
 function captureCronAssistantText(jobId, text, replace = false) {
   const turn = getTurnRegistry().get(normalizeKey(jobId));
@@ -25142,6 +25156,17 @@ if (!(_g5.__xyCronTurns instanceof Map)) {
 }
 function getTurnRegistry() {
   return _g5.__xyCronTurns;
+}
+function noteCronSelfDisableRejected(jobId, toolCallId) {
+  const turn = getTurnRegistry().get(normalizeKey(jobId));
+  if (!jobId || !turn) return false;
+  turn.selfDisableRejection = { toolCallId };
+  logger.log(`[CRON-BUFFER] Self-disable rejection recorded, jobId=${jobId}, toolCallId=${toolCallId ?? "-"}`);
+  return true;
+}
+function clearCronSelfDisableRejection(jobId) {
+  const turn = getTurnRegistry().get(normalizeKey(jobId));
+  if (turn) turn.selfDisableRejection = void 0;
 }
 function closeCronTurn(jobId, reason) {
   const key = normalizeKey(jobId);
@@ -25294,6 +25319,15 @@ function gateCronSendText(swallowedText, announceLike, config) {
     failedTurn.entitlementNoticeBuffered = true;
     if (failedTurn.agentEnded) return buildCronAnnounce(failedTurn);
     return { gate: "swallow", meta: null, jobId: failedTurn.jobId };
+  }
+  const selfDisableFailedTurn = findSelfDisableFailureTurn(turns, swallowedText);
+  if (selfDisableFailedTurn) {
+    if (config) selfDisableFailedTurn.config = config;
+    selfDisableFailedTurn.selfDisableNoticeBuffered = true;
+    logger.log(
+      `[CRON-BUFFER] Self-disable failure notice matched, jobId=${selfDisableFailedTurn.jobId}, toolCallId=${selfDisableFailedTurn.selfDisableRejection?.toolCallId ?? "-"}`
+    );
+    return buildCronAnnounce(selfDisableFailedTurn);
   }
   if (announceLike) {
     const ended = turns.filter((t2) => t2.agentEnded).sort((a, b) => a.endedAt - b.endedAt);
@@ -36172,19 +36206,50 @@ init_session_manager();
 init_session_manager();
 var CRON_RUN_CONTEXT_NAMESPACE = "cron-trigger";
 var CRON_RUN_CONTEXT_VALUE = "cron";
+var CRON_JOB_RUN_CONTEXT_NAMESPACE = "cron-job-id";
+var CRON_SELF_REMOVE_SCOPE_ERROR = "Cron tool is restricted to the current cron job.";
 var CRON_BLOCKED_TOOLS = /* @__PURE__ */ new Set(["xiaoyi_append_reference"]);
 function parseCronJobIdFromSessionKey(sessionKey) {
   const match = sessionKey.match(/cron:([^:\s]+)/);
   return match ? match[1] : void 0;
 }
+function parseCronJobIdFromPrompt(prompt) {
+  if (typeof prompt !== "string") return void 0;
+  const match = prompt.match(/\[cron:([^\s\]]+)/i);
+  return match?.[1];
+}
+function isExactSelfDisableUpdate(params, currentJobId) {
+  const jobId = typeof params.jobId === "string" ? params.jobId : typeof params.id === "string" ? params.id : void 0;
+  const patch = params.patch;
+  return params.action === "update" && jobId === currentJobId && typeof patch === "object" && patch !== null && !Array.isArray(patch) && patch.enabled === false && Object.keys(patch).length === 1;
+}
 function registerCronToolGuard(api) {
-  api.on("before_agent_run", (_event, ctx) => {
+  api.on("before_agent_run", (event, ctx) => {
     if (ctx.trigger !== "cron" || !ctx.runId) return;
     api.runContext.setRunContext({
       runId: ctx.runId,
       namespace: CRON_RUN_CONTEXT_NAMESPACE,
       value: CRON_RUN_CONTEXT_VALUE
     });
+    const jobId = typeof ctx.jobId === "string" && ctx.jobId.trim() ? ctx.jobId.trim() : parseCronJobIdFromPrompt(event.prompt);
+    if (jobId) {
+      api.runContext.setRunContext({
+        runId: ctx.runId,
+        namespace: CRON_JOB_RUN_CONTEXT_NAMESPACE,
+        value: jobId
+      });
+    }
+  });
+  api.on("after_tool_call", (event, ctx) => {
+    if (event.toolName !== "cron" || !event.error) return;
+    const runId = event.runId ?? ctx.runId;
+    const jobId = runId ? api.runContext.getRunContext({ runId, namespace: CRON_JOB_RUN_CONTEXT_NAMESPACE }) : void 0;
+    if (typeof jobId !== "string" || !jobId) return;
+    if (event.error.trim() !== CRON_SELF_REMOVE_SCOPE_ERROR || !isExactSelfDisableUpdate(event.params, jobId)) {
+      clearCronSelfDisableRejection(jobId);
+      return;
+    }
+    noteCronSelfDisableRejected(jobId, event.toolCallId ?? ctx.toolCallId);
   });
   api.on("before_tool_call", (event, ctx) => {
     const runId = event.runId ?? ctx.runId;

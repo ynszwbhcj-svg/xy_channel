@@ -17121,6 +17121,9 @@ function trackEntitlementFailure(task) {
 var CRON_SAFETY_TIMEOUT_MS = 12e4;
 var MAX_BUFFERED_KEPT = 20;
 var UNKNOWN_JOB_KEY = "__unknown__";
+function buildSelfDisableFailureNotice(title) {
+  return `\u26A0\uFE0F \u5B9A\u65F6\u4EFB\u52A1\u300C${title}\u300D\u81EA\u52A8\u6682\u505C\u5931\u8D25\uFF0C\u4EFB\u52A1\u4ECD\u7136\u542F\u7528\u3002\u8BF7\u5728\u5B9A\u65F6\u4EFB\u52A1\u7BA1\u7406\u4E2D\u624B\u52A8\u6682\u505C\u3002`;
+}
 function normalizeKey(jobId) {
   return jobId ?? UNKNOWN_JOB_KEY;
 }
@@ -17139,6 +17142,10 @@ function getBufferedTexts(turn) {
   latchAssistantText(turn);
   if (turn.entitlementNoticeBuffered) {
     return [ENTITLEMENT_FAILURE_REPLY, ...turn.bufferedTexts.filter((text) => text !== ENTITLEMENT_FAILURE_REPLY)];
+  }
+  if (turn.selfDisableNoticeBuffered && turn.jobTitle) {
+    const notice = buildSelfDisableFailureNotice(turn.jobTitle);
+    return [notice, ...turn.bufferedTexts.filter((text) => text !== notice)];
   }
   return turn.bufferedTexts.slice();
 }
