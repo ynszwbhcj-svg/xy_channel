@@ -1,11 +1,12 @@
 // Message dispatch engine - following feishu/bot.ts pattern (simplified)
 import type { ClawdbotConfig, RuntimeEnv, ReplyPayload } from "openclaw/plugin-sdk";
 import { resolveRuntimeConversationBindingRoute } from "openclaw/plugin-sdk/conversation-runtime";
-import { updateSessionStoreEntry, updateSessionStore, resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
+import { updateSessionStoreEntry, updateSessionStore, resolveStorePath, getSessionEntry, resolveSessionFilePath } from "openclaw/plugin-sdk/session-store-runtime";
 import {
   callGatewayTool,
   resolveActiveEmbeddedRunSessionId,
   abortAgentHarnessRun,
+  acquireSessionWriteLock,
 } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { getXYRuntime } from "../runtime.js";
 import { createXYReplyDispatcher } from "./reply-dispatcher.js";
@@ -78,6 +79,33 @@ async function waitForSdkTurnIdle(
   }
 }
 
+/**
+ * Prove that the previous attempt's transcript lock has actually drained.
+ * Active-run/dispatch state alone is insufficient during asynchronous abort.
+ * Never dispatch while holding this barrier lock.
+ */
+async function confirmSessionWriteLockReleased(params: {
+  sessionKey: string;
+  fallbackSessionId: string;
+  agentId?: string;
+  log: ReturnType<typeof logger.withContext>;
+}): Promise<boolean> {
+  try {
+    const entry = getSessionEntry({ sessionKey: params.sessionKey });
+    const sessionFile = resolveSessionFilePath(
+      entry?.sessionId ?? params.fallbackSessionId,
+      entry,
+      { agentId: params.agentId },
+    );
+    const lock = await acquireSessionWriteLock({ sessionFile });
+    await lock.release();
+    return true;
+  } catch (err) {
+    params.log.warn(`[BOT-DISPATCH] Session write lock barrier failed: ${String(err)}`);
+    return false;
+  }
+}
+
 /** Send a terminal reply for a request that was never registered as active. */
 function finishBeforeDispatch(params: {
   config: XYChannelConfig;
@@ -125,18 +153,18 @@ const STEER_WAIT_KEEPALIVE_INTERVAL_MS = 10_000;
 async function waitForPreviousTurnWithTimeoutWarning(
   waitForPreviousTurn: (() => Promise<void>) | undefined,
   onTimeout: () => void,
-): Promise<void> {
+): Promise<boolean> {
   if (!waitForPreviousTurn) {
-    return;
+    return true;
   }
   let timeout: NodeJS.Timeout | undefined;
   try {
-    await Promise.race([
-      waitForPreviousTurn(),
-      new Promise<void>((resolve) => {
+    return await Promise.race([
+      waitForPreviousTurn().then(() => true),
+      new Promise<boolean>((resolve) => {
         timeout = setTimeout(() => {
           onTimeout();
-          resolve();
+          resolve(false);
         }, PREVIOUS_TURN_SETTLE_TIMEOUT_MS);
       }),
     ]);
@@ -448,7 +476,13 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
         return;
       }
     }
-    const requiresNewTurn = params.forceNewTurn || nativeImages.length > 0;
+    // The monitor queues canceled-owner messages behind the old full turn.
+    // Keep this guard for direct callers and races, but never dispatch before
+    // the strict readiness and session write-lock barriers below.
+    const dispatchOwnerTaskId = getCurrentDispatchTaskId(parsed.sessionId) ?? getCurrentTaskId(parsed.sessionId);
+    const requiresFreshTurnAfterCancel = dispatchOwnerTaskId !== null &&
+      isTurnCanceled(parsed.sessionId, dispatchOwnerTaskId);
+    const requiresNewTurn = params.forceNewTurn || nativeImages.length > 0 || requiresFreshTurnAfterCancel;
 
     // 🔑 对于 steer 消息，将文件路径附加到消息文本中。
     // auto-reply 管道的 steer 注入只携带 prompt 文本（followupRun.prompt），
@@ -603,18 +637,32 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       steerWaitKeepAliveTimer.unref?.();
       // 队列关闭或 run 已消失时，旧 dispatch 仍可能持有 session 写锁。
       // 等它完成收尾再开新 turn，避免并发写锁竞争和 60s 超时。
-      await waitForPreviousTurnWithTimeoutWarning(params.waitForPreviousTurn, () => {
-        log.error(`[BOT-STEER] Previous turn did not settle within ${PREVIOUS_TURN_SETTLE_TIMEOUT_MS}ms; proceeding with fallback dispatch`);
+      const previousTurnSettled = await waitForPreviousTurnWithTimeoutWarning(params.waitForPreviousTurn, () => {
+        log.error(`[BOT-STEER] Previous turn did not settle within ${PREVIOUS_TURN_SETTLE_TIMEOUT_MS}ms; rejecting fallback dispatch`);
       });
+      if (!previousTurnSettled) {
+        clearInterval(steerWaitKeepAliveTimer);
+        await finishBeforeDispatch({
+          config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
+          text: "当前能力繁忙，请稍后重试",
+        });
+        return;
+      }
     }
 
     // This check is independent of channel task tracking: the SDK may retain a
     // streaming run after our task chain has cleared, including canceled turns.
     if (strictFullTurn) {
       const readiness = await waitForSdkTurnIdle(route.sessionKey, log);
-      if (readiness !== "idle") {
+      const sessionLockReleased = readiness === "idle" && await confirmSessionWriteLockReleased({
+        sessionKey: route.sessionKey!,
+        fallbackSessionId: parsed.sessionId,
+        agentId: route.accountId,
+        log,
+      });
+      if (!sessionLockReleased) {
         clearInterval(steerWaitKeepAliveTimer);
-        log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}`);
+        log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}, sessionLockReleased=${sessionLockReleased}`);
         await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
           text: "当前能力繁忙，请稍后重试",

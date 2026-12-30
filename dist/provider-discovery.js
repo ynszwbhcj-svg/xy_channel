@@ -17420,16 +17420,45 @@ function getRetryDelayMs(attempt, isCron = false) {
   const jitter = Math.floor(Math.random() * 1e4);
   return base + jitter;
 }
-function sleep2(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+var RetryAbortError = class extends Error {
+  constructor() {
+    super("Request was aborted");
+    this.name = "RetryAbortError";
+  }
+};
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw new RetryAbortError();
+}
+function sleep2(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new RetryAbortError());
+      return;
+    }
+    let timer;
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      if (timer) clearTimeout(timer);
+      cleanup();
+      reject(new RetryAbortError());
+    };
+    timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 function createRetryingStream(createStream, options) {
   const { cronJob, retryOnAnyError = false, fallbackCreateStream, onFallback, onFallbackDone, onFirstContent } = options;
   let resolveResult;
+  let resultSettled = false;
   const resultPromise = new Promise((resolve) => {
     resolveResult = resolve;
   });
   const resultResolve = (result) => {
+    if (resultSettled) return;
+    resultSettled = true;
     options.onResult?.(result);
     resolveResult(result);
   };
@@ -17447,6 +17476,7 @@ function createRetryingStream(createStream, options) {
   async function* retryGenerator() {
     let firstContentFired = false;
     for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
+      throwIfAborted(options.signal);
       let hasContent = false;
       const buffer = [];
       let errorResult = null;
@@ -17454,12 +17484,18 @@ function createRetryingStream(createStream, options) {
       let stream = null;
       try {
         stream = await createStream();
+        if (options.signal?.aborted) {
+          await stream?.return?.();
+          throwIfAborted(options.signal);
+        }
       } catch (err) {
+        if (err instanceof RetryAbortError) throw err;
         if (!retryOnAnyError) throw err;
         logger.log(`[xiaoyiprovider] stream creation failed (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${String(err)}`);
         errorResult = { stopReason: "error", errorMessage: String(err) };
       }
       for await (const event of stream ?? []) {
+        throwIfAborted(options.signal);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
         if (!hasContent && !isContent) {
           if (event.type === "done") {
@@ -17511,12 +17547,14 @@ function createRetryingStream(createStream, options) {
       }
       const isRetryableError = errorResult?.stopReason === "error" && (retryOnAnyError || isRetryableProviderError(errorResult.errorMessage));
       if (isRetryableError) {
+        throwIfAborted(options.signal);
         if (attempt < MAX_RETRY_ATTEMPTS - 1) {
           const delayMs = getRetryDelayMs(attempt + 1, cronJob);
           logger.log(
             `[xiaoyiprovider] retryable error (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${errorResult.errorMessage} \u2014 retrying in ${delayMs}ms`
           );
-          await sleep2(delayMs);
+          await sleep2(delayMs, options.signal);
+          throwIfAborted(options.signal);
           continue;
         }
         logger.log(`[xiaoyiprovider] all ${MAX_RETRY_ATTEMPTS} retries exhausted`);
@@ -17529,11 +17567,15 @@ function createRetryingStream(createStream, options) {
           }
           let fallbackStream = null;
           try {
+            throwIfAborted(options.signal);
             fallbackStream = await fallbackCreateStream();
+            throwIfAborted(options.signal);
           } catch (fbErr) {
+            if (fbErr instanceof RetryAbortError) throw fbErr;
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
           for await (const event of fallbackStream ?? []) {
+            throwIfAborted(options.signal);
             if (event.type === "done") {
               try {
                 onFallbackDone?.();
@@ -17560,6 +17602,7 @@ function createRetryingStream(createStream, options) {
       } else if (errorResult) {
         logger.log(`[xiaoyiprovider] non-retryable error: ${errorResult.errorMessage}`);
       }
+      throwIfAborted(options.signal);
       for (const b of buffer) {
         if (b.type === "done") {
           resultResolve(b.message);
@@ -17574,9 +17617,12 @@ function createRetryingStream(createStream, options) {
       }
       return;
     }
+    throwIfAborted(options.signal);
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
+    throwIfAborted(options.signal);
     for await (const event of lastStream) {
+      throwIfAborted(options.signal);
       if (event.type === "done") {
         resultResolve(event.message);
         yield event;
@@ -17590,7 +17636,17 @@ function createRetryingStream(createStream, options) {
       yield event;
     }
   }
-  const gen = retryGenerator();
+  async function* retryGeneratorWithAbort() {
+    try {
+      for await (const event of retryGenerator()) yield event;
+    } catch (error) {
+      if (!(error instanceof RetryAbortError)) throw error;
+      const aborted = { stopReason: "error", errorMessage: error.message };
+      resultResolve(aborted);
+      yield { type: "error", reason: "error", error: aborted };
+    }
+  }
+  const gen = retryGeneratorWithAbort();
   return {
     result: () => resultPromise,
     push: () => {
@@ -18161,6 +18217,7 @@ ${inputHint}`].filter(Boolean).join("\n\n");
       const onResult = activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
+        signal: streamCallOptions.signal,
         onResult,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback ? () => makeStream({
