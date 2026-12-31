@@ -75,13 +75,17 @@ const ANNOUNCE_GRACE_MS = 10_000;
 const MAX_BUFFERED_KEPT = 20;
 /** jobId 缺失（无法归属）时的兜底桶。 */
 const UNKNOWN_JOB_KEY = "__unknown__";
-const CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
+// Match a complete OpenClaw failure line either alone or as the final line of
+// assistant text. Mid-text warnings followed by other content never match.
+const CRON_FAILURE_NOTICE = /(?:^|\n)⚠️ Cron job "([^"\r\n]+)" failed: ([^\r\n]+)$/;
 function isSelfDisableFailureReason(reason: string): boolean {
   return reason === "⚠️ ⏰ Cron failed" || /^⚠️ ⏰ Cron: .+ failed$/.test(reason);
 }
 
 function buildSelfDisableFailureNotice(title: string): string {
-  return `⚠️ 定时任务「${title}」自动暂停失败，任务仍然启用。请在定时任务管理中手动暂停。`;
+  // A later CLI/management action may still disable the job, so do not assert
+  // the final enabled state without a fresh readback.
+  return `⚠️ 定时任务「${title}」自动暂停曾被拒绝。请检查任务当前状态；如需停用，请在定时任务管理中确认。`;
 }
 
 function normalizeKey(jobId?: string): string {

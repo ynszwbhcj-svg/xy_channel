@@ -35,7 +35,9 @@ function isExactSelfDisableUpdate(params: Record<string, unknown>, currentJobId:
     : typeof params.id === "string" ? params.id : undefined;
   const patch = params.patch;
   return params.action === "update" &&
-    jobId === currentJobId &&
+    // In an already verified current cron scope, an omitted id means the same
+    // job. Treating it as an unrelated error would clear the earlier marker.
+    (jobId === undefined || jobId === currentJobId) &&
     typeof patch === "object" && patch !== null && !Array.isArray(patch) &&
     (patch as Record<string, unknown>).enabled === false &&
     Object.keys(patch).length === 1;

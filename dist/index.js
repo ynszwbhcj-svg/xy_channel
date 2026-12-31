@@ -25085,7 +25085,7 @@ var CRON_SAFETY_TIMEOUT_MS = 12e4;
 var ANNOUNCE_GRACE_MS = 1e4;
 var MAX_BUFFERED_KEPT = 20;
 var UNKNOWN_JOB_KEY = "__unknown__";
-var CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
+var CRON_FAILURE_NOTICE = /(?:^|\n)⚠️ Cron job "([^"\r\n]+)" failed: ([^\r\n]+)$/;
 function isSelfDisableFailureReason(reason) {
   return reason === "\u26A0\uFE0F \u23F0 Cron failed" || /^⚠️ ⏰ Cron: .+ failed$/.test(reason);
 }
@@ -36226,7 +36226,9 @@ function parseCronJobIdFromPrompt(prompt) {
 function isExactSelfDisableUpdate(params, currentJobId) {
   const jobId = typeof params.jobId === "string" ? params.jobId : typeof params.id === "string" ? params.id : void 0;
   const patch = params.patch;
-  return params.action === "update" && jobId === currentJobId && typeof patch === "object" && patch !== null && !Array.isArray(patch) && patch.enabled === false && Object.keys(patch).length === 1;
+  return params.action === "update" && // In an already verified current cron scope, an omitted id means the same
+  // job. Treating it as an unrelated error would clear the earlier marker.
+  (jobId === void 0 || jobId === currentJobId) && typeof patch === "object" && patch !== null && !Array.isArray(patch) && patch.enabled === false && Object.keys(patch).length === 1;
 }
 function registerCronToolGuard(api) {
   api.on("before_agent_run", (event, ctx) => {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  captureCronAssistantText,
   closeCronTurn,
   gateCronSendText,
   notifyCronAgentEnd,
@@ -90,7 +91,7 @@ function failureNotice(title: string): string {
 }
 
 function expectedNotice(title: string): string {
-  return `⚠️ 定时任务「${title}」自动暂停失败，任务仍然启用。请在定时任务管理中手动暂停。`;
+  return `⚠️ 定时任务「${title}」自动暂停曾被拒绝。请检查任务当前状态；如需停用，请在定时任务管理中确认。`;
 }
 
 describe("cron self-disable permission failure notice", () => {
@@ -251,6 +252,61 @@ describe("cron self-disable permission failure notice", () => {
       gate: "announce",
       jobId,
       text: expectedNotice(title),
+    });
+  });
+
+  it("matches a trailing failure after assistant text and preserves the prefix", async () => {
+    const invoke = createHarness();
+    const jobId = "job-trailing-notice";
+    const title = "正文末尾失败提醒";
+    const prefix = "我已经尝试暂停，但操作没有成功。";
+    await startCronRun(invoke, jobId, title);
+    captureCronAssistantText(jobId, prefix);
+    await recordCronError(invoke, jobId, `run-${jobId}`);
+
+    const result = gateCronSendText(`${prefix}\n\n${failureNotice(title)}`, false, config);
+
+    expect(result).toMatchObject({
+      gate: "announce",
+      jobId,
+      text: `${expectedNotice(title)}\n\n${prefix}`,
+    });
+  });
+
+  it("does not treat a failure notice with later content as a terminal suffix", async () => {
+    const invoke = createHarness();
+    const jobId = "job-middle-notice";
+    const title = "中段失败提醒";
+    await startCronRun(invoke, jobId, title);
+    await recordCronError(invoke, jobId, `run-${jobId}`);
+    notifyCronAgentEnd(jobId);
+
+    const text = `${failureNotice(title)}\n\n后续正常内容`;
+    const result = gateCronSendText(text, true, config);
+    expect(result).toMatchObject({
+      gate: "announce",
+      jobId,
+      text,
+    });
+  });
+
+  it("keeps the current-job rejection when a later update omits jobId", async () => {
+    const invoke = createHarness();
+    const jobId = "job-omitted-id";
+    const title = "省略编号的暂停提醒";
+    const prefix = "我先尝试暂停，随后再确认状态。";
+    await startCronRun(invoke, jobId, title);
+    captureCronAssistantText(jobId, prefix);
+    await recordCronError(invoke, jobId, `run-${jobId}`);
+    await recordCronError(invoke, jobId, `run-${jobId}`, {
+      params: { action: "update", patch: { enabled: false } },
+    });
+
+    const result = gateCronSendText(`${prefix}\n\n${failureNotice(title)}`, false, config);
+    expect(result).toMatchObject({
+      gate: "announce",
+      jobId,
+      text: `${expectedNotice(title)}\n\n${prefix}`,
     });
   });
 });
