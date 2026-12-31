@@ -12,10 +12,26 @@ export interface QueuedInboundMessage {
   isLegacy?: boolean;
 }
 
-export function createInboundAdmissionQueue() {
+export function createInboundAdmissionQueue(maxConcurrent = 4) {
   const sessions = new Map<string, { tail: Promise<void>; barriers: number }>();
   /** sessionId → 仍在排队、尚未开始执行的消息（任务开始执行即出队）。 */
   const queuedBySession = new Map<string, QueuedInboundMessage[]>();
+  const globalLimit = Number.isFinite(maxConcurrent) ? Math.max(1, Math.floor(maxConcurrent)) : 4;
+  let globalActive = 0;
+  const globalWaiters: Array<() => void> = [];
+  const acquireGlobal = async (): Promise<void> => {
+    if (globalActive < globalLimit && globalWaiters.length === 0) {
+      globalActive++;
+      return;
+    }
+    // 等待者直接继承完成者移交的槽位，避免新请求绕过 FIFO 队列。
+    await new Promise<void>((resolve) => { globalWaiters.push(resolve); });
+  };
+  const releaseGlobal = (): void => {
+    const next = globalWaiters.shift();
+    if (next) next();
+    else globalActive--;
+  };
   return {
     hasQueued: (sessionId: string): boolean => sessions.has(sessionId),
     hasBarrier: (sessionId: string): boolean => (sessions.get(sessionId)?.barriers ?? 0) > 0,
@@ -57,17 +73,22 @@ export function createInboundAdmissionQueue() {
         queuedBySession.set(sessionId, list);
       }
       const run = async () => {
-        // 任务开始执行即视为出队：此后保活由派发链路自身承担
-        // （起始卡 / steer 等待保活 / 30s 保活卡心跳）。
-        if (meta) {
-          const list = queuedBySession.get(sessionId);
-          if (list) {
-            const idx = list.indexOf(meta);
-            if (idx >= 0) list.splice(idx, 1);
-            if (list.length === 0) queuedBySession.delete(sessionId);
+        // 超出全局容量的请求留在 channel，不提前创建 OpenClaw embedded_run。
+        await acquireGlobal();
+        try {
+          // 取得全局槽位、任务真正开始后才出队：此前由 inbound 排队保活覆盖。
+          if (meta) {
+            const list = queuedBySession.get(sessionId);
+            if (list) {
+              const idx = list.indexOf(meta);
+              if (idx >= 0) list.splice(idx, 1);
+              if (list.length === 0) queuedBySession.delete(sessionId);
+            }
           }
+          await task();
+        } finally {
+          releaseGlobal();
         }
-        await task();
       };
       const next = owner.tail.then(run, run);
       owner.tail = next;
