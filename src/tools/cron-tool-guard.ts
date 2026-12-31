@@ -73,9 +73,18 @@ export function registerCronToolGuard(api: OpenClawPluginApi): void {
   api.on("after_tool_call", (event, ctx) => {
     if (event.toolName !== "cron" || !event.error) return;
     const runId = event.runId ?? ctx.runId;
-    const jobId = runId
+    const runContextJobId = runId
       ? api.runContext.getRunContext({ runId, namespace: CRON_JOB_RUN_CONTEXT_NAMESPACE })
       : undefined;
+    const sessionJobId = parseCronJobIdFromSessionKey(ctx.sessionKey ?? "");
+    const params = event.params as Record<string, unknown>;
+    const paramJobId = typeof params.jobId === "string"
+      ? params.jobId
+      : typeof params.id === "string" ? params.id : undefined;
+    // Host versions may omit runContext/jobId. Fall back only to an exact cron
+    // session id or a job id that the provider marked active for this same run.
+    const jobId = (typeof runContextJobId === "string" && runContextJobId) || sessionJobId ||
+      (paramJobId && isCronActive(paramJobId) ? paramJobId : undefined);
     if (typeof jobId !== "string" || !jobId) return;
     if (
       event.error.trim() !== CRON_SELF_REMOVE_SCOPE_ERROR ||

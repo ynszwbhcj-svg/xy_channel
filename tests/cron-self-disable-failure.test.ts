@@ -7,6 +7,7 @@ import {
   notifyCronDetected,
 } from "../src/conversation/cron-buffer.js";
 import { registerCronToolGuard } from "../src/tools/cron-tool-guard.js";
+import { markCronDetected } from "../src/tools/session-manager.js";
 
 const PERMISSION_ERROR = "Cron tool is restricted to the current cron job.";
 const config = { defaultSessionId: "default-session" } as any;
@@ -201,6 +202,55 @@ describe("cron self-disable permission failure notice", () => {
       gate: "announce",
       jobId,
       text: failureNotice(title),
+    });
+  });
+
+  it("supports the Cron: <jobId> failed notification shape", async () => {
+    const invoke = createHarness();
+    const jobId = "job-notice-id-shape";
+    const title = "带编号失败提醒";
+    await startCronRun(invoke, jobId, title);
+    await recordCronError(invoke, jobId, `run-${jobId}`);
+
+    const result = gateCronSendText(
+      `⚠️ Cron job "${title}" failed: ⚠️ ⏰ Cron: ${jobId} failed`,
+      false,
+      config,
+    );
+
+    expect(result).toMatchObject({
+      gate: "announce",
+      jobId,
+      text: expectedNotice(title),
+    });
+  });
+
+  it("uses an exact provider-active job when runContext is unavailable", async () => {
+    const invoke = createHarness();
+    const jobId = "job-fallback-active";
+    const title = "运行上下文兼容提醒";
+    activeJobs.add(jobId);
+    notifyCronDetected(jobId, title);
+    markCronDetected(jobId);
+
+    await invoke("after_tool_call", {
+      toolName: "cron",
+      toolCallId: "call-fallback-active",
+      runId: "run-fallback-active",
+      params: { action: "update", id: jobId, patch: { enabled: false } },
+      error: PERMISSION_ERROR,
+    }, {
+      toolName: "cron",
+      toolCallId: "call-fallback-active",
+      runId: "run-fallback-active",
+      sessionKey: "agent:main:direct:shared",
+    });
+
+    const result = gateCronSendText(failureNotice(title), false, config);
+    expect(result).toMatchObject({
+      gate: "announce",
+      jobId,
+      text: expectedNotice(title),
     });
   });
 });

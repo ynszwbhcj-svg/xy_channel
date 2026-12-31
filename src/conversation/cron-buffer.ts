@@ -76,7 +76,9 @@ const MAX_BUFFERED_KEPT = 20;
 /** jobId 缺失（无法归属）时的兜底桶。 */
 const UNKNOWN_JOB_KEY = "__unknown__";
 const CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
-const CRON_SELF_DISABLE_FAILURE_REASON = "⚠️ ⏰ Cron failed";
+function isSelfDisableFailureReason(reason: string): boolean {
+  return reason === "⚠️ ⏰ Cron failed" || /^⚠️ ⏰ Cron: .+ failed$/.test(reason);
+}
 
 function buildSelfDisableFailureNotice(title: string): string {
   return `⚠️ 定时任务「${title}」自动暂停失败，任务仍然启用。请在定时任务管理中手动暂停。`;
@@ -126,7 +128,7 @@ function findEntitlementFailureTurn(turns: CronTurnState[], text: string | undef
 
 function findSelfDisableFailureTurn(turns: CronTurnState[], text: string | undefined): CronTurnState | undefined {
   const notice = text?.trim().match(CRON_FAILURE_NOTICE);
-  if (!notice || notice[2].trim() !== CRON_SELF_DISABLE_FAILURE_REASON) return;
+  if (!notice || !isSelfDisableFailureReason(notice[2].trim())) return;
   // The outbound notice has no jobId. Title is only a secondary lookup key:
   // exactly one turn must also carry this run's exact tool/job permission error.
   const matches = turns.filter((turn) => turn.jobTitle === notice[1] && turn.selfDisableRejection);
@@ -181,7 +183,10 @@ function getTurnRegistry(): Map<string, CronTurnState> {
 /** Record exact evidence on an existing turn; never create or mutate a cron job. */
 export function noteCronSelfDisableRejected(jobId: string, toolCallId?: string): boolean {
   const turn = getTurnRegistry().get(normalizeKey(jobId));
-  if (!jobId || !turn) return false;
+  if (!jobId || !turn) {
+    logger.warn(`[CRON-BUFFER] Self-disable rejection ignored: cron turn not found, jobId=${jobId || "unknown"}`);
+    return false;
+  }
   turn.selfDisableRejection = { toolCallId };
   logger.log(`[CRON-BUFFER] Self-disable rejection recorded, jobId=${jobId}, toolCallId=${toolCallId ?? "-"}`);
   return true;

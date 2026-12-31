@@ -25086,7 +25086,9 @@ var ANNOUNCE_GRACE_MS = 1e4;
 var MAX_BUFFERED_KEPT = 20;
 var UNKNOWN_JOB_KEY = "__unknown__";
 var CRON_FAILURE_NOTICE = /^⚠️ Cron job "([^\r\n]+)" failed: ([^\r\n]+)$/;
-var CRON_SELF_DISABLE_FAILURE_REASON = "\u26A0\uFE0F \u23F0 Cron failed";
+function isSelfDisableFailureReason(reason) {
+  return reason === "\u26A0\uFE0F \u23F0 Cron failed" || /^⚠️ ⏰ Cron: .+ failed$/.test(reason);
+}
 function buildSelfDisableFailureNotice(title) {
   return `\u26A0\uFE0F \u5B9A\u65F6\u4EFB\u52A1\u300C${title}\u300D\u81EA\u52A8\u6682\u505C\u5931\u8D25\uFF0C\u4EFB\u52A1\u4ECD\u7136\u542F\u7528\u3002\u8BF7\u5728\u5B9A\u65F6\u4EFB\u52A1\u7BA1\u7406\u4E2D\u624B\u52A8\u6682\u505C\u3002`;
 }
@@ -25124,7 +25126,7 @@ function findEntitlementFailureTurn(turns, text) {
 }
 function findSelfDisableFailureTurn(turns, text) {
   const notice = text?.trim().match(CRON_FAILURE_NOTICE);
-  if (!notice || notice[2].trim() !== CRON_SELF_DISABLE_FAILURE_REASON) return;
+  if (!notice || !isSelfDisableFailureReason(notice[2].trim())) return;
   const matches = turns.filter((turn) => turn.jobTitle === notice[1] && turn.selfDisableRejection);
   if (matches.length === 1 && matches[0].jobId) return matches[0];
 }
@@ -25159,7 +25161,10 @@ function getTurnRegistry() {
 }
 function noteCronSelfDisableRejected(jobId, toolCallId) {
   const turn = getTurnRegistry().get(normalizeKey(jobId));
-  if (!jobId || !turn) return false;
+  if (!jobId || !turn) {
+    logger.warn(`[CRON-BUFFER] Self-disable rejection ignored: cron turn not found, jobId=${jobId || "unknown"}`);
+    return false;
+  }
   turn.selfDisableRejection = { toolCallId };
   logger.log(`[CRON-BUFFER] Self-disable rejection recorded, jobId=${jobId}, toolCallId=${toolCallId ?? "-"}`);
   return true;
@@ -36243,7 +36248,11 @@ function registerCronToolGuard(api) {
   api.on("after_tool_call", (event, ctx) => {
     if (event.toolName !== "cron" || !event.error) return;
     const runId = event.runId ?? ctx.runId;
-    const jobId = runId ? api.runContext.getRunContext({ runId, namespace: CRON_JOB_RUN_CONTEXT_NAMESPACE }) : void 0;
+    const runContextJobId = runId ? api.runContext.getRunContext({ runId, namespace: CRON_JOB_RUN_CONTEXT_NAMESPACE }) : void 0;
+    const sessionJobId = parseCronJobIdFromSessionKey(ctx.sessionKey ?? "");
+    const params = event.params;
+    const paramJobId = typeof params.jobId === "string" ? params.jobId : typeof params.id === "string" ? params.id : void 0;
+    const jobId = typeof runContextJobId === "string" && runContextJobId || sessionJobId || (paramJobId && isCronActive(paramJobId) ? paramJobId : void 0);
     if (typeof jobId !== "string" || !jobId) return;
     if (event.error.trim() !== CRON_SELF_REMOVE_SCOPE_ERROR || !isExactSelfDisableUpdate(event.params, jobId)) {
       clearCronSelfDisableRejection(jobId);
