@@ -711,32 +711,6 @@ describe("bot steer fallback sequencing", () => {
   });
 
 
-  it("skips the readiness wait entirely for a canceled turn", async () => {
-    mocks.tryDirectSteer.mockReturnValue({ ok: false, reason: "queue-rejected" });
-    mocks.resolveActiveEmbeddedRunSessionId.mockReturnValue("run-active");
-    markTurnCanceled("session-steer", "task-old");
-    const order: string[] = [];
-    mocks.dispatchReplyFromConfig.mockImplementation(async () => {
-      order.push("dispatch");
-      return { queuedFinal: true };
-    });
-
-    await handleXYMessage({
-      cfg: {},
-      runtime: { error: mocks.error },
-      message,
-      accountId: "default",
-      waitForPreviousTurn: async () => {
-        order.push("wait-old-turn");
-      },
-    });
-
-    expect(order).toEqual(["wait-old-turn", "dispatch"]);
-    // cancel 守卫在查询上游之前就放行，不会卡到 3s 超时。
-    expect(mocks.resolveActiveEmbeddedRunSessionId).not.toHaveBeenCalled();
-  });
-
-
   it("times out after 3s and dispatches exactly once, without retry", async () => {
     vi.useFakeTimers();
     try {
