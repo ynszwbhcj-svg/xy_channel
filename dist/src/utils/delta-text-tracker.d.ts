@@ -14,7 +14,9 @@ export declare function computeBodyDelta(sessionId: string, fullText: string): s
  *   1. canonical 延伸上一块快照（patched-tail 缺尾补齐）→ 只发尾段；
  *   2. 已展示累计覆盖 canonical（含相等、canonical 截断更短）→ 空载；
  *   3. canonical 延伸已展示累计 → 只发尾段；
- *   4. 均不命中 → 整段（跨轮叠加兜底语义，同 computeBodyDelta 复位分支）。
+ *   4. 忽略 CR/LF 后可对齐 → canonical 有真实尾段则只发尾段，已覆盖或
+ *      canonical 更短则空载（append-only 旧端无法向中间补分隔符或撤回文本）；
+ *   5. 非换行内容分叉 → 整段（跨轮叠加兜底语义，同 computeBodyDelta 复位分支）。
  */
 export declare function computeFinalBodyDelta(sessionId: string, canonical: string): string;
 /**

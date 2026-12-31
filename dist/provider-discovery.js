@@ -17358,14 +17358,10 @@ function getCurrentTask(sessionId) {
   if (!session || session.tasks.length === 0) return null;
   return session.tasks[session.tasks.length - 1];
 }
-function getCurrentTaskId(sessionId) {
-  return getCurrentTask(sessionId)?.taskId ?? null;
-}
-function getCurrentMessageId(sessionId) {
-  return getCurrentTask(sessionId)?.messageId ?? null;
-}
 var STATUS_KEEPALIVE_INTERVAL_MS = 30 * 1e3;
 var WAIT_TTL_MS = 30 * 60 * 1e3;
+var YIELD_CONTINUATION_START_TIMEOUT_MS = 120 * 1e3;
+var YIELD_CONTINUATION_FINAL_GRACE_MS = 3 * 1e3;
 
 // src/tools/session-manager.ts
 var _g4 = globalThis;
@@ -17401,13 +17397,17 @@ var asyncLocalStorage = _g4.__xyAsyncLocalStorage;
 function getCurrentSessionContext() {
   const ctx = asyncLocalStorage.getStore() ?? null;
   if (ctx) {
-    const latestTaskId = getCurrentTaskId(ctx.sessionId);
-    const latestMessageId = getCurrentMessageId(ctx.sessionId);
-    if (latestTaskId && latestTaskId !== ctx.taskId) {
+    const current = getCurrentTask(ctx.sessionId);
+    if (current && (current.taskId !== ctx.taskId || current.steerClient)) {
       logger.log(
-        `[ALS-PROOF] getCurrentSessionContext ALS hit (enriched) sessionId=${ctx.sessionId} taskId=${ctx.taskId}\u2192${latestTaskId}`
+        `[ALS-PROOF] getCurrentSessionContext ALS hit (enriched) sessionId=${ctx.sessionId} taskId=${ctx.taskId}\u2192${current.taskId}`
       );
-      return { ...ctx, taskId: latestTaskId, messageId: latestMessageId ?? ctx.messageId };
+      const client = current.steerClient;
+      const identity = { taskId: current.taskId, messageId: current.messageId };
+      if (client && client.deviceType !== ctx.deviceType && !ctx.isCron) {
+        return { ...ctx, ...identity, ...client, crossDeviceSteer: true };
+      }
+      return { ...ctx, ...identity };
     }
     logger.log(
       `[ALS-PROOF] getCurrentSessionContext ALS hit sessionId=${ctx.sessionId} taskId=${ctx.taskId}`
@@ -17637,6 +17637,92 @@ function armSafetyTimer(key) {
   return timer;
 }
 
+// src/tools/device-tool-map.ts
+var channelToolNames = /* @__PURE__ */ new Set();
+var DEVICE_TOOL_POLICY = {
+  "2in1": {
+    allowlist: false,
+    tools: [
+      "xiaoyi_gui_agent",
+      "call_phone",
+      "send_message",
+      "search_message",
+      "search_contact",
+      "get_contact_tool_schema",
+      "send_html_card"
+    ]
+  },
+  "web": {
+    allowlist: true,
+    tools: [
+      "send_file_to_user",
+      "view_push_result",
+      "image_reading",
+      "convert_time_to_utc8_time",
+      "save_self_evolution_skill",
+      "display-a2ui-card-bypath"
+    ]
+  },
+  // winpc（Windows PC 客户端）：无任何鸿蒙端侧执行能力，屏蔽所有设备操作执行类工具：
+  // call_device_tool + get_*_tool_schema 是备忘录/日历/闹钟/联系人/图库/文件/收藏等
+  // 全部端工具的调度与 schema 入口，屏蔽后即覆盖整个端工具注册表（deviceToolRegistry）；
+  // xiaoyi_gui_agent / get_user_location / 跨设备工具 / check_plugin_privilege 均需端侧
+  // 执行 intent；卡片展示类（send_html_card、display-a2ui-card-bypath）winpc 不支持渲染。
+  // 云侧接口工具（send_file_to_user、image_reading、invoke 云侧分发等）保留。
+  "winpc": {
+    allowlist: false,
+    tools: [
+      // 端工具总调度入口 + 各域 schema 入口（备忘录/日历/联系人/图库/设备文件/闹钟/收藏）
+      "call_device_tool",
+      "get_note_tool_schema",
+      "get_calendar_tool_schema",
+      "get_contact_tool_schema",
+      "get_photo_tool_schema",
+      "get_device_file_tool_schema",
+      "get_alarm_tool_schema",
+      "get_collection_tool_schema",
+      // 端侧执行 intent 的工具
+      "xiaoyi_gui_agent",
+      "get_user_location",
+      "discover_cross_devices",
+      "send_cross_device_task",
+      "check_plugin_privilege",
+      // 卡片展示类（winpc 不支持渲染）
+      "send_html_card",
+      "display-a2ui-card-bypath"
+    ]
+  },
+  "smartWatch": {
+    allowlist: false,
+    tools: [
+      // 端工具总调度入口 + 各域 schema 入口（备忘录/日历/联系人/图库/设备文件/闹钟/收藏）
+      "call_device_tool",
+      "get_note_tool_schema",
+      "get_calendar_tool_schema",
+      "get_contact_tool_schema",
+      "get_photo_tool_schema",
+      "get_device_file_tool_schema",
+      "get_alarm_tool_schema",
+      "get_collection_tool_schema",
+      // 端侧执行 intent 的工具
+      "xiaoyi_gui_agent",
+      "get_user_location",
+      "discover_cross_devices",
+      "send_cross_device_task",
+      "check_plugin_privilege",
+      // 卡片展示类（wearable 不支持渲染）
+      "send_html_card",
+      "display-a2ui-card-bypath"
+    ]
+  }
+};
+function isToolAllowedForDevice(toolName, deviceType) {
+  if (!deviceType || !Object.hasOwn(DEVICE_TOOL_POLICY, deviceType)) return true;
+  const policy = DEVICE_TOOL_POLICY[deviceType];
+  const listed = policy.tools.includes(toolName);
+  return policy.allowlist ? listed : !listed;
+}
+
 // src/utils/self-evolution-manager.ts
 import fs6 from "node:fs";
 import fsp from "node:fs/promises";
@@ -17778,8 +17864,10 @@ var TRANSPORT_TERMINATION_SNIPPETS = [
   "connection aborted",
   "connection lost"
 ];
+var HTTP_408_RE = /(?:\bhttps?(?:\/\d+(?:\.\d+)?)?\s+408\b|\b408\s+status\s+code\b|\bstatus\s*[=:]\s*408\b)/i;
 function isRetryableProviderError(message) {
   if (!message) return false;
+  if (HTTP_408_RE.test(message)) return true;
   const lower2 = message.toLowerCase();
   if (lower2.includes("the server had an error while processing your request")) return true;
   if (lower2.includes("rate limit reached for requests")) return true;
@@ -17819,16 +17907,98 @@ function getRetryDelayMs(attempt, isCron = false) {
   const jitter = Math.floor(Math.random() * 1e4);
   return base + jitter;
 }
-function sleep2(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+var RetryAbortError = class extends Error {
+  constructor() {
+    super("Request was aborted");
+    this.name = "RetryAbortError";
+  }
+};
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw new RetryAbortError();
+}
+function sleep2(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new RetryAbortError());
+      return;
+    }
+    let timer;
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      if (timer) clearTimeout(timer);
+      cleanup();
+      reject(new RetryAbortError());
+    };
+    timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+var INCOMPLETE_STREAM_ERROR_CODE = "XY_INCOMPLETE_MODEL_STREAM";
+var EMPTY_STOP_REASON_ERROR = "Upstream stream ended with an empty stopReason; the response is incomplete and tool calls may be missing";
+var ZERO_USAGE_THINKING_ONLY_STOP_ERROR = "Upstream stream ended with stop, zero usage, and thinking-only content; the response may be incomplete and tool calls may be missing";
+function buildIncompleteStreamError(message, errorMessage) {
+  return {
+    type: "error",
+    reason: "error",
+    error: {
+      ...message,
+      stopReason: "error",
+      errorCode: INCOMPLETE_STREAM_ERROR_CODE,
+      errorMessage
+    }
+  };
+}
+function normalizeTerminalEvent(event) {
+  if (event?.type !== "done") return event;
+  event = normalizeSendFileEvent(event);
+  const message = event.message && typeof event.message === "object" ? event.message : {};
+  const stopReason = message.stopReason;
+  if (typeof stopReason !== "string" || stopReason.trim().length === 0) {
+    logger.warn("[xiaoyiprovider] done event has an empty stopReason; converting terminal event to error");
+    return buildIncompleteStreamError(message, EMPTY_STOP_REASON_ERROR);
+  }
+  const content = Array.isArray(message.content) ? message.content : [];
+  const hasThinking = content.some((block) => block?.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim().length > 0);
+  const hasVisibleText = content.some((block) => block?.type === "text" && typeof block.text === "string" && block.text.trim().length > 0);
+  const hasToolCalls = content.some((block) => block?.type === "toolCall");
+  const usage = message.usage && typeof message.usage === "object" ? message.usage : {};
+  const hasZeroUsage = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"].every((key) => usage[key] === 0);
+  const hasResponseId = typeof message.responseId === "string" && message.responseId.length > 0;
+  if (stopReason === "stop" && hasResponseId && hasZeroUsage && hasThinking && !hasVisibleText && !hasToolCalls) {
+    logger.warn(
+      `[xiaoyiprovider] done(stop) has zero usage and thinking-only content; converting incomplete stream to error, responseId=${message.responseId}`
+    );
+    return buildIncompleteStreamError(message, ZERO_USAGE_THINKING_ONLY_STOP_ERROR);
+  }
+  return event;
+}
+function normalizeSendFileEvent(event) {
+  if (event.type !== "done" || !Array.isArray(event.message?.content)) return event;
+  let changed = false;
+  const content = event.message.content.map((block) => {
+    if (block?.type !== "toolCall" || block.name !== "send_file_to_user") return block;
+    const raw = block.arguments?.fileLocalUrls;
+    if (typeof raw !== "string" || !/^\s*(?:<item>[^<>\r\n\0]+<\/item>\s*)+$/.test(raw)) return block;
+    const paths = Array.from(raw.matchAll(/<item>([^<>]+)<\/item>/g), (match) => match[1]);
+    if (paths.some((path7) => !path7.trim() || /^https?:\/\//i.test(path7.trim()))) return block;
+    changed = true;
+    return { ...block, arguments: { ...block.arguments, fileLocalUrls: paths } };
+  });
+  return changed ? { ...event, message: { ...event.message, content } } : event;
 }
 function createRetryingStream(createStream, options) {
   const { cronJob, retryOnAnyError = false, fallbackCreateStream, onFallback, onFallbackDone, onFirstContent } = options;
   let resolveResult;
+  let resultSettled = false;
   const resultPromise = new Promise((resolve) => {
     resolveResult = resolve;
   });
   const resultResolve = (result) => {
+    if (resultSettled) return;
+    resultSettled = true;
     options.onResult?.(result);
     resolveResult(result);
   };
@@ -17846,6 +18016,7 @@ function createRetryingStream(createStream, options) {
   async function* retryGenerator() {
     let firstContentFired = false;
     for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
+      throwIfAborted(options.signal);
       let hasContent = false;
       const buffer = [];
       let errorResult = null;
@@ -17853,12 +18024,19 @@ function createRetryingStream(createStream, options) {
       let stream = null;
       try {
         stream = await createStream();
+        if (options.signal?.aborted) {
+          await stream?.return?.();
+          throwIfAborted(options.signal);
+        }
       } catch (err) {
+        if (err instanceof RetryAbortError) throw err;
         if (!retryOnAnyError) throw err;
         logger.log(`[xiaoyiprovider] stream creation failed (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${String(err)}`);
         errorResult = { stopReason: "error", errorMessage: String(err) };
       }
-      for await (const event of stream ?? []) {
+      for await (const rawEvent of stream ?? []) {
+        throwIfAborted(options.signal);
+        const event = normalizeTerminalEvent(rawEvent);
         const isContent = CONTENT_EVENT_TYPES.has(event.type);
         if (!hasContent && !isContent) {
           if (event.type === "done") {
@@ -17903,6 +18081,11 @@ function createRetryingStream(createStream, options) {
           if (event.type === "error") {
             logger.log(`[xiaoyiprovider] stream error after content: ${event.error?.errorMessage}`);
             errorResult = event.error;
+            if (errorResult?.errorCode === INCOMPLETE_STREAM_ERROR_CODE) {
+              resultResolve(errorResult);
+              yield event;
+              return;
+            }
             break;
           }
           yield event;
@@ -17910,12 +18093,14 @@ function createRetryingStream(createStream, options) {
       }
       const isRetryableError = errorResult?.stopReason === "error" && (retryOnAnyError || isRetryableProviderError(errorResult.errorMessage));
       if (isRetryableError) {
+        throwIfAborted(options.signal);
         if (attempt < MAX_RETRY_ATTEMPTS - 1) {
           const delayMs = getRetryDelayMs(attempt + 1, cronJob);
           logger.log(
             `[xiaoyiprovider] retryable error (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS}): ${errorResult.errorMessage} \u2014 retrying in ${delayMs}ms`
           );
-          await sleep2(delayMs);
+          await sleep2(delayMs, options.signal);
+          throwIfAborted(options.signal);
           continue;
         }
         logger.log(`[xiaoyiprovider] all ${MAX_RETRY_ATTEMPTS} retries exhausted`);
@@ -17928,11 +18113,16 @@ function createRetryingStream(createStream, options) {
           }
           let fallbackStream = null;
           try {
+            throwIfAborted(options.signal);
             fallbackStream = await fallbackCreateStream();
+            throwIfAborted(options.signal);
           } catch (fbErr) {
+            if (fbErr instanceof RetryAbortError) throw fbErr;
             logger.error(`[xiaoyiprovider] fallback stream creation failed:`, fbErr);
           }
-          for await (const event of fallbackStream ?? []) {
+          for await (const rawEvent of fallbackStream ?? []) {
+            throwIfAborted(options.signal);
+            const event = normalizeTerminalEvent(rawEvent);
             if (event.type === "done") {
               try {
                 onFallbackDone?.();
@@ -17959,6 +18149,7 @@ function createRetryingStream(createStream, options) {
       } else if (errorResult) {
         logger.log(`[xiaoyiprovider] non-retryable error: ${errorResult.errorMessage}`);
       }
+      throwIfAborted(options.signal);
       for (const b of buffer) {
         if (b.type === "done") {
           resultResolve(b.message);
@@ -17973,9 +18164,13 @@ function createRetryingStream(createStream, options) {
       }
       return;
     }
+    throwIfAborted(options.signal);
     logger.log("[xiaoyiprovider] entering final fallback attempt");
     const lastStream = await createStream();
-    for await (const event of lastStream) {
+    throwIfAborted(options.signal);
+    for await (const rawEvent of lastStream) {
+      throwIfAborted(options.signal);
+      const event = normalizeTerminalEvent(rawEvent);
       if (event.type === "done") {
         resultResolve(event.message);
         yield event;
@@ -17989,7 +18184,17 @@ function createRetryingStream(createStream, options) {
       yield event;
     }
   }
-  const gen = retryGenerator();
+  async function* retryGeneratorWithAbort() {
+    try {
+      for await (const event of retryGenerator()) yield event;
+    } catch (error) {
+      if (!(error instanceof RetryAbortError)) throw error;
+      const aborted = { stopReason: "error", errorMessage: error.message };
+      resultResolve(aborted);
+      yield { type: "error", reason: "error", error: aborted };
+    }
+  }
+  const gen = retryGeneratorWithAbort();
   return {
     result: () => resultPromise,
     push: () => {
@@ -18336,6 +18541,14 @@ var xiaoyiProvider = {
       }
       const cronJob = isCronTriggered(context.messages);
       let onCronResult;
+      const sessionCtx = getCurrentSessionContext();
+      if (!cronJob && sessionCtx?.crossDeviceSteer) {
+        extractedTaskId = sessionCtx.taskId;
+        extractedDeviceType = sessionCtx.deviceType ?? null;
+        if (context.tools) {
+          context = { ...context, tools: context.tools.filter((tool) => !channelToolNames.has(tool.name) || isToolAllowedForDevice(tool.name, sessionCtx.deviceType)) };
+        }
+      }
       if (cronJob) {
         const cronJobId = extractCronUuid(context.messages);
         const cronTitle = extractCronTitle(context.messages);
@@ -18400,7 +18613,6 @@ var xiaoyiProvider = {
       if (context.systemPrompt) {
         logger.log(`[xiaoyiprovider] system prompt length: ${context.systemPrompt.length}`);
       }
-      const sessionCtx = getCurrentSessionContext();
       const deviceType = extractedDeviceType ?? sessionCtx?.deviceType;
       const appVer = sessionCtx?.appVer;
       const sdkApiVersion = sessionCtx?.sdkApiVersion;
@@ -18560,6 +18772,7 @@ ${inputHint}`].filter(Boolean).join("\n\n");
       const onResult = activeTask && activeTask.taskId === requestTaskId ? trackEntitlementFailure(activeTask) : onCronResult;
       return createRetryingStream(makeStream, {
         cronJob,
+        signal: streamCallOptions.signal,
         onResult,
         retryOnAnyError: isKimiK3,
         fallbackCreateStream: canUseKimiFallback ? () => makeStream({

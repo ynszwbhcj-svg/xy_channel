@@ -9,7 +9,7 @@ export interface QueuedInboundMessage {
     /** 该消息自身的下发链路判定（与 bot.ts markAppVersion/isLegacyAppVersion 同口径）。 */
     isLegacy: boolean;
 }
-export declare function createInboundAdmissionQueue(): {
+export declare function createInboundAdmissionQueue(maxConcurrent?: number): {
     hasQueued: (sessionId: string) => boolean;
     hasBarrier: (sessionId: string) => boolean;
     /**

@@ -9,6 +9,7 @@ export interface SessionContext {
     messageId: string;
     agentId: string;
     deviceType?: string;
+    crossDeviceSteer?: boolean;
     /** App version extracted from A2A systemVariables (variables.systemVariables.app_ver). */
     appVer?: string;
     /** SDK API version extracted from A2A systemVariables (variables.systemVariables.sdk_api_version). */

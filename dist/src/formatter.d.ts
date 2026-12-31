@@ -26,8 +26,8 @@ export interface SendA2AResponseParams {
     errorCode?: number | string;
     errorMessage?: string;
     log?: boolean;
-    /** 显式 pin 的 streamingTextId（如 subagent 文本流：start 帧/过程帧/合并
-     *  终帧复用同一 id）；缺省 drain 时 get-or-create 当前 turn 在役 id。 */
+    /** 显式 pin 的 streamingTextId（如 subagent 文本流：过程帧/合并终帧复用
+     *  同一 id，首内容帧建流）；缺省 drain 时 get-or-create 当前 turn 在役 id。 */
     streamingTextId?: string;
 }
 /**

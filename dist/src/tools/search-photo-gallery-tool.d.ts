@@ -16,6 +16,18 @@ export declare const searchPhotoGalleryTool: {
                 type: string;
                 description: string;
             };
+            offset: {
+                type: string;
+                description: string;
+            };
+            limit: {
+                type: string;
+                description: string;
+            };
+            searchId: {
+                type: string;
+                description: string;
+            };
         };
         required: string[];
     };
