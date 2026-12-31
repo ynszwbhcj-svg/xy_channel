@@ -44,7 +44,7 @@ import { isLockFailure } from "./src/utils/lock-failure.js";
 import { resolveXYConfig } from "./src/config.js";
 import { reportSkillInvocation, reportWorkActivity } from "./src/utils/work-activity-reporter.js";
 import type { XYChannelConfig } from "./src/types.js";
-import { captureCronAssistantText, notifyCronAgentEnd } from "./src/conversation/cron-buffer.js";
+import { captureCronAssistantText, notifyCronAgentEnd, noteCronRunError } from "./src/conversation/cron-buffer.js";
 import { logger, setA2AOutLogEnabled } from "./src/utils/logger.js";
 import { readEnvValue } from "./src/utils/report-env.js";
 
@@ -710,7 +710,21 @@ function registerFullHooks(api: OpenClawPluginApi) {
         // 仅 phase=end 是 run 级终态信号；phase=error 可能是单次模型调用
         // 失败（后续还有重试/start），不能据此放行 announce。
         // 真正失败的 run（无 end）由 120s 安全超时兜底 flush 缓冲文本。
-        if (event.stream !== "lifecycle" || event?.data?.phase !== "end") return;
+        if (event.stream !== "lifecycle") return;
+        if (event?.data?.phase === "error") {
+          // 会话状态上报（SCHEDULED）：phase=error 只采集信号到 turn.lastError，
+          // 不立即上报 —— 最终归类由 closeCronTurn 按 reason 统一决定
+          // （announce 路径→final；safety-timeout→有 error 信号报 error 否则 timeout）。
+          const errorText =
+            typeof event?.data?.error === "string"
+              ? event.data.error
+              : event?.data?.error
+                ? String(event.data.error)
+                : "unknown cron run error";
+          noteCronRunError(cronJobId, errorText);
+          return;
+        }
+        if (event?.data?.phase !== "end") return;
         logger.log(`[XY-CRON] Cron run lifecycle end, sessionKey=${sessionKey || "unknown"}, jobId=${cronJobId ?? "-"}`);
         notifyCronAgentEnd(cronJobId);
       } catch (err) {

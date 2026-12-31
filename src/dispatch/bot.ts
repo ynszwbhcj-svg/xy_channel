@@ -31,6 +31,7 @@ import { saveRuntimeInfo } from "../utils/runtime-manager.js";
 import { toolCallNudgeManager } from "../utils/tool-call-nudge-manager.js";
 import { tryDirectSteer } from "../conversation/steer-service.js";
 import { hasStreamActivity, markSteerSuppression } from "../utils/steer-suppression.js";
+import { reportSessionStart, reportSessionTerminal, wasSessionStartReported, isTimeoutLikeError } from "../utils/session-status-reporter.js";
 import { markAppVersion, isLegacyAppVersion } from "../utils/app-version.js";
 import { getCurrentStatusCardSeq } from "../utils/status-card-seq.js";
 import {
@@ -471,6 +472,14 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           ? err.message
           : "图片处理失败，请检查图片格式和大小后重试。";
         log.error(`[MODEL-INPUT] Native image preparation failed:`, err);
+        // 会话状态上报：图片预处理失败，turn 未注册（无 start），直接报 error 终态
+        reportSessionTerminal({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          status: "error",
+          interactionId: parsed.taskId.split("&")[1] ?? "",
+        });
         await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId,
           messageId: parsed.messageId, text,
@@ -558,6 +567,13 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
           appVer: appVer ?? undefined,
           sdkApiVersion: sdkApiVersion ?? undefined,
         } : undefined);
+        // 会话状态上报：steer 成功的第 N+1 轮开始（start 去重，重派发不虚报）
+        reportSessionStart({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          interactionId: parsed.taskId.split("&")[1] ?? "",
+        });
         log.log(`[BOT-STEER] Direct steer succeeded — message injected into active run`);
         // 第 N+1 轮起始卡补发：steer 成功路径不经过正常派发的入站发卡点，
         // 必须在这里显式补上 —— 出站队列刚被 purge、N+1 内容要等 run 继续才
@@ -650,6 +666,14 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       });
       if (!previousTurnSettled) {
         clearInterval(steerWaitKeepAliveTimer);
+        // 会话状态上报：旧 turn 等待超时拒绝派发，本 turn 未注册（无 start），直接报 timeout 终态
+        reportSessionTerminal({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          status: "timeout",
+          interactionId: parsed.taskId.split("&")[1] ?? "",
+        });
         await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
           text: "当前能力繁忙，请稍后重试",
@@ -671,6 +695,14 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
       if (!sessionLockReleased) {
         clearInterval(steerWaitKeepAliveTimer);
         log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}, sessionLockReleased=${sessionLockReleased}`);
+        // 会话状态上报：SDK 准入超时/不可用，turn 未注册（无 start），直接报终态
+        reportSessionTerminal({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          status: readiness === "timeout" ? "timeout" : "error",
+          interactionId: parsed.taskId.split("&")[1] ?? "",
+        });
         await finishBeforeDispatch({
           config, sessionId: parsed.sessionId, taskId: parsed.taskId, messageId: parsed.messageId,
           text: "当前能力繁忙，请稍后重试",
@@ -684,6 +716,13 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
     // 独立派发同步接管输出与设备身份，再进入异步初始化。
     noteDispatcherTaskId(parsed.sessionId, parsed.taskId);
     registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+    // 会话状态上报：新 turn 准入完成，任务开始（start 去重）
+    reportSessionStart({
+      sessionType: "QUERY",
+      sessionId: parsed.sessionId,
+      turnId: parsed.taskId,
+      interactionId: parsed.taskId.split("&")[1] ?? "",
+    });
     if (!isUpdate || ((steerFailReason === "no-active-run" || strictFullTurn) &&
         !hasWaitState(parsed.sessionId))) {
       bindSessionKey(route.sessionKey, parsed.sessionId, parsed.taskId, parsed.messageId);
@@ -1011,6 +1050,19 @@ export async function handleXYMessage(params: HandleXYMessageParams): Promise<vo
     runtime.error?.(`xy: Failed to handle message: ${String(err)}`);
 
     errLog.log(`[BOT] Error occurred, attempting cleanup`);
+
+    // 会话状态上报兜底：仅当该 turn 已报过 start 才报 error（dispatchReplyFromConfig
+    // 抛出且 onIdle 未跑的路径才有实效；clearContext/tasks/cancel 早期错误被
+    // guard 天然挡住）。终态桶去重，dispatcher 已报过终态时此处置空。
+    if (errSessionId && errTaskId && wasSessionStartReported("QUERY", errSessionId, errTaskId)) {
+      reportSessionTerminal({
+        sessionType: "QUERY",
+        sessionId: errSessionId,
+        turnId: errTaskId,
+        status: isTimeoutLikeError(err) ? "timeout" : "error",
+        interactionId: errTaskId.split("&")[1] ?? "",
+      });
+    }
 
     // 🔑 错误时也要清理taskId（session 走 ALS，作用域退出自动清理）
     try {

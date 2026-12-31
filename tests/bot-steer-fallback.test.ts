@@ -360,6 +360,10 @@ describe("bot steer fallback sequencing", () => {
         final: true,
         text: "当前能力繁忙，请稍后重试",
       }));
+      // 等待旧 turn 超时拒绝派发时，本 turn 未 start，仍需上报 timeout 终态
+      expect(mocks.log).toHaveBeenCalledWith(
+        "[SESSION-REPORT] sessionId=session-steer, sessionStatus=timeout, sessionType=QUERY",
+      );
     } finally {
       vi.useRealTimers();
     }

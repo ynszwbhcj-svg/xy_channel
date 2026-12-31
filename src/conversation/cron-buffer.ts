@@ -34,6 +34,7 @@
 //     turn（真并发、无法归属）安全回退：不聚合，按普通 push 原样发送。
 
 import { logger } from "../utils/logger.js";
+import { reportSessionStart, reportSessionTerminal } from "../utils/session-status-reporter.js";
 import { pushBroadcast } from "./outbound-gateway.js";
 import { savePushData } from "../utils/pushdata-manager.js";
 import { ENTITLEMENT_FAILURE_REPLY, isEntitlementFailure, isGenericModelFailureText } from "../utils/entitlement-failure.js";
@@ -48,6 +49,13 @@ export interface CronTurnMeta {
 interface CronTurnState {
   jobId?: string;
   jobTitle?: string;
+  /** 本次 cron run 的会话状态上报 id（cron_${jobId}_${ts}）：同一 job 多次 run
+   *  各自独立，不能用 jobId 本身（去重会撞）；也不要用 provider 每次模型
+   *  调用都重建的 cronSessionId。 */
+  runSessionId: string;
+  /** lifecycle phase=error 采集的错误文本（noteCronRunError 记录；只记不报，
+   *  单次模型失败可能随后重试成功，真正失败由 safety-timeout 统一归类）。 */
+  lastError?: string;
   startedAt: number;
   /** agentEnded 置位时刻（announce 宽限开始，多个 ended turn 的 FIFO 排序依据）。 */
   endedAt: number;
@@ -168,6 +176,56 @@ export function closeCronTurn(jobId: string | undefined, reason: string): void {
   if (turn.graceTimer) clearTimeout(turn.graceTimer);
   getTurnRegistry().delete(key);
   logger.log(`[CRON-BUFFER] Cron turn closed, jobId=${jobId ?? "-"}, reason=${reason}`);
+
+  // 会话状态上报（SCHEDULED 终态单点收口）：
+  //   announce 送达 / 宽限期满 → final；announce 投递失败 → error；
+  //   safety-timeout → 有 error 信号报 error、否则报 timeout；
+  //   未知 reason 不报并告警（终态桶去重，天然单次）。
+  if (reason === "announce-delivered" || reason === "announce-grace-expired") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: "final",
+    });
+  } else if (reason === "announce-delivery-failed") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: "error",
+    });
+  } else if (reason === "safety-timeout") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: turn.lastError ? "error" : "timeout",
+    });
+  } else {
+    logger.warn(`[CRON-BUFFER] closeCronTurn unknown reason=${reason} — session status not reported`);
+  }
+}
+
+/** lifecycle phase=error 的错误信号采集：只记 turn.lastError，不立即上报。 */
+export function noteCronRunError(jobId: string | undefined, errorText: string): void {
+  const registry = getTurnRegistry();
+  let turn = registry.get(normalizeKey(jobId));
+  if (!turn) {
+    if (jobId) {
+      // lifecycle error 早于 provider 首次调用（run 在模型调用前失败）：补建 turn
+      // 并上报 start，避免后续 safety-timeout 无 turn 可收口导致整次 run 漏报。
+      notifyCronDetected(jobId);
+      turn = registry.get(normalizeKey(jobId));
+    } else {
+      // sessionKey 解析不到 jobId 时，若恰有 1 个活跃 turn 则归属到它。
+      const actives = Array.from(registry.values()).filter((t) => !t.agentEnded);
+      if (actives.length === 1) turn = actives[0];
+    }
+  }
+  if (!turn) return;
+  turn.lastError = errorText;
+  logger.log(`[CRON-BUFFER] Cron run error noted, jobId=${jobId ?? "-"}: ${errorText.slice(0, 200)}`);
 }
 
 /**
@@ -222,16 +280,24 @@ export function notifyCronDetected(jobId?: string, jobTitle?: string) {
   const registry = getTurnRegistry();
   const existing = registry.get(key);
   if (existing) {
-    // 同一 job 的重复检测：刷新安全定时器，回填缺失的 title
-    clearTimeout(existing.safetyTimer);
-    existing.safetyTimer = armSafetyTimer(key);
-    existing.startedAt = Date.now();
-    if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
-    return trackCronModelResult(existing);
+    // 上一次 run 已结束、正处于 announce 宽限期：此时再次检测到 provider 调用
+    // 说明是新一次 run，先把旧 turn 按宽限期满收口（上报 final），再开新 turn。
+    // 否则旧 grace 定时器会把新 run 合并进旧 runSessionId 并漏报新 run 的 start。
+    if (existing.agentEnded && !existing.deliveryInFlight) {
+      closeCronTurn(jobId, "announce-grace-expired");
+    } else {
+      // 同一 cron run 的重复检测：刷新安全定时器，回填缺失的 title
+      clearTimeout(existing.safetyTimer);
+      existing.safetyTimer = armSafetyTimer(key);
+      existing.startedAt = Date.now();
+      if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
+      return trackCronModelResult(existing);
+    }
   }
   const turn: CronTurnState = {
     jobId,
     jobTitle,
+    runSessionId: `cron_${jobId ?? "unknown"}_${Date.now()}`,
     startedAt: Date.now(),
     endedAt: 0,
     agentEnded: false,
@@ -242,6 +308,13 @@ export function notifyCronDetected(jobId?: string, jobTitle?: string) {
   };
   registry.set(key, turn);
   logger.log(`[CRON-BUFFER] Cron turn opened, jobId=${jobId ?? "unknown"}, title=${jobTitle ?? "-"}`);
+  // 会话状态上报（SCHEDULED）：cron run 在插件内最早的可靠信号，即 turn 开始。
+  // 重复检测走上面 existing 分支只刷新定时器，不会重复报 start（另有 start 去重）。
+  reportSessionStart({
+    sessionType: "SCHEDULED",
+    sessionId: turn.runSessionId,
+    turnId: turn.runSessionId,
+  });
   return trackCronModelResult(turn);
 }
 
@@ -307,13 +380,14 @@ export function notifyCronAgentEnd(jobId?: string): void {
   startGrace(turn, key);
 }
 
-function startGrace(turn: CronTurnState, key: string): void {
+function startGrace(turn: CronTurnState, _key: string): void {
   turn.agentEnded = true;
   turn.endedAt = Date.now();
   if (turn.graceTimer) clearTimeout(turn.graceTimer);
+  const turnKey = normalizeKey(turn.jobId);
   turn.graceTimer = setTimeout(() => {
-    const t = getTurnRegistry().get(key);
-    if (!t) return;
+    const t = getTurnRegistry().get(turnKey);
+    if (!t || t !== turn) return;
     if (t.deliveryInFlight) {
       logger.warn(`[CRON-BUFFER] Announce grace expired during delivery, jobId=${t.jobId ?? "-"}; duplicate flush skipped`);
       return;
