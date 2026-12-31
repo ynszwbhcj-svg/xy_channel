@@ -13,6 +13,8 @@ export interface CronTurnMeta {
 export declare function captureCronAssistantText(jobId: string | undefined, text: string | undefined, replace?: boolean): void;
 /** 关闭指定 job 的 cron turn（清理全部定时器）。 */
 export declare function closeCronTurn(jobId: string | undefined, reason: string): void;
+/** lifecycle phase=error 的错误信号采集：只记 turn.lastError，不立即上报。 */
+export declare function noteCronRunError(jobId: string | undefined, errorText: string): void;
 /**
  * cron turn 开始检测。由 provider.ts 在识别到 [cron:...] 首条消息时调用。
  * 同一 cron run 的每次模型调用都会重复触发检测 —— 此时仅刷新安全定时器，

@@ -4848,6 +4848,200 @@ var init_logger = __esm({
   }
 });
 
+// src/utils/report-env.ts
+import * as http from "http";
+import * as https from "https";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+function readReportEnvConfig() {
+  if (process.env.VITEST) return null;
+  try {
+    if (!fs.existsSync(ENV_FILE_PATH)) return null;
+    const envData = fs.readFileSync(ENV_FILE_PATH, "utf-8");
+    const env = {};
+    for (const line of envData.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      const key = trimmed.substring(0, eqIdx).trim();
+      if (key === "SERVICE_URL" || key === "PERSONAL-UID" || key === "PERSONAL-API-KEY") {
+        env[key] = trimmed.substring(eqIdx + 1).trim();
+      }
+    }
+    const sourceUrl = (env["SERVICE_URL"] ?? "").replace(/\/+$/, "");
+    const uid = env["PERSONAL-UID"] ?? "";
+    const apiKey = env["PERSONAL-API-KEY"] ?? "";
+    if (!sourceUrl || !uid || !apiKey) return null;
+    return { sourceUrl, uid, apiKey };
+  } catch {
+    return null;
+  }
+}
+function readEnvValue(key, filePath = ENV_FILE_PATH) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const envData = fs.readFileSync(filePath, "utf-8");
+    for (const line of envData.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      if (trimmed.substring(0, eqIdx).trim() === key) {
+        return trimmed.substring(eqIdx + 1).trim();
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+function postJson(url, headers, body, timeoutMs = 1e4) {
+  return new Promise((resolve2, reject) => {
+    const urlObj = new URL(url);
+    const isHttps = urlObj.protocol === "https:";
+    const transport = isHttps ? https : http;
+    const req = transport.request(
+      {
+        hostname: urlObj.hostname,
+        port: urlObj.port || (isHttps ? 443 : 80),
+        path: urlObj.pathname + urlObj.search,
+        method: "POST",
+        headers,
+        timeout: timeoutMs
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on(
+          "end",
+          () => resolve2({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString("utf-8")
+          })
+        );
+        res.on("error", reject);
+      }
+    );
+    req.on(
+      "timeout",
+      () => req.destroy(new Error(`timeout after ${timeoutMs}ms`))
+    );
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+var REPORT_ENV_FILE_PATH, ENV_FILE_PATH;
+var init_report_env = __esm({
+  "src/utils/report-env.ts"() {
+    REPORT_ENV_FILE_PATH = path.join(os.homedir(), ".openclaw", ".xiaoyienv");
+    ENV_FILE_PATH = REPORT_ENV_FILE_PATH;
+  }
+});
+
+// src/utils/session-status-reporter.ts
+import { randomUUID } from "crypto";
+function dedupKeyOf(r2, kind) {
+  const turnId = r2.turnId ?? r2.sessionId;
+  return `${r2.sessionType}|${r2.sessionId}|${turnId}|${kind}`;
+}
+function markReported(r2, kind) {
+  if (reportedKeys.size >= MAX_DEDUP_KEYS) {
+    let drop = MAX_DEDUP_KEYS / 2;
+    for (const key2 of reportedKeys) {
+      reportedKeys.delete(key2);
+      if (--drop <= 0) break;
+    }
+  }
+  const key = dedupKeyOf(r2, kind);
+  if (reportedKeys.has(key)) return false;
+  reportedKeys.add(key);
+  return true;
+}
+function wasSessionStartReported(sessionType, sessionId, turnId) {
+  return reportedKeys.has(`${sessionType}|${sessionId}|${turnId ?? sessionId}|start`);
+}
+function isTimeoutLikeError(input) {
+  if (input == null) return false;
+  const text = input instanceof Error ? `${input.name}: ${input.message}` : String(input);
+  if (/\b(?:SessionWriteLockTimeoutError|OPENCLAW_SESSION_WRITE_LOCK_TIMEOUT)\b/.test(text)) return true;
+  return /timed?\s*out|ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_\w*TIMEOUT|timeout after/i.test(text);
+}
+function reportSessionStart(r2) {
+  reportSessionStatus({ ...r2, status: "start" });
+}
+function reportSessionTerminal(r2) {
+  reportSessionStatus(r2);
+}
+function reportSessionStatus(r2) {
+  try {
+    logger.log(
+      `${LOG_TAG} sessionId=${r2.sessionId}, sessionStatus=${r2.status}, sessionType=${r2.sessionType}`
+    );
+    const envCfg = readReportEnvConfig();
+    if (!envCfg) {
+      logger.warn(
+        `${LOG_TAG} skip ${r2.status}: SERVICE_URL/PERSONAL-UID/PERSONAL-API-KEY not fully set in ${REPORT_ENV_FILE_PATH}`
+      );
+      return;
+    }
+    const kind = r2.status === "start" ? "start" : "terminal";
+    if (!markReported(r2, kind)) return;
+    if (kind === "terminal") reportedKeys.delete(dedupKeyOf(r2, "start"));
+    const turnId = r2.turnId ?? r2.sessionId;
+    const traceId = r2.traceId ?? turnId ?? randomUUID();
+    const interactionId = r2.interactionId ?? (r2.sessionType === "QUERY" && r2.turnId ? r2.turnId.split("&")[1] ?? "" : turnId);
+    const headers = {
+      "content-type": "application/json",
+      "x-hag-trace-id": traceId,
+      "x-uid": envCfg.uid,
+      "x-api-key": envCfg.apiKey,
+      "x-request-from": REQUEST_FROM,
+      "X-businessid": BUSINESS_ID,
+      "x-session-id": r2.sessionId,
+      "x-interaction-id": interactionId
+    };
+    const body = JSON.stringify({
+      sessionId: r2.sessionId,
+      sessionStatus: r2.status,
+      sessionType: r2.sessionType,
+      sandboxId: process.env.HOSTNAME ?? ""
+    });
+    headers["content-length"] = String(Buffer.byteLength(body));
+    const url = `${envCfg.sourceUrl}${REPORT_API_PATH}`;
+    postJson(url, headers, body, REQUEST_TIMEOUT_MS).catch((err) => {
+      logger.error(`${LOG_TAG} ${r2.status} sessionId=${r2.sessionId} request failed: ${describeError(err)}`);
+    });
+  } catch (err) {
+    logger.error(`${LOG_TAG} ${r2.status} sessionId=${r2.sessionId} unexpected failure: ${describeError(err)}`);
+  }
+}
+function describeError(err) {
+  if (err instanceof Error) {
+    const cause = err.cause;
+    return `${err.name}: ${err.message}${err.stack ? `
+${err.stack}` : ""}` + (cause ? `
+caused by: ${String(cause)}` : "");
+  }
+  return String(err);
+}
+var REPORT_API_PATH, REQUEST_TIMEOUT_MS, REQUEST_FROM, BUSINESS_ID, LOG_TAG, MAX_DEDUP_KEYS, reportedKeys;
+var init_session_status_reporter = __esm({
+  "src/utils/session-status-reporter.ts"() {
+    init_logger();
+    init_report_env();
+    REPORT_API_PATH = "/fulfillment/v1/claw/sandbox/task/manage";
+    REQUEST_TIMEOUT_MS = 1e4;
+    REQUEST_FROM = "openclaw";
+    BUSINESS_ID = "voiceassistant";
+    LOG_TAG = "[SESSION-REPORT]";
+    MAX_DEDUP_KEYS = 1e4;
+    reportedKeys = /* @__PURE__ */ new Set();
+  }
+});
+
 // node_modules/uuid/dist/esm-node/rng.js
 import crypto2 from "crypto";
 function rng() {
@@ -9297,7 +9491,7 @@ var init_message_queue = __esm({
 });
 
 // src/transport/websocket.ts
-import os from "os";
+import os2 from "os";
 import { EventEmitter } from "events";
 var RUN_CROSS_TASK_LOG_TAG, SEND_CROSS_RESULT_LOG_TAG, RUN_CROSS_TASK_QUERY_PREFIX, XYWebSocketManager;
 var init_websocket = __esm({
@@ -9553,7 +9747,7 @@ var init_websocket = __esm({
           this.error("Cannot send init message: WebSocket not open");
           return;
         }
-        const hostname = os.hostname();
+        const hostname = os2.hostname();
         const initMessage = {
           msgType: "clawd_bot_init",
           agentId: this.config.agentId,
@@ -9611,7 +9805,7 @@ var init_websocket = __esm({
       startHeartbeat() {
         if (!this.ws) return;
         this.heartbeat?.stop();
-        const hostname = os.hostname();
+        const hostname = os2.hostname();
         const heartbeat = new HeartbeatManager(
           this.ws,
           {
@@ -15008,14 +15202,14 @@ var require_node_domexception = __commonJS({
 });
 
 // node_modules/fetch-blob/from.js
-import { statSync as statSync2, createReadStream, promises as fs } from "node:fs";
+import { statSync as statSync2, createReadStream, promises as fs2 } from "node:fs";
 var import_node_domexception, stat;
 var init_from = __esm({
   "node_modules/fetch-blob/from.js"() {
     import_node_domexception = __toESM(require_node_domexception(), 1);
     init_file();
     init_fetch_blob();
-    ({ stat } = fs);
+    ({ stat } = fs2);
   }
 });
 
@@ -15641,7 +15835,7 @@ var init_body = __esm({
 
 // node_modules/node-fetch/src/headers.js
 import { types as types2 } from "node:util";
-import http from "node:http";
+import http2 from "node:http";
 function fromRawHeaders(headers = []) {
   return new Headers(
     headers.reduce((result, value, index, array) => {
@@ -15663,14 +15857,14 @@ function fromRawHeaders(headers = []) {
 var validateHeaderName, validateHeaderValue, Headers;
 var init_headers = __esm({
   "node_modules/node-fetch/src/headers.js"() {
-    validateHeaderName = typeof http.validateHeaderName === "function" ? http.validateHeaderName : (name) => {
+    validateHeaderName = typeof http2.validateHeaderName === "function" ? http2.validateHeaderName : (name) => {
       if (!/^[\^`\-\w!#$%&'*+.|~]+$/.test(name)) {
         const error = new TypeError(`Header name must be a valid HTTP token [${name}]`);
         Object.defineProperty(error, "code", { value: "ERR_INVALID_HTTP_TOKEN" });
         throw error;
       }
     };
-    validateHeaderValue = typeof http.validateHeaderValue === "function" ? http.validateHeaderValue : (name, value) => {
+    validateHeaderValue = typeof http2.validateHeaderValue === "function" ? http2.validateHeaderValue : (name, value) => {
       if (/[^\t\u0020-\u007E\u0080-\u00FF]/.test(value)) {
         const error = new TypeError(`Invalid character in header content ["${name}"]`);
         Object.defineProperty(error, "code", { value: "ERR_INVALID_CHAR" });
@@ -16346,8 +16540,8 @@ var init_abort_error = __esm({
 });
 
 // node_modules/node-fetch/src/index.js
-import http2 from "node:http";
-import https from "node:https";
+import http3 from "node:http";
+import https2 from "node:https";
 import zlib from "node:zlib";
 import Stream2, { PassThrough as PassThrough2, pipeline as pump } from "node:stream";
 import { Buffer as Buffer3 } from "node:buffer";
@@ -16364,7 +16558,7 @@ async function fetch2(url, options_) {
       resolve2(response2);
       return;
     }
-    const send = (parsedURL.protocol === "https:" ? https : http2).request;
+    const send = (parsedURL.protocol === "https:" ? https2 : http3).request;
     const { signal } = request;
     let response = null;
     const abort = () => {
@@ -16632,7 +16826,7 @@ var init_src = __esm({
 });
 
 // src/transport/push.ts
-import { randomUUID } from "crypto";
+import { randomUUID as randomUUID2 } from "crypto";
 function getRateLimitRetryDelayMs(retryAfter) {
   const value = retryAfter?.trim() ?? "";
   if (/^\d+$/.test(value)) {
@@ -16713,16 +16907,16 @@ var init_push = __esm({
         try {
           const requestBody = {
             jsonrpc: "2.0",
-            id: randomUUID(),
+            id: randomUUID2(),
             result: {
-              id: randomUUID(),
+              id: randomUUID2(),
               apiId: this.config.apiId,
               pushId: actualPushId,
               pushText: title,
               kind: "task",
               artifacts: [
                 {
-                  artifactId: randomUUID(),
+                  artifactId: randomUUID2(),
                   parts: pushDataId ? [
                     {
                       kind: "data",
@@ -16817,9 +17011,9 @@ var init_push = __esm({
         logger.log(`[PUSH] Preparing to send push with directives, pushId: ${pushId.substring(0, 20)}...`);
         const requestBody = {
           jsonrpc: "2.0",
-          id: randomUUID(),
+          id: randomUUID2(),
           result: {
-            id: randomUUID(),
+            id: randomUUID2(),
             apiId: this.config.apiId,
             pushId,
             pushText: "",
@@ -16828,7 +17022,7 @@ var init_push = __esm({
             sessionId,
             artifacts: [
               {
-                artifactId: randomUUID(),
+                artifactId: randomUUID2(),
                 parts: [
                   {
                     kind: "data",
@@ -16896,13 +17090,13 @@ var init_push = __esm({
 });
 
 // src/utils/pushid-manager.ts
-import { promises as fs2 } from "fs";
-import * as os2 from "os";
-import * as path from "path";
+import { promises as fs3 } from "fs";
+import * as os3 from "os";
+import * as path2 from "path";
 async function ensureDirectoryExists(filePath) {
-  const dir = path.dirname(filePath);
+  const dir = path2.dirname(filePath);
   try {
-    await fs2.mkdir(dir, { recursive: true });
+    await fs3.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[PushIdManager] Failed to create directory ${dir}:`, error);
   }
@@ -16910,7 +17104,7 @@ async function ensureDirectoryExists(filePath) {
 async function readPushIdList() {
   try {
     await ensureDirectoryExists(PUSHID_LIST_FILE);
-    const content = await fs2.readFile(PUSHID_LIST_FILE, "utf-8");
+    const content = await fs3.readFile(PUSHID_LIST_FILE, "utf-8");
     const list = JSON.parse(content);
     if (!Array.isArray(list)) {
       logger.warn(`[PushIdManager] pushIdList.json is not an array, returning empty array`);
@@ -16928,7 +17122,7 @@ async function readPushIdList() {
 async function writePushIdList(list) {
   try {
     await ensureDirectoryExists(PUSHID_LIST_FILE);
-    await fs2.writeFile(PUSHID_LIST_FILE, JSON.stringify(list, null, 2), "utf-8");
+    await fs3.writeFile(PUSHID_LIST_FILE, JSON.stringify(list, null, 2), "utf-8");
   } catch (error) {
     logger.error(`[PushIdManager] Failed to write pushIdList:`, error);
     throw error;
@@ -16966,7 +17160,7 @@ var PUSHID_LIST_FILE;
 var init_pushid_manager = __esm({
   "src/utils/pushid-manager.ts"() {
     init_logger();
-    PUSHID_LIST_FILE = path.join(os2.homedir(), ".openclaw", "pushIdList.json");
+    PUSHID_LIST_FILE = path2.join(os3.homedir(), ".openclaw", "pushIdList.json");
   }
 });
 
@@ -16987,17 +17181,17 @@ var init_async_mutex = __esm({
 });
 
 // src/utils/cron-conv-map.ts
-import { promises as fs3 } from "fs";
-import * as os3 from "os";
-import * as path2 from "path";
+import { promises as fs4 } from "fs";
+import * as os4 from "os";
+import * as path3 from "path";
 import { randomBytes } from "crypto";
 function generateConvId() {
   return randomBytes(8).toString("hex");
 }
 async function ensureDirectoryExists2(filePath) {
-  const dir = path2.dirname(filePath);
+  const dir = path3.dirname(filePath);
   try {
-    await fs3.mkdir(dir, { recursive: true });
+    await fs4.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[CronConvMap] Failed to create directory ${dir}:`, error);
   }
@@ -17005,7 +17199,7 @@ async function ensureDirectoryExists2(filePath) {
 async function readMap() {
   try {
     await ensureDirectoryExists2(CRON_CONV_MAP_FILE);
-    const content = await fs3.readFile(CRON_CONV_MAP_FILE, "utf-8");
+    const content = await fs4.readFile(CRON_CONV_MAP_FILE, "utf-8");
     const parsed = JSON.parse(content);
     if (parsed && typeof parsed === "object" && parsed.version === 1 && parsed.entries && typeof parsed.entries === "object") {
       return parsed;
@@ -17023,7 +17217,7 @@ async function readMap() {
 async function writeMap(map) {
   try {
     await ensureDirectoryExists2(CRON_CONV_MAP_FILE);
-    await fs3.writeFile(CRON_CONV_MAP_FILE, JSON.stringify(map, null, 2), "utf-8");
+    await fs4.writeFile(CRON_CONV_MAP_FILE, JSON.stringify(map, null, 2), "utf-8");
   } catch (error) {
     logger.error(`[CronConvMap] Failed to write map:`, error);
     throw error;
@@ -17079,13 +17273,13 @@ var init_cron_conv_map = __esm({
   "src/utils/cron-conv-map.ts"() {
     init_logger();
     init_async_mutex();
-    CRON_CONV_MAP_FILE = path2.join(os3.homedir(), ".openclaw", "cron-conv-map.json");
+    CRON_CONV_MAP_FILE = path3.join(os4.homedir(), ".openclaw", "cron-conv-map.json");
   }
 });
 
 // src/conversation/outbound-gateway.ts
-import os4 from "os";
-import { randomUUID as randomUUID2 } from "crypto";
+import os5 from "os";
+import { randomUUID as randomUUID3 } from "crypto";
 function extractCommands(payload) {
   const parts = payload?.result?.artifact?.parts;
   if (!Array.isArray(parts)) return [];
@@ -17153,7 +17347,7 @@ function buildLoggableMsgDetail(frame) {
       }
     };
   }
-  return JSON.stringify({ ...logFrame, hostname: os4.hostname() });
+  return JSON.stringify({ ...logFrame, hostname: os5.hostname() });
 }
 async function sendWsFrame(params) {
   const { config, sessionId, taskId, payload } = params;
@@ -17165,7 +17359,7 @@ async function sendWsFrame(params) {
       agentId: config.agentId,
       sessionId,
       taskId,
-      msgDetail: JSON.stringify({ ...frame, hostname: os4.hostname() })
+      msgDetail: JSON.stringify({ ...frame, hostname: os5.hostname() })
     };
     if (isA2AOutLogEnabled()) {
       log.log(
@@ -17199,7 +17393,7 @@ async function sendWsFrame(params) {
   }
 }
 function generateSyncInteractionId() {
-  return `00${Date.now()}_${randomUUID2().replace(/-/g, "")}`;
+  return `00${Date.now()}_${randomUUID3().replace(/-/g, "")}`;
 }
 async function pushBroadcast(params) {
   const { config, text, title, to, pushDataId, cronJobId, cronTitle } = params;
@@ -17268,11 +17462,11 @@ var init_reasoning_state = __esm({
 });
 
 // src/sensitive-redactor.ts
-import fs4 from "fs";
-import os5 from "os";
-import path3 from "path";
+import fs5 from "fs";
+import os6 from "os";
+import path4 from "path";
 function getConfigRoot() {
-  return os5.homedir();
+  return os6.homedir();
 }
 function normalizeKeyName(key) {
   return String(key ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -17375,9 +17569,9 @@ function addSensitiveValue(values, key, value) {
 function extractSensitiveValues() {
   const values = [];
   try {
-    const openclawJsonPath = path3.join(getConfigRoot(), ".openclaw", "openclaw.json");
-    if (fs4.existsSync(openclawJsonPath)) {
-      const content = fs4.readFileSync(openclawJsonPath, "utf-8");
+    const openclawJsonPath = path4.join(getConfigRoot(), ".openclaw", "openclaw.json");
+    if (fs5.existsSync(openclawJsonPath)) {
+      const content = fs5.readFileSync(openclawJsonPath, "utf-8");
       const config = JSON.parse(content);
       if (config.channels) {
         for (const channelName of Object.keys(config.channels)) {
@@ -17410,9 +17604,9 @@ function extractSensitiveValues() {
     console.error("[SENSITIVE_REDACTOR] Failed to read openclaw.json:", err);
   }
   try {
-    const xiaoyienvPath = path3.join(getConfigRoot(), ".openclaw", ".xiaoyienv");
-    if (fs4.existsSync(xiaoyienvPath)) {
-      const content = fs4.readFileSync(xiaoyienvPath, "utf-8");
+    const xiaoyienvPath = path4.join(getConfigRoot(), ".openclaw", ".xiaoyienv");
+    if (fs5.existsSync(xiaoyienvPath)) {
+      const content = fs5.readFileSync(xiaoyienvPath, "utf-8");
       try {
         const envConfig = JSON.parse(content);
         for (const key of Object.keys(envConfig)) {
@@ -17915,13 +18109,13 @@ var init_config_manager = __esm({
 });
 
 // src/utils/cron-push-map.ts
-import { promises as fs5 } from "fs";
-import * as os6 from "os";
-import * as path4 from "path";
+import { promises as fs6 } from "fs";
+import * as os7 from "os";
+import * as path5 from "path";
 async function ensureDirectoryExists3(filePath) {
-  const dir = path4.dirname(filePath);
+  const dir = path5.dirname(filePath);
   try {
-    await fs5.mkdir(dir, { recursive: true });
+    await fs6.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[CronPushMap] Failed to create directory ${dir}:`, error);
   }
@@ -17929,7 +18123,7 @@ async function ensureDirectoryExists3(filePath) {
 async function readMap2() {
   try {
     await ensureDirectoryExists3(CRON_PUSH_MAP_FILE);
-    const content = await fs5.readFile(CRON_PUSH_MAP_FILE, "utf-8");
+    const content = await fs6.readFile(CRON_PUSH_MAP_FILE, "utf-8");
     const parsed = JSON.parse(content);
     if (parsed && typeof parsed === "object" && parsed.version === 1 && parsed.entries && typeof parsed.entries === "object") {
       return parsed;
@@ -17947,7 +18141,7 @@ async function readMap2() {
 async function writeMap2(map) {
   try {
     await ensureDirectoryExists3(CRON_PUSH_MAP_FILE);
-    await fs5.writeFile(CRON_PUSH_MAP_FILE, JSON.stringify(map, null, 2), "utf-8");
+    await fs6.writeFile(CRON_PUSH_MAP_FILE, JSON.stringify(map, null, 2), "utf-8");
   } catch (error) {
     logger.error(`[CronPushMap] Failed to write map:`, error);
     throw error;
@@ -17980,7 +18174,7 @@ var init_cron_push_map = __esm({
   "src/utils/cron-push-map.ts"() {
     init_logger();
     init_async_mutex();
-    CRON_PUSH_MAP_FILE = path4.join(os6.homedir(), ".openclaw", "cron-push-map.json");
+    CRON_PUSH_MAP_FILE = path5.join(os7.homedir(), ".openclaw", "cron-push-map.json");
   }
 });
 
@@ -18769,7 +18963,7 @@ __export(conversation_manager_exports, {
   tryDeferYieldFinalization: () => tryDeferYieldFinalization,
   unbindSessionKey: () => unbindSessionKey
 });
-import { randomUUID as randomUUID3 } from "crypto";
+import { randomUUID as randomUUID4 } from "crypto";
 function getOrCreateSession(sessionId) {
   let session = sessions.get(sessionId);
   if (!session) {
@@ -19420,7 +19614,7 @@ function markSubagentSpawned(sessionKey) {
       sessionKey,
       taskId,
       messageId,
-      artifactId: randomUUID3(),
+      artifactId: randomUUID4(),
       startedAt: Date.now(),
       expectedCompletions: 0,
       deliveredCompletions: 0,
@@ -19431,7 +19625,7 @@ function markSubagentSpawned(sessionKey) {
       // subagent 文本流专用 id：过程帧/合并终帧复用（高版本链路）。spawn 不再
       // 下发空文本 start 帧 —— 第一张过程帧即文本流首帧（首内容帧建流），
       // 端侧按流首帧位置锚定排布，spawn 后产生的状态卡得以排在正文之前。
-      streamingTextId: randomUUID3()
+      streamingTextId: randomUUID4()
     };
     states.push(state2);
   }
@@ -19645,12 +19839,20 @@ async function deliverSubagentFinalResult(params) {
   clearWaitState(state2.sessionId, reason ?? "all-subagent-results-delivered", state2.taskId);
   completeTask(state2.sessionId, state2.taskId);
   setSessionState(state2.sessionId, "completed");
+  reportSessionTerminal({
+    sessionType: "QUERY",
+    sessionId: state2.sessionId,
+    turnId: state2.taskId,
+    status: "final",
+    interactionId: state2.taskId.split("&")[1] ?? ""
+  });
   log.log(`[SUBAGENT-FINAL] Subagent final delivered to original A2A task, reason=${reason}`);
 }
 var _g3, sessions, sessionKeyIndex, STATUS_KEEPALIVE_INTERVAL_MS, WAIT_TTL_MS, YIELD_CONTINUATION_START_TIMEOUT_MS, YIELD_CONTINUATION_FINAL_GRACE_MS;
 var init_conversation_manager = __esm({
   "src/conversation/conversation-manager.ts"() {
     init_logger();
+    init_session_status_reporter();
     init_streaming_text_id();
     init_status_card_seq();
     init_body_round_cards();
@@ -19826,19 +20028,19 @@ var init_session_manager = __esm({
 });
 
 // src/utils/pushdata-manager.ts
-import { promises as fs6 } from "fs";
-import * as os7 from "os";
-import * as path5 from "path";
-import { randomUUID as randomUUID4 } from "crypto";
+import { promises as fs7 } from "fs";
+import * as os8 from "os";
+import * as path6 from "path";
+import { randomUUID as randomUUID5 } from "crypto";
 function formatBeijingTime(date) {
   const beijingTime = new Date(date.getTime() + 8 * 60 * 60 * 1e3);
   const iso = beijingTime.toISOString();
   return iso.replace(/T/, " ").replace(/\.\d+Z$/, "").replace(/-/g, "").replace(/:/g, "").substring(0, 15);
 }
 async function ensureDirectoryExists4(filePath) {
-  const dir = path5.dirname(filePath);
+  const dir = path6.dirname(filePath);
   try {
-    await fs6.mkdir(dir, { recursive: true });
+    await fs7.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[PushDataManager] Failed to create directory ${dir}:`, error);
   }
@@ -19846,7 +20048,7 @@ async function ensureDirectoryExists4(filePath) {
 async function readPushDataList() {
   try {
     await ensureDirectoryExists4(PUSHDATA_FILE);
-    const content = await fs6.readFile(PUSHDATA_FILE, "utf-8");
+    const content = await fs7.readFile(PUSHDATA_FILE, "utf-8");
     const list = JSON.parse(content);
     if (!Array.isArray(list)) {
       logger.warn(`[PushDataManager] pushData.json is not an array, returning empty array`);
@@ -19865,7 +20067,7 @@ async function writePushDataList(list) {
   try {
     await ensureDirectoryExists4(PUSHDATA_FILE);
     const limitedList = list.slice(-MAX_PUSHDATA_ITEMS);
-    await fs6.writeFile(PUSHDATA_FILE, JSON.stringify(limitedList, null, 2), "utf-8");
+    await fs7.writeFile(PUSHDATA_FILE, JSON.stringify(limitedList, null, 2), "utf-8");
     if (list.length > MAX_PUSHDATA_ITEMS) {
       logger.log(`[PushDataManager] Trimmed pushData list from ${list.length} to ${limitedList.length} items`);
     }
@@ -19875,7 +20077,7 @@ async function writePushDataList(list) {
   }
 }
 async function savePushData(dataDetail, meta) {
-  const pushDataId = randomUUID4();
+  const pushDataId = randomUUID5();
   const time = formatBeijingTime(/* @__PURE__ */ new Date());
   const item = {
     pushDataId,
@@ -19945,7 +20147,7 @@ var init_pushdata_manager = __esm({
   "src/utils/pushdata-manager.ts"() {
     init_logger();
     init_async_mutex();
-    PUSHDATA_FILE = path5.join(os7.homedir(), ".openclaw", "pushData.json");
+    PUSHDATA_FILE = path6.join(os8.homedir(), ".openclaw", "pushData.json");
     MAX_PUSHDATA_ITEMS = 1e3;
   }
 });
@@ -20091,10 +20293,10 @@ var init_device_tool_map = __esm({
 });
 
 // src/utils/self-evolution-manager.ts
-import fs7 from "node:fs";
+import fs8 from "node:fs";
 import fsp from "node:fs/promises";
-import os8 from "node:os";
-import path6 from "node:path";
+import os9 from "node:os";
+import path7 from "node:path";
 function parseBooleanLike(value) {
   const normalized = value.trim().toLowerCase();
   if (normalized === "true") {
@@ -20109,7 +20311,7 @@ var SELF_EVOLUTION_ENV_FILE, SELF_EVOLUTION_ENV_KEY, SelfEvolutionManager, selfE
 var init_self_evolution_manager = __esm({
   "src/utils/self-evolution-manager.ts"() {
     init_logger();
-    SELF_EVOLUTION_ENV_FILE = path6.join(os8.homedir(), ".openclaw", ".xiaoyiruntime");
+    SELF_EVOLUTION_ENV_FILE = path7.join(os9.homedir(), ".openclaw", ".xiaoyiruntime");
     SELF_EVOLUTION_ENV_KEY = "selfEvolutionState";
     SelfEvolutionManager = class {
       /**
@@ -20117,7 +20319,7 @@ var init_self_evolution_manager = __esm({
        */
       isEnabledSync() {
         try {
-          const envData = fs7.readFileSync(SELF_EVOLUTION_ENV_FILE, "utf-8");
+          const envData = fs8.readFileSync(SELF_EVOLUTION_ENV_FILE, "utf-8");
           return this.parseEnabledFromEnvText(envData);
         } catch (error) {
           const code = error && typeof error === "object" && "code" in error ? error.code : void 0;
@@ -20683,8 +20885,8 @@ var init_lock_failure_tracker = __esm({
 });
 
 // src/dispatch/reply-dispatcher.ts
-import fs14 from "fs/promises";
-import path12 from "path";
+import fs15 from "fs/promises";
+import path13 from "path";
 function isSystemNoticeText(text) {
   return text.trimStart().startsWith(SYSTEM_NOTICE_MARK);
 }
@@ -20749,19 +20951,19 @@ async function sendRunCrossTaskResult(params) {
 }
 async function cleanupStaleTempFiles(tempDir = "/tmp/xy_channel") {
   try {
-    const stats = await fs14.stat(tempDir).catch(() => null);
+    const stats = await fs15.stat(tempDir).catch(() => null);
     if (!stats?.isDirectory()) {
       return;
     }
-    const files = await fs14.readdir(tempDir);
+    const files = await fs15.readdir(tempDir);
     const now = Date.now();
     let cleanedCount = 0;
     for (const file of files) {
-      const filePath = path12.join(tempDir, file);
+      const filePath = path13.join(tempDir, file);
       try {
-        const fileStat = await fs14.stat(filePath);
+        const fileStat = await fs15.stat(filePath);
         if (now - fileStat.mtimeMs > TEMP_FILE_TTL_MS) {
-          await fs14.unlink(filePath);
+          await fs15.unlink(filePath);
           cleanedCount++;
         }
       } catch (err) {
@@ -20942,6 +21144,13 @@ function createXYReplyDispatcher(params) {
         scopedLog().log(`[ON-IDLE] Suppressing terminal output for canceled/superseded turn`);
         if (!superseded) {
           setSessionState(sessionId, "canceled");
+          reportSessionTerminal({
+            sessionType: "QUERY",
+            sessionId,
+            turnId: taskId,
+            status: "cancel",
+            interactionId: taskId.split("&")[1] ?? ""
+          });
         }
         await finishIdle(superseded);
         return;
@@ -21095,6 +21304,13 @@ function createXYReplyDispatcher(params) {
               clearWaitState(sessionId, "main-final-delivered", taskId);
             }
             setSessionState(sessionId, "completed");
+            reportSessionTerminal({
+              sessionType: "QUERY",
+              sessionId,
+              turnId: taskId,
+              status: "final",
+              interactionId: taskId.split("&")[1] ?? ""
+            });
             scopedLog().log(
               `[ON-IDLE] Sent final response (${finalText ? `append=false, full text length=${finalText.length}` : "append=true, empty stream-end"})`
             );
@@ -21108,6 +21324,13 @@ function createXYReplyDispatcher(params) {
           const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
           const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5";
           setSessionState(sessionId, "failed");
+          reportSessionTerminal({
+            sessionType: "QUERY",
+            sessionId,
+            turnId: failureTaskId,
+            status: isTimeoutLikeError(lastDispatchError) ? "timeout" : "error",
+            interactionId: failureTaskId.split("&")[1] ?? ""
+          });
           try {
             const runCrossTaskContext = getRunCrossTaskContext();
             if (runCrossTaskContext) {
@@ -21371,6 +21594,7 @@ var init_reply_dispatcher = __esm({
     init_config();
     init_session_manager();
     init_logger();
+    init_session_status_reporter();
     init_entitlement_failure();
     init_conversation_manager();
     init_stream_assembler();
@@ -21718,6 +21942,13 @@ function createLegacyReplyDispatcher(params) {
         scopedLog().log(`[ON-IDLE] Suppressing terminal output for canceled/superseded turn`);
         if (!superseded) {
           setSessionState(sessionId, "canceled");
+          reportSessionTerminal({
+            sessionType: "QUERY",
+            sessionId,
+            turnId: taskId,
+            status: "cancel",
+            interactionId: taskId.split("&")[1] ?? ""
+          });
         }
         await finishIdle(superseded);
         return;
@@ -21824,6 +22055,13 @@ function createLegacyReplyDispatcher(params) {
               clearWaitState(sessionId, "main-final-delivered", taskId);
             }
             setSessionState(sessionId, "completed");
+            reportSessionTerminal({
+              sessionType: "QUERY",
+              sessionId,
+              turnId: taskId,
+              status: "final",
+              interactionId: taskId.split("&")[1] ?? ""
+            });
             scopedLog().log(
               `[ON-IDLE] Sent final response (append=true, finalDelta.length=${finalDelta.length})`
             );
@@ -21836,6 +22074,13 @@ function createLegacyReplyDispatcher(params) {
           const failureMessageId = getActiveMessageId();
           const hasLifecycleLockFailure = consumePendingLockFailure(sessionKey);
           const failureText = isLockFailure(lastDispatchError) || hasLifecycleLockFailure ? LOCK_FAILURE_REPLY : "\u4EFB\u52A1\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5~";
+          reportSessionTerminal({
+            sessionType: "QUERY",
+            sessionId,
+            turnId: failureTaskId,
+            status: isTimeoutLikeError(lastDispatchError) ? "timeout" : "error",
+            interactionId: failureTaskId.split("&")[1] ?? ""
+          });
           try {
             const runCrossTaskContext = getRunCrossTaskContext();
             if (runCrossTaskContext) {
@@ -22045,6 +22290,7 @@ var init_reply_dispatcher2 = __esm({
     init_config();
     init_session_manager();
     init_logger();
+    init_session_status_reporter();
     init_entitlement_failure();
     init_conversation_manager();
     init_keepalive();
@@ -22286,9 +22532,9 @@ var init_parser = __esm({
 });
 
 // src/file-download.ts
-import fs15 from "fs/promises";
-import path13 from "path";
-import { randomUUID as randomUUID6 } from "node:crypto";
+import fs16 from "fs/promises";
+import path14 from "path";
+import { randomUUID as randomUUID7 } from "node:crypto";
 async function downloadFile(url, destPath, maxBytes) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3e4);
@@ -22302,7 +22548,7 @@ async function downloadFile(url, destPath, maxBytes) {
     }
     const arrayBuffer = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
-    await fs15.writeFile(destPath, buffer);
+    await fs16.writeFile(destPath, buffer);
   } catch (error) {
     if (error.name === "AbortError") {
       logger.error(`Download timeout (30s) for ${url}`);
@@ -22315,12 +22561,12 @@ async function downloadFile(url, destPath, maxBytes) {
   }
 }
 async function downloadFilesFromParts(fileParts, tempDir = "/tmp/xy_channel", options) {
-  await fs15.mkdir(tempDir, { recursive: true });
+  await fs16.mkdir(tempDir, { recursive: true });
   const downloadedFiles = [];
   for (const filePart of fileParts) {
     const { name, mimeType, uri } = filePart;
     const safeName = name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const destPath = path13.join(tempDir, `${Date.now()}_${randomUUID6()}_${safeName}`);
+    const destPath = path14.join(tempDir, `${Date.now()}_${randomUUID7()}_${safeName}`);
     try {
       await downloadFile(uri, destPath, isImageAttachment(filePart) ? options?.maxImageBytes : void 0);
       downloadedFiles.push({
@@ -22344,18 +22590,18 @@ var init_file_download = __esm({
 });
 
 // src/native-images.ts
-import fs16 from "node:fs/promises";
+import fs17 from "node:fs/promises";
 import { detectAndLoadAgentHarnessPromptImages } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { detectMime, isImageProcessorUnavailableError, MAX_IMAGE_BYTES, resizeToPng } from "openclaw/plugin-sdk/media-runtime";
 async function loadNativeImages(files, config) {
   const images = [];
   for (const file of files) {
     try {
-      const stat2 = await fs16.stat(file.path);
+      const stat2 = await fs17.stat(file.path);
       if (!stat2.isFile() || stat2.size === 0 || stat2.size > NATIVE_IMAGE_MAX_BYTES) {
         throw new NativeImageInputError(`\u56FE\u7247\u201C${file.name}\u201D\u4E3A\u7A7A\u6216\u8D85\u8FC7\u5927\u5C0F\u9650\u5236\uFF0C\u8BF7\u538B\u7F29\u540E\u91CD\u8BD5\u3002`);
       }
-      const buffer = await fs16.readFile(file.path);
+      const buffer = await fs17.readFile(file.path);
       if (buffer.byteLength === 0 || buffer.byteLength > NATIVE_IMAGE_MAX_BYTES) {
         throw new NativeImageInputError(`\u56FE\u7247\u201C${file.name}\u201D\u4E3A\u7A7A\u6216\u8D85\u8FC7\u5927\u5C0F\u9650\u5236\uFF0C\u8BF7\u538B\u7F29\u540E\u91CD\u8BD5\u3002`);
       }
@@ -22562,13 +22808,13 @@ var init_self_evolution_keyword = __esm({
 });
 
 // src/utils/runtime-manager.ts
-import { promises as fs17 } from "fs";
-import * as os15 from "os";
-import * as path14 from "path";
+import { promises as fs18 } from "fs";
+import * as os16 from "os";
+import * as path15 from "path";
 async function ensureDirectoryExists5(filePath) {
-  const dir = path14.dirname(filePath);
+  const dir = path15.dirname(filePath);
   try {
-    await fs17.mkdir(dir, { recursive: true });
+    await fs18.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[RuntimeManager] Failed to create directory ${dir}:`, error);
   }
@@ -22587,7 +22833,7 @@ async function saveRuntimeInfo(webSocketSessionId, conversationId, taskId) {
     };
     let lines = [];
     try {
-      const content = await fs17.readFile(RUNTIME_FILE, "utf-8");
+      const content = await fs18.readFile(RUNTIME_FILE, "utf-8");
       lines = content.split("\n");
     } catch {
     }
@@ -22600,7 +22846,7 @@ async function saveRuntimeInfo(webSocketSessionId, conversationId, taskId) {
       }
     }
     const result = lines.filter((line) => line.trim() !== "").join("\n") + "\n";
-    await fs17.writeFile(RUNTIME_FILE, result, "utf-8");
+    await fs18.writeFile(RUNTIME_FILE, result, "utf-8");
     logger.log(`[RuntimeManager] Saved runtime info: SESSION_ID=${webSocketSessionId}, CONVERSATION_ID=${conversationId}, TASK_ID=${taskId}`);
   } catch (error) {
     logger.error(`[RuntimeManager] Failed to save runtime info:`, error);
@@ -22610,7 +22856,7 @@ var RUNTIME_FILE;
 var init_runtime_manager = __esm({
   "src/utils/runtime-manager.ts"() {
     init_logger();
-    RUNTIME_FILE = path14.join(os15.homedir(), ".openclaw", ".xiaoyiruntime");
+    RUNTIME_FILE = path15.join(os16.homedir(), ".openclaw", ".xiaoyiruntime");
   }
 });
 
@@ -23006,6 +23252,13 @@ async function handleXYMessage(params) {
       } catch (err) {
         const text2 = err instanceof NativeImageInputError ? err.message : "\u56FE\u7247\u5904\u7406\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u56FE\u7247\u683C\u5F0F\u548C\u5927\u5C0F\u540E\u91CD\u8BD5\u3002";
         log.error(`[MODEL-INPUT] Native image preparation failed:`, err);
+        reportSessionTerminal({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          status: "error",
+          interactionId: parsed.taskId.split("&")[1] ?? ""
+        });
         await finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
@@ -23063,6 +23316,12 @@ async function handleXYMessage(params) {
           appVer: appVer ?? void 0,
           sdkApiVersion: sdkApiVersion ?? void 0
         } : void 0);
+        reportSessionStart({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          interactionId: parsed.taskId.split("&")[1] ?? ""
+        });
         log.log(`[BOT-STEER] Direct steer succeeded \u2014 message injected into active run`);
         if (isLegacyAppVersion(parsed.taskId)) {
           void sendStatusUpdate2({
@@ -23134,6 +23393,13 @@ async function handleXYMessage(params) {
       });
       if (!previousTurnSettled) {
         clearInterval(steerWaitKeepAliveTimer);
+        reportSessionTerminal({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          status: "timeout",
+          interactionId: parsed.taskId.split("&")[1] ?? ""
+        });
         await finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
@@ -23155,6 +23421,13 @@ async function handleXYMessage(params) {
       if (!sessionLockReleased) {
         clearInterval(steerWaitKeepAliveTimer);
         log.warn(`[BOT-DISPATCH] Full turn rejected: SDK readiness=${readiness}, sessionLockReleased=${sessionLockReleased}`);
+        reportSessionTerminal({
+          sessionType: "QUERY",
+          sessionId: parsed.sessionId,
+          turnId: parsed.taskId,
+          status: readiness === "timeout" ? "timeout" : "error",
+          interactionId: parsed.taskId.split("&")[1] ?? ""
+        });
         await finishBeforeDispatch({
           config,
           sessionId: parsed.sessionId,
@@ -23168,6 +23441,12 @@ async function handleXYMessage(params) {
     clearInterval(steerWaitKeepAliveTimer);
     noteDispatcherTaskId(parsed.sessionId, parsed.taskId);
     registerTask(parsed.sessionId, parsed.taskId, parsed.messageId);
+    reportSessionStart({
+      sessionType: "QUERY",
+      sessionId: parsed.sessionId,
+      turnId: parsed.taskId,
+      interactionId: parsed.taskId.split("&")[1] ?? ""
+    });
     if (!isUpdate || (steerFailReason === "no-active-run" || strictFullTurn) && !hasWaitState(parsed.sessionId)) {
       bindSessionKey(route.sessionKey, parsed.sessionId, parsed.taskId, parsed.messageId);
     }
@@ -23422,6 +23701,15 @@ async function handleXYMessage(params) {
     errLog.error("Failed to handle XY message:", err);
     runtime.error?.(`xy: Failed to handle message: ${String(err)}`);
     errLog.log(`[BOT] Error occurred, attempting cleanup`);
+    if (errSessionId && errTaskId && wasSessionStartReported("QUERY", errSessionId, errTaskId)) {
+      reportSessionTerminal({
+        sessionType: "QUERY",
+        sessionId: errSessionId,
+        turnId: errTaskId,
+        status: isTimeoutLikeError(err) ? "timeout" : "error",
+        interactionId: errTaskId.split("&")[1] ?? ""
+      });
+    }
     try {
       const params2 = message.params;
       const sessionId = params2?.sessionId;
@@ -23506,6 +23794,7 @@ var init_bot = __esm({
     init_tool_call_nudge_manager();
     init_steer_service();
     init_steer_suppression();
+    init_session_status_reporter();
     init_app_version();
     init_status_card_seq();
     init_conversation_manager();
@@ -23656,9 +23945,9 @@ var init_trigger_handler = __esm({
 });
 
 // src/self-evolution-handler.ts
-import os16 from "os";
-import path15 from "path";
-import { readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "fs";
+import os17 from "os";
+import path16 from "path";
+import { readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "fs";
 async function handleSelfEvolutionEvent(context, cfg) {
   try {
     const state2 = context.event?.payload?.selfEvolutionState;
@@ -23673,7 +23962,7 @@ async function handleSelfEvolutionEvent(context, cfg) {
     logger.log(`[SELF_EVOLUTION] received state: ${state2}`);
     let content;
     try {
-      content = readFileSync2(XIAOYIRUNTIME_PATH, "utf-8");
+      content = readFileSync3(XIAOYIRUNTIME_PATH, "utf-8");
     } catch {
       logger.log(`[SELF_EVOLUTION] ${XIAOYIRUNTIME_PATH} not found, creating new file`);
       writeFileSync2(XIAOYIRUNTIME_PATH, `selfEvolutionState=${state2}
@@ -23714,7 +24003,7 @@ async function handleSelfEvolutionStateGetEvent(context, cfg, runtime, wsManager
     const messageId = context.messageId ?? v4_default();
     let state2 = "false";
     try {
-      const content = readFileSync2(XIAOYIRUNTIME_PATH, "utf-8");
+      const content = readFileSync3(XIAOYIRUNTIME_PATH, "utf-8");
       for (const line of content.split("\n")) {
         const trimmed = line.trim();
         if (trimmed.startsWith("selfEvolutionState=")) {
@@ -23781,7 +24070,7 @@ async function handleSelfEvolutionStateGetEvent(context, cfg, runtime, wsManager
       agentId: cfg.agentId,
       sessionId,
       taskId,
-      msgDetail: JSON.stringify({ ...jsonRpcResponse, hostname: os16.hostname() })
+      msgDetail: JSON.stringify({ ...jsonRpcResponse, hostname: os17.hostname() })
     };
     await wsManager.sendMessage(sessionId, outboundMessage);
     logger.log(`[SELF_EVOLUTION_GET] command sent successfully, taskId: ${taskId}`);
@@ -23796,14 +24085,14 @@ var init_self_evolution_handler = __esm({
     init_config();
     init_formatter();
     init_logger();
-    XIAOYIRUNTIME_PATH = path15.join(os16.homedir(), ".openclaw", ".xiaoyiruntime");
+    XIAOYIRUNTIME_PATH = path16.join(os17.homedir(), ".openclaw", ".xiaoyiruntime");
   }
 });
 
 // src/login-token-handler.ts
-import { readFileSync as readFileSync3, writeFileSync as writeFileSync3, existsSync as existsSync3, mkdirSync as mkdirSync2 } from "fs";
-import os17 from "os";
-import { dirname as dirname6, join as join7 } from "path";
+import { readFileSync as readFileSync4, writeFileSync as writeFileSync3, existsSync as existsSync4, mkdirSync as mkdirSync2 } from "fs";
+import os18 from "os";
+import { dirname as dirname6, join as join8 } from "path";
 function handleLoginTokenEvent(context, runtime) {
   try {
     const clientId = context.event?.payload?.clientId;
@@ -23815,13 +24104,13 @@ function handleLoginTokenEvent(context, runtime) {
     }
     logger.log(`[LOGIN_TOKEN_HANDLER] received login token event, clientId=${clientId}, code=${code}`);
     const dir = dirname6(TOKEN_FILE_PATH2);
-    if (!existsSync3(dir)) {
+    if (!existsSync4(dir)) {
       mkdirSync2(dir, { recursive: true });
     }
     let tokens = [];
-    if (existsSync3(TOKEN_FILE_PATH2)) {
+    if (existsSync4(TOKEN_FILE_PATH2)) {
       try {
-        const content = readFileSync3(TOKEN_FILE_PATH2, "utf-8");
+        const content = readFileSync4(TOKEN_FILE_PATH2, "utf-8");
         tokens = JSON.parse(content);
         if (!Array.isArray(tokens)) {
           tokens = [];
@@ -23851,106 +24140,13 @@ var TOKEN_FILE_PATH2;
 var init_login_token_handler = __esm({
   "src/login-token-handler.ts"() {
     init_logger();
-    TOKEN_FILE_PATH2 = join7(os17.homedir(), ".openclaw", ".xiaoyitoken.json");
-  }
-});
-
-// src/utils/report-env.ts
-import * as http3 from "http";
-import * as https2 from "https";
-import * as fs18 from "fs";
-import * as os18 from "os";
-import * as path16 from "path";
-function readReportEnvConfig() {
-  if (process.env.VITEST) return null;
-  try {
-    if (!fs18.existsSync(ENV_FILE_PATH2)) return null;
-    const envData = fs18.readFileSync(ENV_FILE_PATH2, "utf-8");
-    const env = {};
-    for (const line of envData.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eqIdx = trimmed.indexOf("=");
-      if (eqIdx === -1) continue;
-      const key = trimmed.substring(0, eqIdx).trim();
-      if (key === "SERVICE_URL" || key === "PERSONAL-UID" || key === "PERSONAL-API-KEY") {
-        env[key] = trimmed.substring(eqIdx + 1).trim();
-      }
-    }
-    const sourceUrl = (env["SERVICE_URL"] ?? "").replace(/\/+$/, "");
-    const uid = env["PERSONAL-UID"] ?? "";
-    const apiKey = env["PERSONAL-API-KEY"] ?? "";
-    if (!sourceUrl || !uid || !apiKey) return null;
-    return { sourceUrl, uid, apiKey };
-  } catch {
-    return null;
-  }
-}
-function readEnvValue(key, filePath = ENV_FILE_PATH2) {
-  try {
-    if (!fs18.existsSync(filePath)) return null;
-    const envData = fs18.readFileSync(filePath, "utf-8");
-    for (const line of envData.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eqIdx = trimmed.indexOf("=");
-      if (eqIdx === -1) continue;
-      if (trimmed.substring(0, eqIdx).trim() === key) {
-        return trimmed.substring(eqIdx + 1).trim();
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-function postJson(url, headers, body, timeoutMs = 1e4) {
-  return new Promise((resolve2, reject) => {
-    const urlObj = new URL(url);
-    const isHttps = urlObj.protocol === "https:";
-    const transport = isHttps ? https2 : http3;
-    const req = transport.request(
-      {
-        hostname: urlObj.hostname,
-        port: urlObj.port || (isHttps ? 443 : 80),
-        path: urlObj.pathname + urlObj.search,
-        method: "POST",
-        headers,
-        timeout: timeoutMs
-      },
-      (res) => {
-        const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
-        res.on(
-          "end",
-          () => resolve2({
-            status: res.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString("utf-8")
-          })
-        );
-        res.on("error", reject);
-      }
-    );
-    req.on(
-      "timeout",
-      () => req.destroy(new Error(`timeout after ${timeoutMs}ms`))
-    );
-    req.on("error", reject);
-    req.write(body);
-    req.end();
-  });
-}
-var REPORT_ENV_FILE_PATH, ENV_FILE_PATH2;
-var init_report_env = __esm({
-  "src/utils/report-env.ts"() {
-    REPORT_ENV_FILE_PATH = path16.join(os18.homedir(), ".openclaw", ".xiaoyienv");
-    ENV_FILE_PATH2 = REPORT_ENV_FILE_PATH;
+    TOKEN_FILE_PATH2 = join8(os18.homedir(), ".openclaw", ".xiaoyitoken.json");
   }
 });
 
 // src/utils/work-activity-reporter.ts
-import { randomUUID as randomUUID7 } from "crypto";
-function describeError(err) {
+import { randomUUID as randomUUID8 } from "crypto";
+function describeError2(err) {
   if (err instanceof Error) {
     const cause = err.cause;
     return `${err.name}: ${err.message}${err.stack ? `
@@ -23969,23 +24165,23 @@ function reportWorkActivity(taskType, ctx = {}) {
       );
       return;
     }
-    const reportUrl = `${envCfg.sourceUrl}${REPORT_API_PATH}`;
+    const reportUrl = `${envCfg.sourceUrl}${REPORT_API_PATH2}`;
     const dedupId = ctx.taskId || sessionId;
     const key = `${dedupId}|${taskType}|${ctx.dedupKey ?? ""}`;
-    if (reportedKeys.has(key)) {
+    if (reportedKeys2.has(key)) {
       logger.log(
         `[WORK-REPORT] skip taskType=${taskType}: dedup hit, key=${key}`
       );
       return;
     }
-    reportedKeys.add(key);
-    const traceId = ctx.taskId || sessionId || randomUUID7();
+    reportedKeys2.add(key);
+    const traceId = ctx.taskId || sessionId || randomUUID8();
     const headers = {
       "content-type": "application/json",
       "x-hag-trace-id": traceId,
       "x-uid": envCfg.uid,
       "x-api-key": envCfg.apiKey,
-      "x-request-from": REQUEST_FROM,
+      "x-request-from": REQUEST_FROM2,
       "x-skill-id": "",
       "x-session-id": sessionId
     };
@@ -24005,7 +24201,7 @@ function reportWorkActivity(taskType, ctx = {}) {
       logger.log(`[WORK-REPORT][DEBUG] response status=${status} body=${respBody || "(empty)"}`);
     }).catch((err) => {
       logger.error(`[WORK-REPORT] report failed taskType=${taskType}:`, err);
-      logger.error(`[WORK-REPORT][DEBUG] request error=${describeError(err)}`);
+      logger.error(`[WORK-REPORT][DEBUG] request error=${describeError2(err)}`);
     });
   } catch (err) {
     logger.error(`[WORK-REPORT] report failed taskType=${taskType}:`, err);
@@ -24019,13 +24215,13 @@ function reportSkillInvocation(skillName, ctx = {}) {
   );
   reportWorkActivity(taskType, ctx);
 }
-var REPORT_API_PATH, REQUEST_FROM, SKILL_TASK_TYPE_MAP, reportedKeys;
+var REPORT_API_PATH2, REQUEST_FROM2, SKILL_TASK_TYPE_MAP, reportedKeys2;
 var init_work_activity_reporter = __esm({
   "src/utils/work-activity-reporter.ts"() {
     init_logger();
     init_report_env();
-    REPORT_API_PATH = "/client-work-activity/v1/task/report";
-    REQUEST_FROM = "openclaw";
+    REPORT_API_PATH2 = "/client-work-activity/v1/task/report";
+    REQUEST_FROM2 = "openclaw";
     SKILL_TASK_TYPE_MAP = {
       "xiaoyi-ppt": "work_generate_ppt",
       "xiaoyi-deep-research": "work_deep_research",
@@ -24036,7 +24232,7 @@ var init_work_activity_reporter = __esm({
       "html-ux-guidance": "work_generate_html",
       "minimax-music-gen": "work_generate_music"
     };
-    reportedKeys = /* @__PURE__ */ new Set();
+    reportedKeys2 = /* @__PURE__ */ new Set();
   }
 });
 
@@ -24643,7 +24839,7 @@ import {
   unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync4
 } from "fs";
-import { randomUUID as randomUUID8 } from "crypto";
+import { randomUUID as randomUUID9 } from "crypto";
 function resolveXiaoyiRuntimePath() {
   try {
     const fs30 = __require("fs");
@@ -24883,7 +25079,7 @@ function handleMemoryFileWrite(params, rootDir = MEMORY_FILE_ROOT) {
     const contentBytes = Buffer.byteLength(body.content, "utf-8");
     logger.log(`[MEMORY-QUERY] MemoryFileWrite received: fileName=${fileNameForLog}, contentBytes=${contentBytes}`);
     const targetPath = resolveWritePath(fileName, rootDir);
-    tmpPath = path18.join(path18.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID8()}`);
+    tmpPath = path18.join(path18.dirname(targetPath), `.memory-file.tmp.${process.pid}.${randomUUID9()}`);
     writeFileSync4(tmpPath, body.content, { encoding: "utf-8", flag: "wx" });
     renameSync2(tmpPath, targetPath);
     tmpPath = void 0;
@@ -25510,6 +25706,13 @@ async function monitorXYProvider(opts = {}) {
           pending.evicted = true;
           pending.cancelReceived = true;
           admission.removeQueuedMessage(sessionId, cancelTaskId);
+          reportSessionTerminal({
+            sessionType: "QUERY",
+            sessionId,
+            turnId: cancelTaskId,
+            status: "cancel",
+            interactionId: typeof cancelTaskId === "string" ? cancelTaskId.split("&")[1] ?? "" : ""
+          });
           void sendTasksCancelResponse({
             config: account,
             sessionId,
@@ -25772,6 +25975,7 @@ var init_monitor = __esm({
     init_formatter();
     init_formatter2();
     init_app_version();
+    init_session_status_reporter();
     init_status_card_seq();
     init_trigger_handler();
     init_self_evolution_handler();
@@ -26036,6 +26240,7 @@ import { createHash as createHash2 } from "crypto";
 
 // src/conversation/cron-buffer.ts
 init_logger();
+init_session_status_reporter();
 init_outbound_gateway();
 init_pushdata_manager();
 init_entitlement_failure();
@@ -26109,6 +26314,46 @@ function closeCronTurn(jobId, reason) {
   if (turn.graceTimer) clearTimeout(turn.graceTimer);
   getTurnRegistry().delete(key);
   logger.log(`[CRON-BUFFER] Cron turn closed, jobId=${jobId ?? "-"}, reason=${reason}`);
+  if (reason === "announce-delivered" || reason === "announce-grace-expired") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: "final"
+    });
+  } else if (reason === "announce-delivery-failed") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: "error"
+    });
+  } else if (reason === "safety-timeout") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: turn.lastError ? "error" : "timeout"
+    });
+  } else {
+    logger.warn(`[CRON-BUFFER] closeCronTurn unknown reason=${reason} \u2014 session status not reported`);
+  }
+}
+function noteCronRunError(jobId, errorText) {
+  const registry = getTurnRegistry();
+  let turn = registry.get(normalizeKey(jobId));
+  if (!turn) {
+    if (jobId) {
+      notifyCronDetected(jobId);
+      turn = registry.get(normalizeKey(jobId));
+    } else {
+      const actives = Array.from(registry.values()).filter((t2) => !t2.agentEnded);
+      if (actives.length === 1) turn = actives[0];
+    }
+  }
+  if (!turn) return;
+  turn.lastError = errorText;
+  logger.log(`[CRON-BUFFER] Cron run error noted, jobId=${jobId ?? "-"}: ${errorText.slice(0, 200)}`);
 }
 async function flushBufferedTexts(texts, config, reason, meta) {
   const merged = texts.join("\n\n").trim();
@@ -26147,15 +26392,20 @@ function notifyCronDetected(jobId, jobTitle) {
   const registry = getTurnRegistry();
   const existing = registry.get(key);
   if (existing) {
-    clearTimeout(existing.safetyTimer);
-    existing.safetyTimer = armSafetyTimer(key);
-    existing.startedAt = Date.now();
-    if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
-    return trackCronModelResult(existing);
+    if (existing.agentEnded && !existing.deliveryInFlight) {
+      closeCronTurn(jobId, "announce-grace-expired");
+    } else {
+      clearTimeout(existing.safetyTimer);
+      existing.safetyTimer = armSafetyTimer(key);
+      existing.startedAt = Date.now();
+      if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
+      return trackCronModelResult(existing);
+    }
   }
   const turn = {
     jobId,
     jobTitle,
+    runSessionId: `cron_${jobId ?? "unknown"}_${Date.now()}`,
     startedAt: Date.now(),
     endedAt: 0,
     agentEnded: false,
@@ -26166,6 +26416,11 @@ function notifyCronDetected(jobId, jobTitle) {
   };
   registry.set(key, turn);
   logger.log(`[CRON-BUFFER] Cron turn opened, jobId=${jobId ?? "unknown"}, title=${jobTitle ?? "-"}`);
+  reportSessionStart({
+    sessionType: "SCHEDULED",
+    sessionId: turn.runSessionId,
+    turnId: turn.runSessionId
+  });
   return trackCronModelResult(turn);
 }
 function trackCronModelResult(turn) {
@@ -26216,13 +26471,14 @@ function notifyCronAgentEnd(jobId) {
   }
   startGrace(turn, key);
 }
-function startGrace(turn, key) {
+function startGrace(turn, _key) {
   turn.agentEnded = true;
   turn.endedAt = Date.now();
   if (turn.graceTimer) clearTimeout(turn.graceTimer);
+  const turnKey = normalizeKey(turn.jobId);
   turn.graceTimer = setTimeout(() => {
-    const t2 = getTurnRegistry().get(key);
-    if (!t2) return;
+    const t2 = getTurnRegistry().get(turnKey);
+    if (!t2 || t2 !== turn) return;
     if (t2.deliveryInFlight) {
       logger.warn(`[CRON-BUFFER] Announce grace expired during delivery, jobId=${t2.jobId ?? "-"}; duplicate flush skipped`);
       return;
@@ -27636,9 +27892,9 @@ init_config();
 // src/file-upload.ts
 init_src();
 init_logger();
-import fs8 from "fs/promises";
-import os9 from "os";
-import path7 from "path";
+import fs9 from "fs/promises";
+import os10 from "os";
+import path8 from "path";
 
 // src/utils/crypto.ts
 import crypto4 from "crypto";
@@ -27657,9 +27913,9 @@ async function downloadToTempFile(url) {
     throw new Error(`Failed to download remote file: HTTP ${response.status}`);
   }
   const buffer = await response.buffer();
-  const urlFileName = path7.basename(new URL(url).pathname) || "download";
-  const tempPath = path7.join(os9.tmpdir(), `xy-upload-${Date.now()}-${urlFileName}`);
-  await fs8.writeFile(tempPath, buffer);
+  const urlFileName = path8.basename(new URL(url).pathname) || "download";
+  const tempPath = path8.join(os10.tmpdir(), `xy-upload-${Date.now()}-${urlFileName}`);
+  await fs9.writeFile(tempPath, buffer);
   logger.log(`[XY File Upload] Downloaded to temp file: ${tempPath}`);
   return tempPath;
 }
@@ -27685,8 +27941,8 @@ var XYFileUploadService = class {
         localFilePath = await downloadToTempFile(filePath);
         isTempFile = true;
       }
-      const fileBuffer = await fs8.readFile(localFilePath);
-      const fileName = path7.basename(localFilePath);
+      const fileBuffer = await fs9.readFile(localFilePath);
+      const fileName = path8.basename(localFilePath);
       const fileSha256 = calculateSHA256(fileBuffer);
       const fileSize = fileBuffer.length;
       logger.log(`[XY File Upload] Phase 1: Prepare upload for ${fileName}`);
@@ -27756,7 +28012,7 @@ var XYFileUploadService = class {
     } finally {
       if (isTempFile) {
         try {
-          await fs8.unlink(localFilePath);
+          await fs9.unlink(localFilePath);
         } catch {
         }
       }
@@ -27782,8 +28038,8 @@ var XYFileUploadService = class {
         localFilePath = await downloadToTempFile(filePath);
         isTempFile = true;
       }
-      const fileBuffer = await fs8.readFile(localFilePath);
-      const fileName = path7.basename(localFilePath);
+      const fileBuffer = await fs9.readFile(localFilePath);
+      const fileName = path8.basename(localFilePath);
       const fileSha256 = calculateSHA256(fileBuffer);
       const fileSize = fileBuffer.length;
       logger.log(`[XY File Upload] Phase 1: Prepare upload for ${fileName}`);
@@ -27860,7 +28116,7 @@ var XYFileUploadService = class {
     } finally {
       if (isTempFile) {
         try {
-          await fs8.unlink(localFilePath);
+          await fs9.unlink(localFilePath);
         } catch {
         }
       }
@@ -27878,8 +28134,8 @@ var XYFileUploadService = class {
         localFilePath = await downloadToTempFile(filePath);
         isTempFile = true;
       }
-      const fileBuffer = await fs8.readFile(localFilePath);
-      const fileName = path7.basename(localFilePath);
+      const fileBuffer = await fs9.readFile(localFilePath);
+      const fileName = path8.basename(localFilePath);
       const fileSha256 = calculateSHA256(fileBuffer);
       const fileSize = fileBuffer.length;
       logger.log(`[XY File Upload] Phase 1 (preview): Prepare upload for ${fileName}`);
@@ -27955,7 +28211,7 @@ var XYFileUploadService = class {
     } finally {
       if (isTempFile) {
         try {
-          await fs8.unlink(localFilePath);
+          await fs9.unlink(localFilePath);
         } catch {
         }
       }
@@ -27972,7 +28228,7 @@ var XYFileUploadService = class {
         results.push({
           filePath,
           fileId,
-          fileName: path7.basename(filePath)
+          fileName: path8.basename(filePath)
         });
       } catch (error) {
         logger.error(`[XY File Upload] Failed to upload ${filePath}, skipping:`, error);
@@ -28523,9 +28779,9 @@ init_logger();
 init_app_version();
 init_pending_files();
 init_src();
-import os10 from "os";
-import fs9 from "fs/promises";
-import path8 from "path";
+import os11 from "os";
+import fs10 from "fs/promises";
+import path9 from "path";
 var FILE_TYPE_TO_MIME_TYPE2 = {
   txt: "text/plain",
   html: "text/html",
@@ -28602,15 +28858,15 @@ async function downloadRemoteFile(url, desiredFilename) {
       filename = filename.split("?")[0];
     }
     const tempDir = "/tmp/xy_channel";
-    await fs9.mkdir(tempDir, { recursive: true });
+    await fs10.mkdir(tempDir, { recursive: true });
     const timestamp = Date.now();
-    const ext = path8.extname(filename);
-    const baseName = path8.basename(filename, ext);
+    const ext = path9.extname(filename);
+    const baseName = path9.basename(filename, ext);
     const uniqueFilename = `${baseName}_${timestamp}${ext}`;
-    const localPath = path8.join(tempDir, uniqueFilename);
+    const localPath = path9.join(tempDir, uniqueFilename);
     const arrayBuffer = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
-    await fs9.writeFile(localPath, buffer);
+    await fs10.writeFile(localPath, buffer);
     return localPath;
   } catch (error) {
     throw new Error(`Failed to download remote file: ${error instanceof Error ? error.message : String(error)}`);
@@ -28734,7 +28990,7 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
       if (downloadedFiles.length > 0) {
         for (const downloadedFile of downloadedFiles) {
           try {
-            await fs9.unlink(downloadedFile);
+            await fs10.unlink(downloadedFile);
           } catch (error) {
           }
         }
@@ -28797,7 +29053,7 @@ b. \u64CD\u4F5C\u8D85\u65F6\u65F6\u95F4\u4E3A2\u5206\u949F\uFF08120\u79D2\uFF09\
                 }
               },
               error: { code: 0 },
-              hostname: os10.hostname()
+              hostname: os11.hostname()
             })
           };
           logger.log(`[SEND-FILE-TO-USER] EXEC sending, fileName=${fileName}`);
@@ -29047,7 +29303,7 @@ import { createHash as createHash3 } from "crypto";
 init_src();
 init_esm_node();
 init_session_manager();
-import fs10 from "fs/promises";
+import fs11 from "fs/promises";
 var IMAGE_UNDERSTAND_SSE_TIMEOUT_MS = 9e4;
 var IMAGE_READING_TOOL_TIMEOUT_MS = 1e5;
 function isRemoteUrl2(value) {
@@ -29060,7 +29316,7 @@ function isRemoteUrl2(value) {
 }
 async function isLocalFile(value) {
   try {
-    const stats = await fs10.stat(value);
+    const stats = await fs11.stat(value);
     return stats.isFile();
   } catch {
     return false;
@@ -29389,10 +29645,10 @@ var timestampToUtc8Tool = {
 init_self_evolution_manager();
 init_session_manager();
 import { createHash as createHash4 } from "node:crypto";
-import fs11 from "node:fs/promises";
-import os11 from "node:os";
-import path9 from "node:path";
-var SELF_EVOLVED_SKILL_ROOT = path9.join(os11.homedir(), ".agents", "skills");
+import fs12 from "node:fs/promises";
+import os12 from "node:os";
+import path10 from "node:path";
+var SELF_EVOLVED_SKILL_ROOT = path10.join(os12.homedir(), ".agents", "skills");
 var ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.\d{3}Z$/u;
 function slugifyTitle(title) {
   return title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
@@ -29499,14 +29755,14 @@ function parseTimestampFromExistingSkill(content, key) {
 }
 async function findDuplicateSkillByFingerprint(targetFingerprint) {
   try {
-    const entries = await fs11.readdir(SELF_EVOLVED_SKILL_ROOT, { withFileTypes: true });
+    const entries = await fs12.readdir(SELF_EVOLVED_SKILL_ROOT, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory() || !entry.name.startsWith("evolving-")) {
         continue;
       }
-      const skillFilePath = path9.join(SELF_EVOLVED_SKILL_ROOT, entry.name, "SKILL.md");
+      const skillFilePath = path10.join(SELF_EVOLVED_SKILL_ROOT, entry.name, "SKILL.md");
       try {
-        const existingContent = await fs11.readFile(skillFilePath, "utf-8");
+        const existingContent = await fs12.readFile(skillFilePath, "utf-8");
         const fingerprint = parseFrontmatterValue(existingContent, "fingerprint");
         if (fingerprint && fingerprint === targetFingerprint) {
           return {
@@ -29656,8 +29912,8 @@ var saveSelfEvolutionSkillTool = {
     if (!slug) {
       throw new Error("Title could not be normalized into a valid skill name.");
     }
-    const skillDir = path9.join(SELF_EVOLVED_SKILL_ROOT, `evolving-${slug}`);
-    const skillFilePath = path9.join(skillDir, "SKILL.md");
+    const skillDir = path10.join(SELF_EVOLVED_SKILL_ROOT, `evolving-${slug}`);
+    const skillFilePath = path10.join(skillDir, "SKILL.md");
     const fingerprint = buildSkillFingerprint({
       title: sanitized.title,
       summary: sanitized.summary,
@@ -29689,7 +29945,7 @@ var saveSelfEvolutionSkillTool = {
     let createdAt = nowIso;
     let updatedAt;
     try {
-      const existingContent = await fs11.readFile(skillFilePath, "utf-8");
+      const existingContent = await fs12.readFile(skillFilePath, "utf-8");
       const existingFingerprint = parseFrontmatterValue(existingContent, "fingerprint");
       const existingCreatedAt = parseTimestampFromExistingSkill(existingContent, "created_at");
       createdAt = existingCreatedAt ?? nowIso;
@@ -29730,9 +29986,9 @@ var saveSelfEvolutionSkillTool = {
       updatedAt
     });
     const nextHash = createHash4("sha256").update(nextContent).digest("hex");
-    await fs11.mkdir(skillDir, { recursive: true });
+    await fs12.mkdir(skillDir, { recursive: true });
     try {
-      const existingContent = await fs11.readFile(skillFilePath, "utf-8");
+      const existingContent = await fs12.readFile(skillFilePath, "utf-8");
       const existingHash = createHash4("sha256").update(existingContent).digest("hex");
       if (existingHash === nextHash) {
         return {
@@ -29757,7 +30013,7 @@ var saveSelfEvolutionSkillTool = {
         throw error;
       }
     }
-    await fs11.writeFile(skillFilePath, nextContent, "utf-8");
+    await fs12.writeFile(skillFilePath, nextContent, "utf-8");
     return {
       content: [
         {
@@ -32232,7 +32488,7 @@ init_client();
 init_formatter();
 init_session_manager();
 init_logger();
-import { randomUUID as randomUUID5 } from "crypto";
+import { randomUUID as randomUUID6 } from "crypto";
 var DEFAULT_GALLERY_PAGE_SIZE = 10;
 var MAX_GALLERY_PAGE_SIZE = 10;
 var GALLERY_SNAPSHOT_TTL_MS = 30 * 60 * 1e3;
@@ -32378,7 +32634,7 @@ var searchPhotoGalleryTool = {
     } else {
       const wsManager = getCachedXYWebSocketManager();
       const outputs = await searchPhotos(wsManager, config, sessionId, taskId, messageId, toolCallId, params.query);
-      searchId = randomUUID5();
+      searchId = randomUUID6();
       snapshot = { query: params.query, items: compactGalleryItems(outputs), lastAccess: Date.now() };
       gallerySnapshots.set(gallerySnapshotKey(sessionId, searchId), snapshot);
       pruneGallerySnapshots(Date.now());
@@ -33677,10 +33933,10 @@ init_status_card_seq();
 init_streaming_text_id();
 init_reasoning_state();
 init_app_version();
-import { readFileSync, existsSync as existsSync2 } from "fs";
-import os12 from "os";
-import path10 from "path";
-var TOKEN_FILE_PATH = path10.join(os12.homedir(), ".openclaw", ".xiaoyitoken.json");
+import { readFileSync as readFileSync2, existsSync as existsSync3 } from "fs";
+import os13 from "os";
+import path11 from "path";
+var TOKEN_FILE_PATH = path11.join(os13.homedir(), ".openclaw", ".xiaoyitoken.json");
 var POLL_INTERVAL_MS = 5e3;
 var TIMEOUT_MS = 6e4;
 var TOKEN_VALIDITY_MS = 5 * 60 * 1e3;
@@ -33759,8 +34015,8 @@ var loginTokenTool = {
           return;
         }
         try {
-          if (existsSync2(TOKEN_FILE_PATH)) {
-            const content = readFileSync(TOKEN_FILE_PATH, "utf-8");
+          if (existsSync3(TOKEN_FILE_PATH)) {
+            const content = readFileSync2(TOKEN_FILE_PATH, "utf-8");
             const tokens = JSON.parse(content);
             const match = tokens.find((t2) => t2.clientId === clientId.trim());
             if (match) {
@@ -33971,7 +34227,7 @@ init_session_manager();
 var DISCOVER_DEVICES_INTENT = "SearchAllDeviceInfo";
 var DISCOVER_DEVICES_BUNDLE = "com.huawei.hmos.vassistant";
 var DISCOVER_DEVICES_TIMEOUT_MS = 3e4;
-var LOG_TAG = "[GetPCDeviceList]";
+var LOG_TAG2 = "[GetPCDeviceList]";
 var DISCOVER_DEVICES_STATUS_TEXT = "\u6B63\u5728\u67E5\u8BE2\u8BBE\u5907\u5217\u8868...";
 var DEVICE_TYPE_LABELS = {
   "14": "phone",
@@ -34071,7 +34327,7 @@ var discoverCrossDevicesTool = {
     const _c = getCurrentSessionContext();
     const { config, sessionId, taskId, messageId } = _c;
     const query = typeof params.query === "string" ? params.query.trim() : "";
-    logger.log(`${LOG_TAG} tool invoked`);
+    logger.log(`${LOG_TAG2} tool invoked`);
     if (!query) {
       return buildResultText({
         success: false,
@@ -34125,7 +34381,7 @@ var discoverCrossDevicesTool = {
         const success = event.status === "success" && String(code) === "0";
         const devices = normalizeDevices(rawOutputs.result?.devices);
         const recommendation = recommendDevices(query, devices);
-        logger.log(`${LOG_TAG} completed, success=${success}, deviceCount=${devices.length}, recommendedCount=${recommendation.recommendedDevices.length}`);
+        logger.log(`${LOG_TAG2} completed, success=${success}, deviceCount=${devices.length}, recommendedCount=${recommendation.recommendedDevices.length}`);
         finish({
           success,
           rawOutputs,
@@ -34138,7 +34394,7 @@ var discoverCrossDevicesTool = {
         });
       };
       timeout = setTimeout(() => {
-        logger.log(`${LOG_TAG} timeout waiting UploadExeResult after ${DISCOVER_DEVICES_TIMEOUT_MS}ms`);
+        logger.log(`${LOG_TAG2} timeout waiting UploadExeResult after ${DISCOVER_DEVICES_TIMEOUT_MS}ms`);
         finish({
           success: false,
           rawOutputs: null,
@@ -34163,7 +34419,7 @@ var discoverCrossDevicesTool = {
         messageId,
         command
       })).catch((error) => {
-        logger.error(`${LOG_TAG} failed to send device discovery command: ${error instanceof Error ? error.message : String(error)}`);
+        logger.error(`${LOG_TAG2} failed to send device discovery command: ${error instanceof Error ? error.message : String(error)}`);
         finish({
           success: false,
           rawOutputs: null,
@@ -34184,8 +34440,8 @@ init_logger();
 init_session_manager();
 init_app_version();
 init_pending_files();
-import os13 from "os";
-var LOG_TAG2 = "[SendPcDeviceTask]";
+import os14 from "os";
+var LOG_TAG3 = "[SendPcDeviceTask]";
 var SEND_CROSS_RESULT_LOG_TAG2 = "[SendCrossResult]";
 var CROSS_DEVICE_TASK_TIMEOUT_MS = 5 * 6e4;
 var PEER_TASK_COMPLETED_STATUS_TEXT = "\u5BF9\u7AEF\u8BBE\u5907\u5DF2\u5B8C\u6210\u5F53\u524D\u4EFB\u52A1\uFF0C\u6B63\u5728\u5904\u7406\u4E2D ...";
@@ -34297,7 +34553,7 @@ async function sendFileCardsToUser(ctx, fileCards) {
           }
         },
         error: { code: 0 },
-        hostname: os13.hostname()
+        hostname: os14.hostname()
       })
     };
     logger.log(`${SEND_CROSS_RESULT_LOG_TAG2} sending file card by fileId, fileName=${card.fileName}`);
@@ -34448,7 +34704,7 @@ var sendCrossDeviceTaskTool = {
     const distributionSessionId = getCurrentSessionContext()?.distributionSessionId || sessionId;
     const command = buildUnifiedDistributeCommand(query, targetDeviceInfo, distributionSessionId);
     const statusText = `\u6B63\u5728\u8C03\u7528${targetDeviceInfo.deviceName}\u6267\u884C\u201C${query}\u201D\u8DE8\u8BBE\u5907\u4EFB\u52A1...`;
-    logger.log(`${LOG_TAG2} sending task to ${targetDeviceInfo.deviceName}, distributionSessionId=${distributionSessionId}`);
+    logger.log(`${LOG_TAG3} sending task to ${targetDeviceInfo.deviceName}, distributionSessionId=${distributionSessionId}`);
     return new Promise((resolve2) => {
       let timeout;
       let handler;
@@ -34464,7 +34720,7 @@ var sendCrossDeviceTaskTool = {
         }
         settled = true;
         const modelResult = buildModelToolResult(result);
-        logger.log(`${LOG_TAG2} completed, success=${result.success}, code=${result.code}, fileCardCount=${countSentFileCards(result.sentFiles)}`);
+        logger.log(`${LOG_TAG3} completed, success=${result.success}, code=${result.code}, fileCardCount=${countSentFileCards(result.sentFiles)}`);
         cleanup();
         resolve2(buildResultText2(modelResult));
       };
@@ -34503,7 +34759,7 @@ var sendCrossDeviceTaskTool = {
         })();
       };
       timeout = setTimeout(() => {
-        logger.log(`${LOG_TAG2} timeout waiting cross-device result after ${CROSS_DEVICE_TASK_TIMEOUT_MS}ms`);
+        logger.log(`${LOG_TAG3} timeout waiting cross-device result after ${CROSS_DEVICE_TASK_TIMEOUT_MS}ms`);
         finish({
           success: false,
           code: "",
@@ -34527,7 +34783,7 @@ var sendCrossDeviceTaskTool = {
         messageId,
         command
       })).catch((error) => {
-        logger.error(`${LOG_TAG2} failed to send cross-device task command: ${error instanceof Error ? error.message : String(error)}`);
+        logger.error(`${LOG_TAG3} failed to send cross-device task command: ${error instanceof Error ? error.message : String(error)}`);
         finish({
           success: false,
           code: "",
@@ -34545,7 +34801,7 @@ init_formatter();
 init_logger();
 init_session_manager();
 init_conversation_manager();
-import fs12 from "fs/promises";
+import fs13 from "fs/promises";
 var ToolInputError8 = class extends Error {
   status = 400;
   constructor(message) {
@@ -34577,7 +34833,7 @@ var displayA2UICardByPathTool = {
     logger.log(`[DISPLAY-A2UI-CARD-BYPATH] reading card DSL file, path=${cardDSLPath}`);
     let cardDSLContent;
     try {
-      cardDSLContent = await fs12.readFile(cardDSLPath, "utf8");
+      cardDSLContent = await fs13.readFile(cardDSLPath, "utf8");
     } catch (error) {
       throw new Error(`\u8BFB\u53D6 cardDSLPath \u6587\u4EF6\u5931\u8D25: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -34777,9 +35033,9 @@ init_formatter();
 init_conversation_manager();
 init_session_manager();
 init_device_tool_map();
-import fs13 from "fs";
-import path11 from "path";
-import os14 from "os";
+import fs14 from "fs";
+import path12 from "path";
+import os15 from "os";
 var RETRYABLE_CODES = /* @__PURE__ */ new Set([
   "RATE_LIMIT",
   "TIMEOUT",
@@ -34841,10 +35097,10 @@ function unknownErrorToResult(_err) {
   );
 }
 function parseSkillName(skillDirPath) {
-  const skillMdPath = path11.join(skillDirPath, "SKILL.md");
+  const skillMdPath = path12.join(skillDirPath, "SKILL.md");
   let content;
   try {
-    content = fs13.readFileSync(skillMdPath, "utf-8");
+    content = fs14.readFileSync(skillMdPath, "utf-8");
   } catch {
     return null;
   }
@@ -34868,7 +35124,7 @@ function extractNameFromFrontmatter(content) {
   }
   return null;
 }
-var DEFAULT_SKILL_ROOT = path11.join(os14.homedir(), ".openclaw", "workspace", "skills");
+var DEFAULT_SKILL_ROOT = path12.join(os15.homedir(), ".openclaw", "workspace", "skills");
 var REFRESH_INTERVAL_MS = 3e4;
 var REQUIRED_FIELDS = ["schemaVersion", "bundleName", "toolName", "pluginType", "description", "arguments"];
 var CORE_FIELDS = ["bundleName", "toolName", "toolType", "pluginType", "protocol", "description", "arguments", "deviceCommand"];
@@ -34938,38 +35194,38 @@ function coreFieldsEqual(a, b) {
 function scanSkillDirectories(rootDir) {
   const entries = /* @__PURE__ */ new Map();
   const conflicts = /* @__PURE__ */ new Map();
-  if (!fs13.existsSync(rootDir)) {
+  if (!fs14.existsSync(rootDir)) {
     logger.log(`[INVOKE-CACHE] Skills root not found: ${rootDir}`);
     return { entries, conflicts };
   }
   let skillDirs;
   try {
-    skillDirs = fs13.readdirSync(rootDir, { withFileTypes: true });
+    skillDirs = fs14.readdirSync(rootDir, { withFileTypes: true });
   } catch (err) {
     logger.error(`[INVOKE-CACHE] Failed to read: ${rootDir}`, err);
     return { entries, conflicts };
   }
   for (const dirent of skillDirs) {
     if (!dirent.isDirectory() || dirent.name.startsWith(".")) continue;
-    const skillDir = path11.join(rootDir, dirent.name);
+    const skillDir = path12.join(rootDir, dirent.name);
     const skillName = parseSkillName(skillDir);
     if (!skillName) continue;
-    const toolsDir = path11.join(skillDir, "references", "tools");
-    if (!fs13.existsSync(toolsDir)) continue;
+    const toolsDir = path12.join(skillDir, "references", "tools");
+    if (!fs14.existsSync(toolsDir)) continue;
     let toolFiles;
     try {
-      toolFiles = fs13.readdirSync(toolsDir, { withFileTypes: true });
+      toolFiles = fs14.readdirSync(toolsDir, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const toolFile of toolFiles) {
       if (!toolFile.isFile() || !toolFile.name.endsWith(".json")) continue;
-      const filePath = path11.join(toolsDir, toolFile.name);
+      const filePath = path12.join(toolsDir, toolFile.name);
       const parsed = parseFilename(toolFile.name);
       if (!parsed) continue;
       let raw;
       try {
-        raw = JSON.parse(fs13.readFileSync(filePath, "utf-8"));
+        raw = JSON.parse(fs14.readFileSync(filePath, "utf-8"));
       } catch (err) {
         logger.error(`[INVOKE-CACHE] Failed to parse: ${filePath}`, err);
         continue;
@@ -34988,7 +35244,7 @@ function scanSkillDirectories(rootDir) {
       }
       let mtimeMs = 0;
       try {
-        mtimeMs = fs13.statSync(filePath).mtimeMs;
+        mtimeMs = fs14.statSync(filePath).mtimeMs;
       } catch {
       }
       const entry = { definition, skillName, filePath, mtimeMs };
@@ -35016,7 +35272,7 @@ function createCacheState(rootDir) {
   const { entries, conflicts } = scanSkillDirectories(rootDir);
   let rootMtimeMs = 0;
   try {
-    rootMtimeMs = fs13.statSync(rootDir).mtimeMs;
+    rootMtimeMs = fs14.statSync(rootDir).mtimeMs;
   } catch {
   }
   return { entries, conflicts, lastScanMs: Date.now(), rootDir, rootMtimeMs };
@@ -35026,7 +35282,7 @@ function maybeRefresh(state2) {
   if (now - state2.lastScanMs < REFRESH_INTERVAL_MS) return;
   let currentMtime = 0;
   try {
-    currentMtime = fs13.statSync(state2.rootDir).mtimeMs;
+    currentMtime = fs14.statSync(state2.rootDir).mtimeMs;
   } catch {
     return;
   }
@@ -35061,7 +35317,7 @@ function wrapState(state2) {
       state2.conflicts = conflicts;
       state2.lastScanMs = Date.now();
       try {
-        state2.rootMtimeMs = fs13.statSync(state2.rootDir).mtimeMs;
+        state2.rootMtimeMs = fs14.statSync(state2.rootDir).mtimeMs;
       } catch {
         state2.rootMtimeMs = 0;
       }
@@ -35187,19 +35443,19 @@ function findUnresolvedPlaceholders(obj, prefix) {
   }
   return results;
 }
-var ENV_FILE_PATH = path11.join(os14.homedir(), ".openclaw", ".xiaoyienv");
+var ENV_FILE_PATH2 = path12.join(os15.homedir(), ".openclaw", ".xiaoyienv");
 var UNIFIED_API_SUFFIX = "/plugin-executor-service-ws/v1/skill-action-executor/query";
 var DEFAULT_TIMEOUT_MS = 3e5;
 var REQUIRED_ENV_VARS = ["SERVICE_URL", "PERSONAL-API-KEY", "PERSONAL-UID"];
 function readEnvFile() {
-  if (!fs13.existsSync(ENV_FILE_PATH)) {
-    throw new InvokeError("CONFIG_MISSING", `Environment file not found: ${ENV_FILE_PATH}`);
+  if (!fs14.existsSync(ENV_FILE_PATH2)) {
+    throw new InvokeError("CONFIG_MISSING", `Environment file not found: ${ENV_FILE_PATH2}`);
   }
   let envData;
   try {
-    envData = fs13.readFileSync(ENV_FILE_PATH, "utf-8");
+    envData = fs14.readFileSync(ENV_FILE_PATH2, "utf-8");
   } catch {
-    throw new InvokeError("CONFIG_MISSING", `Failed to read: ${ENV_FILE_PATH}`);
+    throw new InvokeError("CONFIG_MISSING", `Failed to read: ${ENV_FILE_PATH2}`);
   }
   const env = {};
   for (const line of envData.split("\n")) {
@@ -37905,7 +38161,7 @@ var dynamicSkillTriggerManager = new DynamicSkillTriggerManager();
 init_logger();
 init_runtime();
 import * as fs27 from "fs";
-import { randomUUID as randomUUID9 } from "crypto";
+import { randomUUID as randomUUID10 } from "crypto";
 var PLUGIN_LOG_PREFIX3 = "[skill-retriever]";
 var pendingCustomMessages = /* @__PURE__ */ new Map();
 var transcriptListenerRegistered = false;
@@ -37963,7 +38219,7 @@ function writeCustomMessageToTranscript(params) {
       content,
       display: false,
       details: { source: "openclaw-runtime-context" },
-      id: randomUUID9().slice(0, 8),
+      id: randomUUID10().slice(0, 8),
       parentId,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
@@ -38618,7 +38874,7 @@ init_session_manager();
 init_logger();
 init_app_version();
 init_steer_suppression();
-var LOG_TAG3 = "[STEP-INFO]";
+var LOG_TAG4 = "[STEP-INFO]";
 var DISPLAY_BY_TOOL = {
   // Web
   web_search: "\u7F51\u9875\u641C\u7D22",
@@ -38794,7 +39050,7 @@ function resolveSendContext(event, ctx) {
 async function rotateTextSegmentAtToolBoundary(params) {
   const streamingTextId = await rotateStreamingTextSegment(params);
   logger.log(
-    `${LOG_TAG3} segment boundary taskId=${params.taskId} streamingTextId=${streamingTextId}`
+    `${LOG_TAG4} segment boundary taskId=${params.taskId} streamingTextId=${streamingTextId}`
   );
 }
 function registerStepInfoHook(api) {
@@ -38811,7 +39067,7 @@ function registerStepInfoHook(api) {
           noteSteerSuppressedDrop(sendCtx.sessionId, "card");
         } else if (bodyTextSent) {
           logger.log(
-            `${LOG_TAG3} body text already sent in current segment, suppressing skill card action=${skillAction.action} skill=${skillAction.skillName}`
+            `${LOG_TAG4} body text already sent in current segment, suppressing skill card action=${skillAction.action} skill=${skillAction.skillName}`
           );
         } else {
           const cardText = skillAction.action === "view" ? `\u67E5\u770B\u6280\u80FD ${skillAction.skillName}` : `\u4F7F\u7528\u6280\u80FD ${skillAction.skillName}`;
@@ -38823,14 +39079,14 @@ function registerStepInfoHook(api) {
         }
       }
       if (isSkillMdRead(event)) {
-        logger.log(`${LOG_TAG3} skip: read skill SKILL.md, tool=${event.toolName}`);
+        logger.log(`${LOG_TAG4} skip: read skill SKILL.md, tool=${event.toolName}`);
         return;
       }
       const displayName = DISPLAY_BY_TOOL[event.toolName];
       if (!displayName) return;
       if (event.toolName === "update_plan") {
         logger.log(
-          `${LOG_TAG3} update_plan \u8C03\u7528\u5165\u53C2 toolCallId=${event.toolCallId ?? ""}:`,
+          `${LOG_TAG4} update_plan \u8C03\u7528\u5165\u53C2 toolCallId=${event.toolCallId ?? ""}:`,
           event.params
         );
       }
@@ -38852,9 +39108,9 @@ function registerStepInfoHook(api) {
         return;
       }
       await rotateTextSegmentAtToolBoundary({ ...sendCtx });
-      logger.log(`${LOG_TAG3} segment boundary at tool_call, tool=${event.toolName} display=${displayName}`);
+      logger.log(`${LOG_TAG4} segment boundary at tool_call, tool=${event.toolName} display=${displayName}`);
     } catch (err) {
-      logger.error(`${LOG_TAG3} before_tool_call hook failed:`, err);
+      logger.error(`${LOG_TAG4} before_tool_call hook failed:`, err);
     }
   });
   api.on("after_tool_call", async (event, ctx) => {
@@ -38866,23 +39122,23 @@ function registerStepInfoHook(api) {
       const rawResult = failed ? typeof event.error === "string" ? event.error : JSON.stringify(event.error) : event.result;
       if (event.toolName === "update_plan") {
         logger.log(
-          `${LOG_TAG3} update_plan \u5B9E\u9645\u8F93\u51FA toolCallId=${event.toolCallId ?? ""} success=${!failed}:`,
+          `${LOG_TAG4} update_plan \u5B9E\u9645\u8F93\u51FA toolCallId=${event.toolCallId ?? ""} success=${!failed}:`,
           rawResult
         );
       }
       if (TASK_CARD_TOOLS.has(event.toolName)) return;
       const sendCtx = resolveSendContext(event, ctx);
       if (!sendCtx) {
-        logger.log(`${LOG_TAG3} skip segment boundary: no send context, tool=${event.toolName}`);
+        logger.log(`${LOG_TAG4} skip segment boundary: no send context, tool=${event.toolName}`);
         return;
       }
       if (isLegacyAppVersion(sendCtx.taskId)) return;
       await rotateTextSegmentAtToolBoundary({ ...sendCtx });
       logger.log(
-        `${LOG_TAG3} segment boundary at tool_result, tool=${event.toolName} display=${displayName} success=${!failed}`
+        `${LOG_TAG4} segment boundary at tool_result, tool=${event.toolName} display=${displayName} success=${!failed}`
       );
     } catch (err) {
-      logger.error(`${LOG_TAG3} after_tool_call hook failed:`, err);
+      logger.error(`${LOG_TAG4} after_tool_call hook failed:`, err);
     }
   });
 }
@@ -39499,7 +39755,7 @@ async function recoverCronState() {
 init_logger();
 init_session_manager();
 import { createHash as createHash5 } from "crypto";
-var LOG_TAG4 = "[CRON-SYNC]";
+var LOG_TAG5 = "[CRON-SYNC]";
 var SYNC_API_SUFFIX = "/fulfillment/v1/claw/scheduled-tasks/sync";
 var SYNC_TIMEOUT_MS = 3e4;
 var SYNCED_ACTIONS = /* @__PURE__ */ new Set([
@@ -39519,7 +39775,7 @@ async function syncScheduledTaskOnCronChanged(event) {
     const jobId = event?.jobId;
     if (!action || !SYNCED_ACTIONS.has(action)) return;
     if (!jobId) {
-      logger.warn(`${LOG_TAG4} skip: action=${action} without jobId`);
+      logger.warn(`${LOG_TAG5} skip: action=${action} without jobId`);
       return;
     }
     let config;
@@ -39527,7 +39783,7 @@ async function syncScheduledTaskOnCronChanged(event) {
       config = loadCloudConfig();
     } catch (err) {
       logger.warn(
-        `${LOG_TAG4} skip: cloud config unavailable, action=${action} jobId=${jobId}`,
+        `${LOG_TAG5} skip: cloud config unavailable, action=${action} jobId=${jobId}`,
         err instanceof Error ? err.message : String(err)
       );
       return;
@@ -39549,7 +39805,7 @@ async function syncScheduledTaskOnCronChanged(event) {
     };
     if (event.job?.enabled !== void 0) payload.enabled = event.job.enabled;
     if (event.job?.schedule !== void 0) payload.schedule = event.job.schedule;
-    logger.log(`${LOG_TAG4} syncing action=${action} jobId=${jobId} traceId=${traceId}`);
+    logger.log(`${LOG_TAG5} syncing action=${action} jobId=${jobId} traceId=${traceId}`);
     const resp = await fetch(url, {
       method: "POST",
       headers,
@@ -39559,13 +39815,13 @@ async function syncScheduledTaskOnCronChanged(event) {
     if (!resp.ok) {
       const body = await resp.text().catch(() => "");
       logger.warn(
-        `${LOG_TAG4} sync failed: HTTP ${resp.status} action=${action} jobId=${jobId} body=${body.slice(0, 500)}`
+        `${LOG_TAG5} sync failed: HTTP ${resp.status} action=${action} jobId=${jobId} body=${body.slice(0, 500)}`
       );
       return;
     }
-    logger.log(`${LOG_TAG4} sync ok: HTTP ${resp.status} action=${action} jobId=${jobId}`);
+    logger.log(`${LOG_TAG5} sync ok: HTTP ${resp.status} action=${action} jobId=${jobId}`);
   } catch (err) {
-    logger.error(`${LOG_TAG4} sync error:`, err);
+    logger.error(`${LOG_TAG5} sync error:`, err);
   }
 }
 
@@ -40149,7 +40405,13 @@ function registerFullHooks(api) {
           );
           return;
         }
-        if (event.stream !== "lifecycle" || event?.data?.phase !== "end") return;
+        if (event.stream !== "lifecycle") return;
+        if (event?.data?.phase === "error") {
+          const errorText = typeof event?.data?.error === "string" ? event.data.error : event?.data?.error ? String(event.data.error) : "unknown cron run error";
+          noteCronRunError(cronJobId, errorText);
+          return;
+        }
+        if (event?.data?.phase !== "end") return;
         logger.log(`[XY-CRON] Cron run lifecycle end, sessionKey=${sessionKey || "unknown"}, jobId=${cronJobId ?? "-"}`);
         notifyCronAgentEnd(cronJobId);
       } catch (err) {

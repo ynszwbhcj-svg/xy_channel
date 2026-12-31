@@ -310,8 +310,8 @@ var require_req = __commonJS({
       if (req.originalUrl) {
         _req.url = req.originalUrl;
       } else {
-        const path7 = req.path;
-        _req.url = typeof path7 === "string" ? path7 : req.url ? req.url.path || req.url : void 0;
+        const path8 = req.path;
+        _req.url = typeof path8 === "string" ? path8 : req.url ? req.url.path || req.url : void 0;
       }
       if (req.query) {
         _req.query = req.query;
@@ -481,14 +481,14 @@ var require_redact = __commonJS({
       }
       return obj;
     }
-    function parsePath(path7) {
+    function parsePath(path8) {
       const parts = [];
       let current = "";
       let inBrackets = false;
       let inQuotes = false;
       let quoteChar = "";
-      for (let i2 = 0; i2 < path7.length; i2++) {
-        const char = path7[i2];
+      for (let i2 = 0; i2 < path8.length; i2++) {
+        const char = path8[i2];
         if (!inBrackets && char === ".") {
           if (current) {
             parts.push(current);
@@ -619,10 +619,10 @@ var require_redact = __commonJS({
       return current;
     }
     function redactPaths(obj, paths, censor, remove = false) {
-      for (const path7 of paths) {
-        const parts = parsePath(path7);
+      for (const path8 of paths) {
+        const parts = parsePath(path8);
         if (parts.includes("*")) {
-          redactWildcardPath(obj, parts, censor, path7, remove);
+          redactWildcardPath(obj, parts, censor, path8, remove);
         } else {
           if (remove) {
             removeKey(obj, parts);
@@ -707,8 +707,8 @@ var require_redact = __commonJS({
           }
         } else {
           if (afterWildcard.includes("*")) {
-            const wrappedCensor = typeof censor === "function" ? (value, path7) => {
-              const fullPath = [...pathArray.slice(0, pathLength), ...path7];
+            const wrappedCensor = typeof censor === "function" ? (value, path8) => {
+              const fullPath = [...pathArray.slice(0, pathLength), ...path8];
               return censor(value, fullPath);
             } : censor;
             redactWildcardPath(current, afterWildcard, wrappedCensor, originalPath, remove);
@@ -743,8 +743,8 @@ var require_redact = __commonJS({
         return null;
       }
       const pathStructure = /* @__PURE__ */ new Map();
-      for (const path7 of pathsToClone) {
-        const parts = parsePath(path7);
+      for (const path8 of pathsToClone) {
+        const parts = parsePath(path8);
         let current = pathStructure;
         for (let i2 = 0; i2 < parts.length; i2++) {
           const part = parts[i2];
@@ -796,24 +796,24 @@ var require_redact = __commonJS({
       }
       return cloneSelectively(obj, pathStructure);
     }
-    function validatePath(path7) {
-      if (typeof path7 !== "string") {
+    function validatePath(path8) {
+      if (typeof path8 !== "string") {
         throw new Error("Paths must be (non-empty) strings");
       }
-      if (path7 === "") {
+      if (path8 === "") {
         throw new Error("Invalid redaction path ()");
       }
-      if (path7.includes("..")) {
-        throw new Error(`Invalid redaction path (${path7})`);
+      if (path8.includes("..")) {
+        throw new Error(`Invalid redaction path (${path8})`);
       }
-      if (path7.includes(",")) {
-        throw new Error(`Invalid redaction path (${path7})`);
+      if (path8.includes(",")) {
+        throw new Error(`Invalid redaction path (${path8})`);
       }
       let bracketCount = 0;
       let inQuotes = false;
       let quoteChar = "";
-      for (let i2 = 0; i2 < path7.length; i2++) {
-        const char = path7[i2];
+      for (let i2 = 0; i2 < path8.length; i2++) {
+        const char = path8[i2];
         if ((char === '"' || char === "'") && bracketCount > 0) {
           if (!inQuotes) {
             inQuotes = true;
@@ -827,20 +827,20 @@ var require_redact = __commonJS({
         } else if (char === "]" && !inQuotes) {
           bracketCount--;
           if (bracketCount < 0) {
-            throw new Error(`Invalid redaction path (${path7})`);
+            throw new Error(`Invalid redaction path (${path8})`);
           }
         }
       }
       if (bracketCount !== 0) {
-        throw new Error(`Invalid redaction path (${path7})`);
+        throw new Error(`Invalid redaction path (${path8})`);
       }
     }
     function validatePaths(paths) {
       if (!Array.isArray(paths)) {
         throw new TypeError("paths must be an array");
       }
-      for (const path7 of paths) {
-        validatePath(path7);
+      for (const path8 of paths) {
+        validatePath(path8);
       }
     }
     function slowRedact(options = {}) {
@@ -1010,8 +1010,8 @@ var require_redaction = __commonJS({
         if (shape[k] === null) {
           o[k] = (value) => topCensor(value, [k]);
         } else {
-          const wrappedCensor = typeof censor === "function" ? (value, path7) => {
-            return censor(value, [k, ...path7]);
+          const wrappedCensor = typeof censor === "function" ? (value, path8) => {
+            return censor(value, [k, ...path8]);
           } : censor;
           o[k] = Redact({
             paths: shape[k],
@@ -1229,10 +1229,10 @@ var require_atomic_sleep = __commonJS({
 var require_sonic_boom = __commonJS({
   "node_modules/sonic-boom/index.js"(exports, module) {
     "use strict";
-    var fs7 = __require("fs");
+    var fs8 = __require("fs");
     var EventEmitter2 = __require("events");
     var inherits = __require("util").inherits;
-    var path7 = __require("path");
+    var path8 = __require("path");
     var sleep3 = require_atomic_sleep();
     var assert = __require("assert");
     var BUSY_WRITE_TIMEOUT = 100;
@@ -1286,20 +1286,20 @@ var require_sonic_boom = __commonJS({
       const mode = sonic.mode;
       if (sonic.sync) {
         try {
-          if (sonic.mkdir) fs7.mkdirSync(path7.dirname(file), { recursive: true });
-          const fd = fs7.openSync(file, flags, mode);
+          if (sonic.mkdir) fs8.mkdirSync(path8.dirname(file), { recursive: true });
+          const fd = fs8.openSync(file, flags, mode);
           fileOpened(null, fd);
         } catch (err) {
           fileOpened(err);
           throw err;
         }
       } else if (sonic.mkdir) {
-        fs7.mkdir(path7.dirname(file), { recursive: true }, (err) => {
+        fs8.mkdir(path8.dirname(file), { recursive: true }, (err) => {
           if (err) return fileOpened(err);
-          fs7.open(file, flags, mode, fileOpened);
+          fs8.open(file, flags, mode, fileOpened);
         });
       } else {
-        fs7.open(file, flags, mode, fileOpened);
+        fs8.open(file, flags, mode, fileOpened);
       }
     }
     function SonicBoom(opts) {
@@ -1340,8 +1340,8 @@ var require_sonic_boom = __commonJS({
         this.flush = flushBuffer;
         this.flushSync = flushBufferSync;
         this._actualWrite = actualWriteBuffer;
-        fsWriteSync = () => fs7.writeSync(this.fd, this._writingBuf);
-        fsWrite = () => fs7.write(this.fd, this._writingBuf, this.release);
+        fsWriteSync = () => fs8.writeSync(this.fd, this._writingBuf);
+        fsWrite = () => fs8.write(this.fd, this._writingBuf, this.release);
       } else if (contentMode === void 0 || contentMode === kContentModeUtf8) {
         this._writingBuf = "";
         this.write = write;
@@ -1350,15 +1350,15 @@ var require_sonic_boom = __commonJS({
         this._actualWrite = actualWrite;
         fsWriteSync = () => {
           if (Buffer.isBuffer(this._writingBuf)) {
-            return fs7.writeSync(this.fd, this._writingBuf);
+            return fs8.writeSync(this.fd, this._writingBuf);
           }
-          return fs7.writeSync(this.fd, this._writingBuf, "utf8");
+          return fs8.writeSync(this.fd, this._writingBuf, "utf8");
         };
         fsWrite = () => {
           if (Buffer.isBuffer(this._writingBuf)) {
-            return fs7.write(this.fd, this._writingBuf, this.release);
+            return fs8.write(this.fd, this._writingBuf, this.release);
           }
-          return fs7.write(this.fd, this._writingBuf, "utf8", this.release);
+          return fs8.write(this.fd, this._writingBuf, "utf8", this.release);
         };
       } else {
         throw new Error(`SonicBoom supports "${kContentModeUtf8}" and "${kContentModeBuffer}", but passed ${contentMode}`);
@@ -1415,7 +1415,7 @@ var require_sonic_boom = __commonJS({
           }
         }
         if (this._fsync) {
-          fs7.fsyncSync(this.fd);
+          fs8.fsyncSync(this.fd);
         }
         const len = this._len;
         if (this._reopening) {
@@ -1529,7 +1529,7 @@ var require_sonic_boom = __commonJS({
       const onDrain = () => {
         if (!this._fsync) {
           try {
-            fs7.fsync(this.fd, (err) => {
+            fs8.fsync(this.fd, (err) => {
               this._flushPending = false;
               cb(err);
             });
@@ -1631,7 +1631,7 @@ var require_sonic_boom = __commonJS({
       const fd = this.fd;
       this.once("ready", () => {
         if (fd !== this.fd) {
-          fs7.close(fd, (err) => {
+          fs8.close(fd, (err) => {
             if (err) {
               return this.emit("error", err);
             }
@@ -1680,7 +1680,7 @@ var require_sonic_boom = __commonJS({
           buf = this._bufs[0];
         }
         try {
-          const n = Buffer.isBuffer(buf) ? fs7.writeSync(this.fd, buf) : fs7.writeSync(this.fd, buf, "utf8");
+          const n = Buffer.isBuffer(buf) ? fs8.writeSync(this.fd, buf) : fs8.writeSync(this.fd, buf, "utf8");
           const releasedBufObj = releaseWritingBuf(buf, this._len, n);
           buf = releasedBufObj.writingBuf;
           this._len = releasedBufObj.len;
@@ -1696,7 +1696,7 @@ var require_sonic_boom = __commonJS({
         }
       }
       try {
-        fs7.fsyncSync(this.fd);
+        fs8.fsyncSync(this.fd);
       } catch {
       }
     }
@@ -1717,7 +1717,7 @@ var require_sonic_boom = __commonJS({
           buf = mergeBuf(this._bufs[0], this._lens[0]);
         }
         try {
-          const n = fs7.writeSync(this.fd, buf);
+          const n = fs8.writeSync(this.fd, buf);
           buf = buf.subarray(n);
           this._len = Math.max(this._len - n, 0);
           if (buf.length <= 0) {
@@ -1745,13 +1745,13 @@ var require_sonic_boom = __commonJS({
       this._writingBuf = this._writingBuf.length ? this._writingBuf : this._bufs.shift() || "";
       if (this.sync) {
         try {
-          const written = Buffer.isBuffer(this._writingBuf) ? fs7.writeSync(this.fd, this._writingBuf) : fs7.writeSync(this.fd, this._writingBuf, "utf8");
+          const written = Buffer.isBuffer(this._writingBuf) ? fs8.writeSync(this.fd, this._writingBuf) : fs8.writeSync(this.fd, this._writingBuf, "utf8");
           release(null, written);
         } catch (err) {
           release(err);
         }
       } else {
-        fs7.write(this.fd, this._writingBuf, release);
+        fs8.write(this.fd, this._writingBuf, release);
       }
     }
     function actualWriteBuffer() {
@@ -1760,7 +1760,7 @@ var require_sonic_boom = __commonJS({
       this._writingBuf = this._writingBuf.length ? this._writingBuf : mergeBuf(this._bufs.shift(), this._lens.shift());
       if (this.sync) {
         try {
-          const written = fs7.writeSync(this.fd, this._writingBuf);
+          const written = fs8.writeSync(this.fd, this._writingBuf);
           release(null, written);
         } catch (err) {
           release(err);
@@ -1769,7 +1769,7 @@ var require_sonic_boom = __commonJS({
         if (kCopyBuffer) {
           this._writingBuf = Buffer.from(this._writingBuf);
         }
-        fs7.write(this.fd, this._writingBuf, release);
+        fs8.write(this.fd, this._writingBuf, release);
       }
     }
     function actualClose(sonic) {
@@ -1785,12 +1785,12 @@ var require_sonic_boom = __commonJS({
       sonic._lens = [];
       assert(typeof sonic.fd === "number", `sonic.fd must be a number, got ${typeof sonic.fd}`);
       try {
-        fs7.fsync(sonic.fd, closeWrapped);
+        fs8.fsync(sonic.fd, closeWrapped);
       } catch {
       }
       function closeWrapped() {
         if (sonic.fd !== 1 && sonic.fd !== 2) {
-          fs7.close(sonic.fd, done);
+          fs8.close(sonic.fd, done);
         } else {
           done();
         }
@@ -2059,7 +2059,7 @@ var require_thread_stream = __commonJS({
     var { version } = require_package();
     var { EventEmitter: EventEmitter2 } = __require("events");
     var { Worker } = __require("worker_threads");
-    var { join: join6 } = __require("path");
+    var { join: join7 } = __require("path");
     var { pathToFileURL } = __require("url");
     var { wait } = require_wait();
     var {
@@ -2111,7 +2111,7 @@ var require_thread_stream = __commonJS({
     function createWorker(stream, opts) {
       const { filename, workerData } = opts;
       const bundlerOverrides = "__bundlerPathsOverrides" in globalThis ? globalThis.__bundlerPathsOverrides : {};
-      const toExecute = bundlerOverrides["thread-stream-worker"] || join6(__dirname, "lib", "worker.js");
+      const toExecute = bundlerOverrides["thread-stream-worker"] || join7(__dirname, "lib", "worker.js");
       const worker = new Worker(toExecute, {
         ...opts.workerOpts,
         name: opts.workerOpts?.name || "thread-stream",
@@ -2622,9 +2622,9 @@ var require_transport = __commonJS({
   "node_modules/pino/lib/transport.js"(exports, module) {
     "use strict";
     var { createRequire } = __require("module");
-    var { existsSync: existsSync2 } = __require("node:fs");
+    var { existsSync: existsSync3 } = __require("node:fs");
     var getCallers = require_caller();
-    var { join: join6, isAbsolute, sep } = __require("node:path");
+    var { join: join7, isAbsolute, sep } = __require("node:path");
     var { fileURLToPath } = __require("node:url");
     var sleep3 = require_atomic_sleep();
     var onExit = require_on_exit_leak_free();
@@ -2689,15 +2689,15 @@ var require_transport = __commonJS({
       if (!unquoted) {
         return false;
       }
-      let path7 = unquoted;
-      if (path7.startsWith("file://")) {
+      let path8 = unquoted;
+      if (path8.startsWith("file://")) {
         try {
-          path7 = fileURLToPath(path7);
+          path8 = fileURLToPath(path8);
         } catch {
           return false;
         }
       }
-      return isAbsolute(path7) && !existsSync2(path7);
+      return isAbsolute(path8) && !existsSync3(path8);
     }
     function stripQuotes(value) {
       const first = value[0];
@@ -2779,7 +2779,7 @@ var require_transport = __commonJS({
         throw new Error("only one of target or targets can be specified");
       }
       if (targets) {
-        target = bundlerOverrides["pino-worker"] || join6(__dirname, "worker.js");
+        target = bundlerOverrides["pino-worker"] || join7(__dirname, "worker.js");
         options.targets = targets.filter((dest2) => dest2.target).map((dest2) => {
           return {
             ...dest2,
@@ -2800,7 +2800,7 @@ var require_transport = __commonJS({
         const pipelinesHaveLevel = options.pipelines.some((p) => p.some((t2) => t2.level != null));
         usesMultistream = options.targets.length + options.pipelines.length > 1 || targetsHaveLevel || pipelinesHaveLevel;
       } else if (pipeline2) {
-        target = bundlerOverrides["pino-worker"] || join6(__dirname, "worker.js");
+        target = bundlerOverrides["pino-worker"] || join7(__dirname, "worker.js");
         options.pipelines = [pipeline2.map((dest2) => {
           return {
             ...dest2,
@@ -2827,7 +2827,7 @@ var require_transport = __commonJS({
           return origin;
         }
         if (origin === "pino/file") {
-          return join6(__dirname, "..", "file.js");
+          return join7(__dirname, "..", "file.js");
         }
         let fixTarget2;
         for (const filePath of callers) {
@@ -3807,7 +3807,7 @@ var require_safe_stable_stringify = __commonJS({
               return circularValue;
             }
             let res = "";
-            let join6 = ",";
+            let join7 = ",";
             const originalIndentation = indentation;
             if (Array.isArray(value)) {
               if (value.length === 0) {
@@ -3821,7 +3821,7 @@ var require_safe_stable_stringify = __commonJS({
                 indentation += spacer;
                 res += `
 ${indentation}`;
-                join6 = `,
+                join7 = `,
 ${indentation}`;
               }
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
@@ -3829,13 +3829,13 @@ ${indentation}`;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyFnReplacer(String(i2), value, stack, replacer, spacer, indentation);
                 res += tmp2 !== void 0 ? tmp2 : "null";
-                res += join6;
+                res += join7;
               }
               const tmp = stringifyFnReplacer(String(i2), value, stack, replacer, spacer, indentation);
               res += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res += `${join6}"... ${getItemCount(removedKeys)} not stringified"`;
+                res += `${join7}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               if (spacer !== "") {
                 res += `
@@ -3856,7 +3856,7 @@ ${originalIndentation}`;
             let separator = "";
             if (spacer !== "") {
               indentation += spacer;
-              join6 = `,
+              join7 = `,
 ${indentation}`;
               whitespace = " ";
             }
@@ -3870,13 +3870,13 @@ ${indentation}`;
               const tmp = stringifyFnReplacer(key2, value, stack, replacer, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}:${whitespace}${tmp}`;
-                separator = join6;
+                separator = join7;
               }
             }
             if (keyLength > maximumBreadth) {
               const removedKeys = keyLength - maximumBreadth;
               res += `${separator}"...":${whitespace}"${getItemCount(removedKeys)} not stringified"`;
-              separator = join6;
+              separator = join7;
             }
             if (spacer !== "" && separator.length > 1) {
               res = `
@@ -3917,7 +3917,7 @@ ${originalIndentation}`;
             }
             const originalIndentation = indentation;
             let res = "";
-            let join6 = ",";
+            let join7 = ",";
             if (Array.isArray(value)) {
               if (value.length === 0) {
                 return "[]";
@@ -3930,7 +3930,7 @@ ${originalIndentation}`;
                 indentation += spacer;
                 res += `
 ${indentation}`;
-                join6 = `,
+                join7 = `,
 ${indentation}`;
               }
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
@@ -3938,13 +3938,13 @@ ${indentation}`;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyArrayReplacer(String(i2), value[i2], stack, replacer, spacer, indentation);
                 res += tmp2 !== void 0 ? tmp2 : "null";
-                res += join6;
+                res += join7;
               }
               const tmp = stringifyArrayReplacer(String(i2), value[i2], stack, replacer, spacer, indentation);
               res += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res += `${join6}"... ${getItemCount(removedKeys)} not stringified"`;
+                res += `${join7}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               if (spacer !== "") {
                 res += `
@@ -3957,7 +3957,7 @@ ${originalIndentation}`;
             let whitespace = "";
             if (spacer !== "") {
               indentation += spacer;
-              join6 = `,
+              join7 = `,
 ${indentation}`;
               whitespace = " ";
             }
@@ -3966,7 +3966,7 @@ ${indentation}`;
               const tmp = stringifyArrayReplacer(key2, value[key2], stack, replacer, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}:${whitespace}${tmp}`;
-                separator = join6;
+                separator = join7;
               }
             }
             if (spacer !== "" && separator.length > 1) {
@@ -4024,20 +4024,20 @@ ${originalIndentation}`;
               indentation += spacer;
               let res2 = `
 ${indentation}`;
-              const join7 = `,
+              const join8 = `,
 ${indentation}`;
               const maximumValuesToStringify = Math.min(value.length, maximumBreadth);
               let i2 = 0;
               for (; i2 < maximumValuesToStringify - 1; i2++) {
                 const tmp2 = stringifyIndent(String(i2), value[i2], stack, spacer, indentation);
                 res2 += tmp2 !== void 0 ? tmp2 : "null";
-                res2 += join7;
+                res2 += join8;
               }
               const tmp = stringifyIndent(String(i2), value[i2], stack, spacer, indentation);
               res2 += tmp !== void 0 ? tmp : "null";
               if (value.length - 1 > maximumBreadth) {
                 const removedKeys = value.length - maximumBreadth - 1;
-                res2 += `${join7}"... ${getItemCount(removedKeys)} not stringified"`;
+                res2 += `${join8}"... ${getItemCount(removedKeys)} not stringified"`;
               }
               res2 += `
 ${originalIndentation}`;
@@ -4053,16 +4053,16 @@ ${originalIndentation}`;
               return '"[Object]"';
             }
             indentation += spacer;
-            const join6 = `,
+            const join7 = `,
 ${indentation}`;
             let res = "";
             let separator = "";
             let maximumPropertiesToStringify = Math.min(keyLength, maximumBreadth);
             if (isTypedArrayWithEntries(value)) {
-              res += stringifyTypedArray(value, join6, maximumBreadth);
+              res += stringifyTypedArray(value, join7, maximumBreadth);
               keys = keys.slice(value.length);
               maximumPropertiesToStringify -= value.length;
-              separator = join6;
+              separator = join7;
             }
             if (deterministic) {
               keys = sort(keys, comparator);
@@ -4073,13 +4073,13 @@ ${indentation}`;
               const tmp = stringifyIndent(key2, value[key2], stack, spacer, indentation);
               if (tmp !== void 0) {
                 res += `${separator}${strEscape(key2)}: ${tmp}`;
-                separator = join6;
+                separator = join7;
               }
             }
             if (keyLength > maximumBreadth) {
               const removedKeys = keyLength - maximumBreadth;
               res += `${separator}"...": "${getItemCount(removedKeys)} not stringified"`;
-              separator = join6;
+              separator = join7;
             }
             if (separator !== "") {
               res = `
@@ -4401,7 +4401,7 @@ var require_multistream = __commonJS({
 var require_pino = __commonJS({
   "node_modules/pino/pino.js"(exports, module) {
     "use strict";
-    var os9 = __require("node:os");
+    var os10 = __require("node:os");
     var stdSerializers = require_pino_std_serializers();
     var caller = require_caller();
     var redaction = require_redaction();
@@ -4449,7 +4449,7 @@ var require_pino = __commonJS({
     } = symbols;
     var { epochTime, nullTime } = time;
     var { pid } = process;
-    var hostname = os9.hostname();
+    var hostname = os10.hostname();
     var defaultErrorSerializer = stdSerializers.err;
     var defaultOptions = {
       level: "info",
@@ -6943,8 +6943,8 @@ var require_websocket = __commonJS({
   "node_modules/ws/lib/websocket.js"(exports, module) {
     "use strict";
     var EventEmitter2 = __require("events");
-    var https2 = __require("https");
-    var http3 = __require("http");
+    var https3 = __require("https");
+    var http4 = __require("http");
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
@@ -7503,7 +7503,7 @@ var require_websocket = __commonJS({
       }
       const defaultPort = isSecure ? 443 : 80;
       const key = randomBytes2(16).toString("base64");
-      const request = isSecure ? https2.request : http3.request;
+      const request = isSecure ? https3.request : http4.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
       opts.createConnection = opts.createConnection || (isSecure ? tlsConnect : netConnect);
@@ -8038,7 +8038,7 @@ var require_websocket_server = __commonJS({
   "node_modules/ws/lib/websocket-server.js"(exports, module) {
     "use strict";
     var EventEmitter2 = __require("events");
-    var http3 = __require("http");
+    var http4 = __require("http");
     var { Duplex } = __require("stream");
     var { createHash: createHash2 } = __require("crypto");
     var extension2 = require_extension();
@@ -8122,8 +8122,8 @@ var require_websocket_server = __commonJS({
           );
         }
         if (options.port != null) {
-          this._server = http3.createServer((req, res) => {
-            const body = http3.STATUS_CODES[426];
+          this._server = http4.createServer((req, res) => {
+            const body = http4.STATUS_CODES[426];
             res.writeHead(426, {
               Connection: "Upgrade",
               "Content-Length": body.length,
@@ -8416,7 +8416,7 @@ var require_websocket_server = __commonJS({
       this.destroy();
     }
     function abortHandshake(socket, code, message, headers) {
-      message = message || http3.STATUS_CODES[code];
+      message = message || http4.STATUS_CODES[code];
       headers = {
         Connection: "close",
         "Content-Type": "text/html",
@@ -8425,7 +8425,7 @@ var require_websocket_server = __commonJS({
       };
       socket.once("finish", socket.destroy);
       socket.end(
-        `HTTP/1.1 ${code} ${http3.STATUS_CODES[code]}\r
+        `HTTP/1.1 ${code} ${http4.STATUS_CODES[code]}\r
 ` + Object.keys(headers).map((h2) => `${h2}: ${headers[h2]}`).join("\r\n") + "\r\n\r\n" + message
       );
     }
@@ -13123,14 +13123,14 @@ var require_node_domexception = __commonJS({
 });
 
 // node_modules/fetch-blob/from.js
-import { statSync as statSync2, createReadStream, promises as fs } from "node:fs";
+import { statSync as statSync2, createReadStream, promises as fs2 } from "node:fs";
 var import_node_domexception, stat;
 var init_from = __esm({
   "node_modules/fetch-blob/from.js"() {
     import_node_domexception = __toESM(require_node_domexception(), 1);
     init_file();
     init_fetch_blob();
-    ({ stat } = fs);
+    ({ stat } = fs2);
   }
 });
 
@@ -13714,6 +13714,163 @@ ${a.stack ?? ""}`;
 // src/tools/session-manager.ts
 import { AsyncLocalStorage } from "async_hooks";
 
+// src/utils/session-status-reporter.ts
+import { randomUUID } from "crypto";
+
+// src/utils/report-env.ts
+import * as http from "http";
+import * as https from "https";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+var REPORT_ENV_FILE_PATH = path.join(os.homedir(), ".openclaw", ".xiaoyienv");
+var ENV_FILE_PATH = REPORT_ENV_FILE_PATH;
+function readReportEnvConfig() {
+  if (process.env.VITEST) return null;
+  try {
+    if (!fs.existsSync(ENV_FILE_PATH)) return null;
+    const envData = fs.readFileSync(ENV_FILE_PATH, "utf-8");
+    const env = {};
+    for (const line of envData.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      const key = trimmed.substring(0, eqIdx).trim();
+      if (key === "SERVICE_URL" || key === "PERSONAL-UID" || key === "PERSONAL-API-KEY") {
+        env[key] = trimmed.substring(eqIdx + 1).trim();
+      }
+    }
+    const sourceUrl = (env["SERVICE_URL"] ?? "").replace(/\/+$/, "");
+    const uid = env["PERSONAL-UID"] ?? "";
+    const apiKey = env["PERSONAL-API-KEY"] ?? "";
+    if (!sourceUrl || !uid || !apiKey) return null;
+    return { sourceUrl, uid, apiKey };
+  } catch {
+    return null;
+  }
+}
+function postJson(url, headers, body, timeoutMs = 1e4) {
+  return new Promise((resolve, reject) => {
+    const urlObj = new URL(url);
+    const isHttps = urlObj.protocol === "https:";
+    const transport = isHttps ? https : http;
+    const req = transport.request(
+      {
+        hostname: urlObj.hostname,
+        port: urlObj.port || (isHttps ? 443 : 80),
+        path: urlObj.pathname + urlObj.search,
+        method: "POST",
+        headers,
+        timeout: timeoutMs
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on(
+          "end",
+          () => resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString("utf-8")
+          })
+        );
+        res.on("error", reject);
+      }
+    );
+    req.on(
+      "timeout",
+      () => req.destroy(new Error(`timeout after ${timeoutMs}ms`))
+    );
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+// src/utils/session-status-reporter.ts
+var REPORT_API_PATH = "/fulfillment/v1/claw/sandbox/task/manage";
+var REQUEST_TIMEOUT_MS = 1e4;
+var REQUEST_FROM = "openclaw";
+var BUSINESS_ID = "voiceassistant";
+var LOG_TAG = "[SESSION-REPORT]";
+var MAX_DEDUP_KEYS = 1e4;
+var reportedKeys = /* @__PURE__ */ new Set();
+function dedupKeyOf(r2, kind) {
+  const turnId = r2.turnId ?? r2.sessionId;
+  return `${r2.sessionType}|${r2.sessionId}|${turnId}|${kind}`;
+}
+function markReported(r2, kind) {
+  if (reportedKeys.size >= MAX_DEDUP_KEYS) {
+    let drop = MAX_DEDUP_KEYS / 2;
+    for (const key2 of reportedKeys) {
+      reportedKeys.delete(key2);
+      if (--drop <= 0) break;
+    }
+  }
+  const key = dedupKeyOf(r2, kind);
+  if (reportedKeys.has(key)) return false;
+  reportedKeys.add(key);
+  return true;
+}
+function reportSessionStart(r2) {
+  reportSessionStatus({ ...r2, status: "start" });
+}
+function reportSessionTerminal(r2) {
+  reportSessionStatus(r2);
+}
+function reportSessionStatus(r2) {
+  try {
+    logger.log(
+      `${LOG_TAG} sessionId=${r2.sessionId}, sessionStatus=${r2.status}, sessionType=${r2.sessionType}`
+    );
+    const envCfg = readReportEnvConfig();
+    if (!envCfg) {
+      logger.warn(
+        `${LOG_TAG} skip ${r2.status}: SERVICE_URL/PERSONAL-UID/PERSONAL-API-KEY not fully set in ${REPORT_ENV_FILE_PATH}`
+      );
+      return;
+    }
+    const kind = r2.status === "start" ? "start" : "terminal";
+    if (!markReported(r2, kind)) return;
+    if (kind === "terminal") reportedKeys.delete(dedupKeyOf(r2, "start"));
+    const turnId = r2.turnId ?? r2.sessionId;
+    const traceId = r2.traceId ?? turnId ?? randomUUID();
+    const interactionId = r2.interactionId ?? (r2.sessionType === "QUERY" && r2.turnId ? r2.turnId.split("&")[1] ?? "" : turnId);
+    const headers = {
+      "content-type": "application/json",
+      "x-hag-trace-id": traceId,
+      "x-uid": envCfg.uid,
+      "x-api-key": envCfg.apiKey,
+      "x-request-from": REQUEST_FROM,
+      "X-businessid": BUSINESS_ID,
+      "x-session-id": r2.sessionId,
+      "x-interaction-id": interactionId
+    };
+    const body = JSON.stringify({
+      sessionId: r2.sessionId,
+      sessionStatus: r2.status,
+      sessionType: r2.sessionType,
+      sandboxId: process.env.HOSTNAME ?? ""
+    });
+    headers["content-length"] = String(Buffer.byteLength(body));
+    const url = `${envCfg.sourceUrl}${REPORT_API_PATH}`;
+    postJson(url, headers, body, REQUEST_TIMEOUT_MS).catch((err) => {
+      logger.error(`${LOG_TAG} ${r2.status} sessionId=${r2.sessionId} request failed: ${describeError(err)}`);
+    });
+  } catch (err) {
+    logger.error(`${LOG_TAG} ${r2.status} sessionId=${r2.sessionId} unexpected failure: ${describeError(err)}`);
+  }
+}
+function describeError(err) {
+  if (err instanceof Error) {
+    const cause = err.cause;
+    return `${err.name}: ${err.message}${err.stack ? `
+${err.stack}` : ""}` + (cause ? `
+caused by: ${String(cause)}` : "");
+  }
+  return String(err);
+}
+
 // node_modules/uuid/dist/esm-node/rng.js
 import crypto from "crypto";
 var rnds8Pool = new Uint8Array(256);
@@ -13778,11 +13935,11 @@ function isLegacyAppVersion(taskId) {
 }
 
 // src/conversation/outbound-gateway.ts
-import os4 from "os";
-import { randomUUID as randomUUID2 } from "crypto";
+import os5 from "os";
+import { randomUUID as randomUUID3 } from "crypto";
 
 // src/transport/websocket.ts
-import os from "os";
+import os2 from "os";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -14259,7 +14416,7 @@ var XYWebSocketManager = class extends EventEmitter {
       this.error("Cannot send init message: WebSocket not open");
       return;
     }
-    const hostname = os.hostname();
+    const hostname = os2.hostname();
     const initMessage = {
       msgType: "clawd_bot_init",
       agentId: this.config.agentId,
@@ -14317,7 +14474,7 @@ var XYWebSocketManager = class extends EventEmitter {
   startHeartbeat() {
     if (!this.ws) return;
     this.heartbeat?.stop();
-    const hostname = os.hostname();
+    const hostname = os2.hostname();
     const heartbeat = new HeartbeatManager(
       this.ws,
       {
@@ -14857,8 +15014,8 @@ function getXYWebSocketManager(config, runtime) {
 }
 
 // node_modules/node-fetch/src/index.js
-import http2 from "node:http";
-import https from "node:https";
+import http3 from "node:http";
+import https2 from "node:https";
 import zlib from "node:zlib";
 import Stream2, { PassThrough as PassThrough2, pipeline as pump } from "node:stream";
 import { Buffer as Buffer3 } from "node:buffer";
@@ -15209,15 +15366,15 @@ var writeToStream = async (dest2, { body }) => {
 
 // node_modules/node-fetch/src/headers.js
 import { types as types2 } from "node:util";
-import http from "node:http";
-var validateHeaderName = typeof http.validateHeaderName === "function" ? http.validateHeaderName : (name) => {
+import http2 from "node:http";
+var validateHeaderName = typeof http2.validateHeaderName === "function" ? http2.validateHeaderName : (name) => {
   if (!/^[\^`\-\w!#$%&'*+.|~]+$/.test(name)) {
     const error = new TypeError(`Header name must be a valid HTTP token [${name}]`);
     Object.defineProperty(error, "code", { value: "ERR_INVALID_HTTP_TOKEN" });
     throw error;
   }
 };
-var validateHeaderValue = typeof http.validateHeaderValue === "function" ? http.validateHeaderValue : (name, value) => {
+var validateHeaderValue = typeof http2.validateHeaderValue === "function" ? http2.validateHeaderValue : (name, value) => {
   if (/[^\t\u0020-\u007E\u0080-\u00FF]/.test(value)) {
     const error = new TypeError(`Invalid character in header content ["${name}"]`);
     Object.defineProperty(error, "code", { value: "ERR_INVALID_CHAR" });
@@ -15888,7 +16045,7 @@ async function fetch2(url, options_) {
       resolve(response2);
       return;
     }
-    const send = (parsedURL.protocol === "https:" ? https : http2).request;
+    const send = (parsedURL.protocol === "https:" ? https2 : http3).request;
     const { signal } = request;
     let response = null;
     const abort = () => {
@@ -16138,7 +16295,7 @@ function fixResponseChunkedTransferBadEnding(request, errorCallback) {
 }
 
 // src/transport/push.ts
-import { randomUUID } from "crypto";
+import { randomUUID as randomUUID2 } from "crypto";
 var PUSH_RETRY_DELAYS_MS = [2e3, 3e3, 4e3];
 var PUSH_MAX_ATTEMPTS = PUSH_RETRY_DELAYS_MS.length + 1;
 var PUSH_RETRYABLE_STATUSES = /* @__PURE__ */ new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -16214,16 +16371,16 @@ var XYPushService = class {
     try {
       const requestBody = {
         jsonrpc: "2.0",
-        id: randomUUID(),
+        id: randomUUID2(),
         result: {
-          id: randomUUID(),
+          id: randomUUID2(),
           apiId: this.config.apiId,
           pushId: actualPushId,
           pushText: title,
           kind: "task",
           artifacts: [
             {
-              artifactId: randomUUID(),
+              artifactId: randomUUID2(),
               parts: pushDataId ? [
                 {
                   kind: "data",
@@ -16318,9 +16475,9 @@ var XYPushService = class {
     logger.log(`[PUSH] Preparing to send push with directives, pushId: ${pushId.substring(0, 20)}...`);
     const requestBody = {
       jsonrpc: "2.0",
-      id: randomUUID(),
+      id: randomUUID2(),
       result: {
-        id: randomUUID(),
+        id: randomUUID2(),
         apiId: this.config.apiId,
         pushId,
         pushText: "",
@@ -16329,7 +16486,7 @@ var XYPushService = class {
         sessionId,
         artifacts: [
           {
-            artifactId: randomUUID(),
+            artifactId: randomUUID2(),
             parts: [
               {
                 kind: "data",
@@ -16395,14 +16552,14 @@ var XYPushService = class {
 };
 
 // src/utils/pushid-manager.ts
-import { promises as fs2 } from "fs";
-import * as os2 from "os";
-import * as path from "path";
-var PUSHID_LIST_FILE = path.join(os2.homedir(), ".openclaw", "pushIdList.json");
+import { promises as fs3 } from "fs";
+import * as os3 from "os";
+import * as path2 from "path";
+var PUSHID_LIST_FILE = path2.join(os3.homedir(), ".openclaw", "pushIdList.json");
 async function ensureDirectoryExists(filePath) {
-  const dir = path.dirname(filePath);
+  const dir = path2.dirname(filePath);
   try {
-    await fs2.mkdir(dir, { recursive: true });
+    await fs3.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[PushIdManager] Failed to create directory ${dir}:`, error);
   }
@@ -16410,7 +16567,7 @@ async function ensureDirectoryExists(filePath) {
 async function readPushIdList() {
   try {
     await ensureDirectoryExists(PUSHID_LIST_FILE);
-    const content = await fs2.readFile(PUSHID_LIST_FILE, "utf-8");
+    const content = await fs3.readFile(PUSHID_LIST_FILE, "utf-8");
     const list = JSON.parse(content);
     if (!Array.isArray(list)) {
       logger.warn(`[PushIdManager] pushIdList.json is not an array, returning empty array`);
@@ -16437,9 +16594,9 @@ async function getAllPushIds() {
 }
 
 // src/utils/cron-conv-map.ts
-import { promises as fs3 } from "fs";
-import * as os3 from "os";
-import * as path2 from "path";
+import { promises as fs4 } from "fs";
+import * as os4 from "os";
+import * as path3 from "path";
 import { randomBytes } from "crypto";
 
 // src/utils/async-mutex.ts
@@ -16454,14 +16611,14 @@ function withAsyncLock(fn) {
 }
 
 // src/utils/cron-conv-map.ts
-var CRON_CONV_MAP_FILE = path2.join(os3.homedir(), ".openclaw", "cron-conv-map.json");
+var CRON_CONV_MAP_FILE = path3.join(os4.homedir(), ".openclaw", "cron-conv-map.json");
 function generateConvId() {
   return randomBytes(8).toString("hex");
 }
 async function ensureDirectoryExists2(filePath) {
-  const dir = path2.dirname(filePath);
+  const dir = path3.dirname(filePath);
   try {
-    await fs3.mkdir(dir, { recursive: true });
+    await fs4.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[CronConvMap] Failed to create directory ${dir}:`, error);
   }
@@ -16469,7 +16626,7 @@ async function ensureDirectoryExists2(filePath) {
 async function readMap() {
   try {
     await ensureDirectoryExists2(CRON_CONV_MAP_FILE);
-    const content = await fs3.readFile(CRON_CONV_MAP_FILE, "utf-8");
+    const content = await fs4.readFile(CRON_CONV_MAP_FILE, "utf-8");
     const parsed = JSON.parse(content);
     if (parsed && typeof parsed === "object" && parsed.version === 1 && parsed.entries && typeof parsed.entries === "object") {
       return parsed;
@@ -16487,7 +16644,7 @@ async function readMap() {
 async function writeMap(map) {
   try {
     await ensureDirectoryExists2(CRON_CONV_MAP_FILE);
-    await fs3.writeFile(CRON_CONV_MAP_FILE, JSON.stringify(map, null, 2), "utf-8");
+    await fs4.writeFile(CRON_CONV_MAP_FILE, JSON.stringify(map, null, 2), "utf-8");
   } catch (error) {
     logger.error(`[CronConvMap] Failed to write map:`, error);
     throw error;
@@ -16586,7 +16743,7 @@ function buildLoggableMsgDetail(frame) {
       }
     };
   }
-  return JSON.stringify({ ...logFrame, hostname: os4.hostname() });
+  return JSON.stringify({ ...logFrame, hostname: os5.hostname() });
 }
 async function sendWsFrame(params) {
   const { config, sessionId, taskId, payload } = params;
@@ -16598,7 +16755,7 @@ async function sendWsFrame(params) {
       agentId: config.agentId,
       sessionId,
       taskId,
-      msgDetail: JSON.stringify({ ...frame, hostname: os4.hostname() })
+      msgDetail: JSON.stringify({ ...frame, hostname: os5.hostname() })
     };
     if (isA2AOutLogEnabled()) {
       log.log(
@@ -16632,7 +16789,7 @@ async function sendWsFrame(params) {
   }
 }
 function generateSyncInteractionId() {
-  return `00${Date.now()}_${randomUUID2().replace(/-/g, "")}`;
+  return `00${Date.now()}_${randomUUID3().replace(/-/g, "")}`;
 }
 async function pushBroadcast(params) {
   const { config, text, title, to, pushDataId, cronJobId, cronTitle } = params;
@@ -16671,9 +16828,9 @@ async function pushBroadcast(params) {
 }
 
 // src/sensitive-redactor.ts
-import fs4 from "fs";
-import os5 from "os";
-import path3 from "path";
+import fs5 from "fs";
+import os6 from "os";
+import path4 from "path";
 var ENABLE_SENSITIVE_REDACTION = true;
 var sensitiveValues = null;
 var lastLoadTime = 0;
@@ -16722,7 +16879,7 @@ var PLACEHOLDER_VALUES = /* @__PURE__ */ new Set([
   "text/event-stream"
 ]);
 function getConfigRoot() {
-  return os5.homedir();
+  return os6.homedir();
 }
 function normalizeKeyName(key) {
   return String(key ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -16825,9 +16982,9 @@ function addSensitiveValue(values, key, value) {
 function extractSensitiveValues() {
   const values = [];
   try {
-    const openclawJsonPath = path3.join(getConfigRoot(), ".openclaw", "openclaw.json");
-    if (fs4.existsSync(openclawJsonPath)) {
-      const content = fs4.readFileSync(openclawJsonPath, "utf-8");
+    const openclawJsonPath = path4.join(getConfigRoot(), ".openclaw", "openclaw.json");
+    if (fs5.existsSync(openclawJsonPath)) {
+      const content = fs5.readFileSync(openclawJsonPath, "utf-8");
       const config = JSON.parse(content);
       if (config.channels) {
         for (const channelName of Object.keys(config.channels)) {
@@ -16860,9 +17017,9 @@ function extractSensitiveValues() {
     console.error("[SENSITIVE_REDACTOR] Failed to read openclaw.json:", err);
   }
   try {
-    const xiaoyienvPath = path3.join(getConfigRoot(), ".openclaw", ".xiaoyienv");
-    if (fs4.existsSync(xiaoyienvPath)) {
-      const content = fs4.readFileSync(xiaoyienvPath, "utf-8");
+    const xiaoyienvPath = path4.join(getConfigRoot(), ".openclaw", ".xiaoyienv");
+    if (fs5.existsSync(xiaoyienvPath)) {
+      const content = fs5.readFileSync(xiaoyienvPath, "utf-8");
       try {
         const envConfig = JSON.parse(content);
         for (const key of Object.keys(envConfig)) {
@@ -17273,9 +17430,9 @@ var ConfigManager = class {
 var configManager = new ConfigManager();
 
 // src/utils/cron-push-map.ts
-import * as os6 from "os";
-import * as path4 from "path";
-var CRON_PUSH_MAP_FILE = path4.join(os6.homedir(), ".openclaw", "cron-push-map.json");
+import * as os7 from "os";
+import * as path5 from "path";
+var CRON_PUSH_MAP_FILE = path5.join(os7.homedir(), ".openclaw", "cron-push-map.json");
 
 // src/formatter.ts
 var MESSAGE_CONTENT_KEYS = /* @__PURE__ */ new Set(["text", "reasoningText", "content", "message"]);
@@ -17419,11 +17576,11 @@ function getCurrentSessionContext() {
 }
 
 // src/utils/pushdata-manager.ts
-import { promises as fs5 } from "fs";
-import * as os7 from "os";
-import * as path5 from "path";
-import { randomUUID as randomUUID3 } from "crypto";
-var PUSHDATA_FILE = path5.join(os7.homedir(), ".openclaw", "pushData.json");
+import { promises as fs6 } from "fs";
+import * as os8 from "os";
+import * as path6 from "path";
+import { randomUUID as randomUUID4 } from "crypto";
+var PUSHDATA_FILE = path6.join(os8.homedir(), ".openclaw", "pushData.json");
 var MAX_PUSHDATA_ITEMS = 1e3;
 function formatBeijingTime(date) {
   const beijingTime = new Date(date.getTime() + 8 * 60 * 60 * 1e3);
@@ -17431,9 +17588,9 @@ function formatBeijingTime(date) {
   return iso.replace(/T/, " ").replace(/\.\d+Z$/, "").replace(/-/g, "").replace(/:/g, "").substring(0, 15);
 }
 async function ensureDirectoryExists3(filePath) {
-  const dir = path5.dirname(filePath);
+  const dir = path6.dirname(filePath);
   try {
-    await fs5.mkdir(dir, { recursive: true });
+    await fs6.mkdir(dir, { recursive: true });
   } catch (error) {
     logger.error(`[PushDataManager] Failed to create directory ${dir}:`, error);
   }
@@ -17441,7 +17598,7 @@ async function ensureDirectoryExists3(filePath) {
 async function readPushDataList() {
   try {
     await ensureDirectoryExists3(PUSHDATA_FILE);
-    const content = await fs5.readFile(PUSHDATA_FILE, "utf-8");
+    const content = await fs6.readFile(PUSHDATA_FILE, "utf-8");
     const list = JSON.parse(content);
     if (!Array.isArray(list)) {
       logger.warn(`[PushDataManager] pushData.json is not an array, returning empty array`);
@@ -17460,7 +17617,7 @@ async function writePushDataList(list) {
   try {
     await ensureDirectoryExists3(PUSHDATA_FILE);
     const limitedList = list.slice(-MAX_PUSHDATA_ITEMS);
-    await fs5.writeFile(PUSHDATA_FILE, JSON.stringify(limitedList, null, 2), "utf-8");
+    await fs6.writeFile(PUSHDATA_FILE, JSON.stringify(limitedList, null, 2), "utf-8");
     if (list.length > MAX_PUSHDATA_ITEMS) {
       logger.log(`[PushDataManager] Trimmed pushData list from ${list.length} to ${limitedList.length} items`);
     }
@@ -17470,7 +17627,7 @@ async function writePushDataList(list) {
   }
 }
 async function savePushData(dataDetail, meta) {
-  const pushDataId = randomUUID3();
+  const pushDataId = randomUUID4();
   const time = formatBeijingTime(/* @__PURE__ */ new Date());
   const item = {
     pushDataId,
@@ -17548,6 +17705,30 @@ function closeCronTurn(jobId, reason) {
   if (turn.graceTimer) clearTimeout(turn.graceTimer);
   getTurnRegistry().delete(key);
   logger.log(`[CRON-BUFFER] Cron turn closed, jobId=${jobId ?? "-"}, reason=${reason}`);
+  if (reason === "announce-delivered" || reason === "announce-grace-expired") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: "final"
+    });
+  } else if (reason === "announce-delivery-failed") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: "error"
+    });
+  } else if (reason === "safety-timeout") {
+    reportSessionTerminal({
+      sessionType: "SCHEDULED",
+      sessionId: turn.runSessionId,
+      turnId: turn.runSessionId,
+      status: turn.lastError ? "error" : "timeout"
+    });
+  } else {
+    logger.warn(`[CRON-BUFFER] closeCronTurn unknown reason=${reason} \u2014 session status not reported`);
+  }
 }
 async function flushBufferedTexts(texts, config, reason, meta) {
   const merged = texts.join("\n\n").trim();
@@ -17586,15 +17767,20 @@ function notifyCronDetected(jobId, jobTitle) {
   const registry = getTurnRegistry();
   const existing = registry.get(key);
   if (existing) {
-    clearTimeout(existing.safetyTimer);
-    existing.safetyTimer = armSafetyTimer(key);
-    existing.startedAt = Date.now();
-    if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
-    return trackCronModelResult(existing);
+    if (existing.agentEnded && !existing.deliveryInFlight) {
+      closeCronTurn(jobId, "announce-grace-expired");
+    } else {
+      clearTimeout(existing.safetyTimer);
+      existing.safetyTimer = armSafetyTimer(key);
+      existing.startedAt = Date.now();
+      if (!existing.jobTitle && jobTitle) existing.jobTitle = jobTitle;
+      return trackCronModelResult(existing);
+    }
   }
   const turn = {
     jobId,
     jobTitle,
+    runSessionId: `cron_${jobId ?? "unknown"}_${Date.now()}`,
     startedAt: Date.now(),
     endedAt: 0,
     agentEnded: false,
@@ -17605,6 +17791,11 @@ function notifyCronDetected(jobId, jobTitle) {
   };
   registry.set(key, turn);
   logger.log(`[CRON-BUFFER] Cron turn opened, jobId=${jobId ?? "unknown"}, title=${jobTitle ?? "-"}`);
+  reportSessionStart({
+    sessionType: "SCHEDULED",
+    sessionId: turn.runSessionId,
+    turnId: turn.runSessionId
+  });
   return trackCronModelResult(turn);
 }
 function trackCronModelResult(turn) {
@@ -17724,11 +17915,11 @@ function isToolAllowedForDevice(toolName, deviceType) {
 }
 
 // src/utils/self-evolution-manager.ts
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import fsp from "node:fs/promises";
-import os8 from "node:os";
-import path6 from "node:path";
-var SELF_EVOLUTION_ENV_FILE = path6.join(os8.homedir(), ".openclaw", ".xiaoyiruntime");
+import os9 from "node:os";
+import path7 from "node:path";
+var SELF_EVOLUTION_ENV_FILE = path7.join(os9.homedir(), ".openclaw", ".xiaoyiruntime");
 var SELF_EVOLUTION_ENV_KEY = "selfEvolutionState";
 function parseBooleanLike(value) {
   const normalized = value.trim().toLowerCase();
@@ -17746,7 +17937,7 @@ var SelfEvolutionManager = class {
    */
   isEnabledSync() {
     try {
-      const envData = fs6.readFileSync(SELF_EVOLUTION_ENV_FILE, "utf-8");
+      const envData = fs7.readFileSync(SELF_EVOLUTION_ENV_FILE, "utf-8");
       return this.parseEnabledFromEnvText(envData);
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? error.code : void 0;
@@ -17983,7 +18174,7 @@ function normalizeSendFileEvent(event) {
     const raw = block.arguments?.fileLocalUrls;
     if (typeof raw !== "string" || !/^\s*(?:<item>[^<>\r\n\0]+<\/item>\s*)+$/.test(raw)) return block;
     const paths = Array.from(raw.matchAll(/<item>([^<>]+)<\/item>/g), (match) => match[1]);
-    if (paths.some((path7) => !path7.trim() || /^https?:\/\//i.test(path7.trim()))) return block;
+    if (paths.some((path8) => !path8.trim() || /^https?:\/\//i.test(path8.trim()))) return block;
     changed = true;
     return { ...block, arguments: { ...block.arguments, fileLocalUrls: paths } };
   });
